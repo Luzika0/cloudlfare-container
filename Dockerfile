@@ -1,27 +1,27 @@
-
 # syntax=docker/dockerfile:1
 
-FROM golang:1.24-alpine AS build
+ARG XRAY_VERSION=26.11.9
 
-WORKDIR /app
+FROM alpine:3.22 AS xray-download
+ARG XRAY_VERSION
+RUN apk add --no-cache ca-certificates curl unzip
+RUN curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-64.zip" -o /tmp/xray.zip \
+    && mkdir -p /tmp/xray \
+    && unzip -q /tmp/xray.zip -d /tmp/xray \
+    && /tmp/xray/xray version
 
-# Copy Go dependency files
-COPY container_src/go.mod container_src/go.sum ./
+FROM alpine:3.22
 
-# Download dependencies
-RUN go mod download
+RUN apk add --no-cache ca-certificates gettext busybox \
+    && mkdir -p /etc/xray /www \
+    && printf 'ok\\n' > /www/health
 
-# Copy source code
-COPY container_src/*.go ./
+COPY --from=xray-download /tmp/xray/xray /usr/local/bin/xray
+COPY container_src/config.template.json /etc/xray/config.template.json
+COPY container_src/entrypoint.sh /entrypoint.sh
 
-# Build
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /server .
+RUN chmod 0755 /entrypoint.sh /usr/local/bin/xray
 
-FROM scratch
+EXPOSE 8080 8081
 
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=build /server /server
-
-EXPOSE 8080
-
-CMD ["/server"]
+ENTRYPOINT ["/entrypoint.sh"]
