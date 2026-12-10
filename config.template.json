@@ -50,38 +50,6 @@
       }
     },
     {
-      "tag": "vless-grpc",
-      "protocol": "vless",
-      "settings": {
-        "vnext": [
-          {
-            "address": "YOUR_GRPC_SPECTRUM_HOSTNAME",
-            "port": 443,
-            "users": [
-              {
-                "id": "YOUR-VLESS-UUID",
-                "encryption": "none"
-              }
-            ]
-          }
-        ]
-      },
-      "streamSettings": {
-        "network": "grpc",
-        "security": "tls",
-        "tlsSettings": {
-          "serverName": "YOUR_GRPC_SPECTRUM_HOSTNAME",
-          "alpn": [
-            "h2"
-          ]
-        },
-        "grpcSettings": {
-          "serviceName": "GunService",
-          "multiMode": true
-        }
-      }
-    },
-    {
       "tag": "direct",
       "protocol": "freedom",
       "settings": {}
