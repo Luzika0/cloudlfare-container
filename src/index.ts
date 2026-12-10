@@ -371,9 +371,9 @@ async function validSession(cookie: string | undefined, username: string, passwo
 
 app.post("/api/admin/login", async (c) => {
 	if (!c.env.ADMIN_USERNAME || !c.env.ADMIN_PASSWORD) return c.json({ error: "Set ADMIN_USERNAME and ADMIN_PASSWORD Worker secrets first" }, 503);
-	const body = await c.req.json<{ username?: string; password?: string }>().catch(() => ({}));
-	const username = String(body.username ?? "");
-	const password = String(body.password ?? "");
+	const body = await c.req.json<{ username?: string; password?: string }>().catch(() => null);
+	const username = String(body?.username ?? "");
+	const password = String(body?.password ?? "");
 	if (username !== c.env.ADMIN_USERNAME || password !== c.env.ADMIN_PASSWORD) return c.json({ error: "Invalid username or password" }, 401);
 	const session = await signSession(c.env.ADMIN_USERNAME, c.env.ADMIN_PASSWORD, Date.now().toString());
 	c.header("Set-Cookie", "vless_admin=" + session + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200");
