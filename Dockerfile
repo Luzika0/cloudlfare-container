@@ -23,6 +23,6 @@ COPY --from=rust-build /src/LICENSE /usr/share/licenses/trojan-rs/LICENSE
 COPY container_src/trojan-rs.toml.template /etc/trojan-rs/server.toml.template
 COPY container_src/entrypoint-rust.sh /entrypoint.sh
 RUN chmod 0755 /entrypoint.sh /usr/local/bin/trojan-rs
-EXPOSE 8080 8081 8082
+EXPOSE 8080 8081
 USER 65532:65532
 ENTRYPOINT ["/entrypoint.sh"]
