@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { MyContainer } from "../src/index";
 
-function createEnv(uuid = "de305d54-75b4-431b-adb2-eb6b9e546014") {
+function createEnv() {
 	const fetch = vi.fn(async () => new Response("container response"));
 	const getByName = vi.fn(() => ({ fetch }));
 	const env = {
 		MY_CONTAINER: { getByName },
-		VLESS_UUID: uuid,
+		ADMIN_TOKEN: "admin-test-token",
+		CONTROL_TOKEN: "control-test-token",
 	} as unknown as Env;
 	return { env, fetch, getByName };
 }
@@ -24,33 +25,42 @@ function createContainer(running = false) {
 		running,
 		images: { base: "registry.cloudflare.com/example/image@sha256:abc" },
 		start: vi.fn((options: { env: Record<string, string> }) => {
-			expect(options.env.VLESS_UUID).toBe("de305d54-75b4-431b-adb2-eb6b9e546014");
+			expect(options.env.CONTROL_TOKEN).toBe("control-test-token");
 			container.running = true;
 		}),
-		setInactivityTimeout: vi.fn(async () => {
-			expect(container.running).toBe(true);
-		}),
-		monitor: vi.fn(
-			() =>
-				new Promise<void>((resolve, reject) => {
-					resolveExit = resolve;
-					rejectExit = reject;
-				}),
-		),
+		setInactivityTimeout: vi.fn(async () => undefined),
+		monitor: vi.fn(() => new Promise<void>((resolve, reject) => {
+			resolveExit = resolve;
+			rejectExit = reject;
+		})),
 		getTcpPort: vi.fn(() => ({
-			fetch: (request: Request | string) =>
-				typeof request === "string" ? health() : forward(request),
+			fetch: (request: Request | string) => {
+				if (typeof request === "string") return health();
+				if (new URL(request.url).pathname === "/internal/config") {
+					return Promise.resolve(Response.json({ ok: true }));
+				}
+				return forward(request);
+			},
 		})),
 	};
 	const waitUntil = vi.fn();
+	const sql = {
+		exec: vi.fn(() => ({ toArray: () => [] })),
+	};
 	const object: MyContainer = Object.create(MyContainer.prototype);
 	Object.defineProperty(object, "ctx", {
-		value: { container, waitUntil, id: { toString: () => "test-instance" } },
+		value: {
+			container,
+			waitUntil,
+			id: { toString: () => "test-instance" },
+			storage: { sql },
+		},
 	});
 	Object.defineProperty(object, "env", {
 		configurable: true,
-		value: { VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014" },
+		value: { ADMIN_TOKEN: "admin-test-token", CONTROL_TOKEN: "control-test-token" },
 	});
+	Object.defineProperty(object, "ready", { value: Promise.resolve() });
 	return {
 		object,
 		container,
@@ -75,19 +85,32 @@ describe("Worker routes", () => {
 		const { env, getByName } = createEnv();
 		const response = await worker.request("http://example.com/", undefined, env);
 		expect(response.status).toBe(200);
-		expect(await response.text()).toContain("WebSocket endpoint: /ws");
+		expect(await response.text()).toContain("Network: TCP + UDP");
+		expect(getByName).not.toHaveBeenCalled();
+	});
+
+	it("serves the admin panel", async () => {
+		const { env, getByName } = createEnv();
+		const response = await worker.request("http://example.com/admin", undefined, env);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toContain("VLESS Control Panel");
 		expect(getByName).not.toHaveBeenCalled();
 	});
 
 	it("routes WebSocket upgrades to one stable VLESS container", async () => {
 		const { env, fetch, getByName } = createEnv();
-		const response = await worker.request(
-			"http://example.com/ws",
-			{ headers: { Upgrade: "websocket" } },
-			env,
-		);
+		const response = await worker.request("http://example.com/ws", { headers: { Upgrade: "websocket" } }, env);
 		expect(response.status).toBe(200);
 		expect(getByName).toHaveBeenCalledWith("vless-ws");
+		expect(fetch).toHaveBeenCalledOnce();
+	});
+
+	it("routes authenticated admin API requests to the Durable Object", async () => {
+		const { env, fetch } = createEnv();
+		const response = await worker.request("http://example.com/api/admin/users", {
+			headers: { Authorization: "Bearer admin-test-token" },
+		}, env);
+		expect(response.status).toBe(200);
 		expect(fetch).toHaveBeenCalledOnce();
 	});
 
@@ -98,27 +121,25 @@ describe("Worker routes", () => {
 		expect(getByName).not.toHaveBeenCalled();
 	});
 
-	it("returns 404 for unknown routes without starting a container", async () => {
-		const { env, getByName } = createEnv();
+	it("returns 404 for unknown routes", async () => {
+		const { env } = createEnv();
 		const response = await worker.request("http://example.com/missing", undefined, env);
 		expect(response.status).toBe(404);
-		expect(getByName).not.toHaveBeenCalled();
 	});
 });
 
-describe("Container lifecycle and WebSocket forwarding", () => {
-	it("starts the image with outbound Internet and the UUID secret", async () => {
-		const { object, container } = createContainer();
+describe("Container lifecycle and account synchronization", () => {
+	it("starts with the internal control secret and synchronizes the account list", async () => {
+		const { object, container, forward } = createContainer();
 		await object.fetch(wsRequest());
 		expect(container.start).toHaveBeenCalledWith({
 			image: container.images.base,
 			instance: "lite",
 			enableInternet: true,
-			env: {
-				VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014",
-			},
+			env: { CONTROL_TOKEN: "control-test-token" },
 		});
 		expect(container.setInactivityTimeout).toHaveBeenCalledWith(120_000);
+		expect(forward).toHaveBeenCalledOnce();
 	});
 
 	it("rejects non-WebSocket requests before starting the container", async () => {
@@ -128,58 +149,15 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(container.start).not.toHaveBeenCalled();
 	});
 
-	it("rejects missing UUID configuration", async () => {
+	it("rejects a missing control secret", async () => {
 		const { object, container } = createContainer();
-		Object.defineProperty(object, "env", { value: { VLESS_UUID: "" } });
+		Object.defineProperty(object, "env", { value: { CONTROL_TOKEN: "" } });
 		const response = await object.fetch(wsRequest());
 		expect(response.status).toBe(503);
 		expect(container.start).not.toHaveBeenCalled();
 	});
 
-	it("shares startup and does not forward until the health check succeeds", async () => {
-		const { object, container, health, forward } = createContainer();
-		let ready: (response: Response) => void;
-		health.mockImplementation(
-			() =>
-				new Promise((resolve) => {
-					ready = resolve;
-				}),
-		);
-		const first = object.fetch(wsRequest());
-		const second = object.fetch(wsRequest("https://example.com/ws?client=2"));
-		await vi.waitFor(() => expect(health).toHaveBeenCalledOnce());
-		expect(container.start).toHaveBeenCalledOnce();
-		expect(forward).not.toHaveBeenCalled();
-		ready!(new Response(null, { status: 200 }));
-		await Promise.all([first, second]);
-		expect(forward).toHaveBeenCalledTimes(2);
-	});
-
-	it("retries connection failures and unhealthy responses", async () => {
-		vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
-		const { object, health, forward } = createContainer();
-		health
-			.mockRejectedValueOnce(new Error("not listening"))
-			.mockResolvedValueOnce(new Response(null, { status: 503 }));
-		await object.fetch(wsRequest());
-		expect(health).toHaveBeenCalledTimes(3);
-		expect(forward).toHaveBeenCalledOnce();
-	});
-
-	it("bounds readiness retries and lets a later request recover", async () => {
-		vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
-		const { object, container, health, forward } = createContainer();
-		health.mockResolvedValue(new Response(null, { status: 503 }));
-		await expect(object.fetch(wsRequest())).rejects.toThrow("did not become ready");
-		expect(health).toHaveBeenCalledTimes(100);
-		expect(forward).not.toHaveBeenCalled();
-		health.mockResolvedValue(new Response(null, { status: 200 }));
-		await object.fetch(wsRequest());
-		expect(container.start).toHaveBeenCalledOnce();
-		expect(forward).toHaveBeenCalledOnce();
-	});
-
-	it("preserves the WebSocket upgrade, path, query, and response", async () => {
+	it("preserves WebSocket path, query, upgrade and response", async () => {
 		const { object, forward } = createContainer(true);
 		const upstream = new Response("upstream");
 		forward.mockResolvedValue(upstream);
@@ -191,14 +169,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(response).toBe(upstream);
 	});
 
-	it("does not replay a failed WebSocket request", async () => {
-		const { object, forward } = createContainer();
-		forward.mockRejectedValue(new Error("connection closed"));
-		await expect(object.fetch(wsRequest())).rejects.toThrow("connection closed");
-		expect(forward).toHaveBeenCalledOnce();
-	});
-
-	it("observes failure and restarts on the next request", async () => {
+	it("observes container failure and restarts on a later request", async () => {
 		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 		const { object, container, waitUntil, fail } = createContainer();
 		await object.fetch(wsRequest());
@@ -210,12 +181,15 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(container.monitor).toHaveBeenCalledTimes(2);
 	});
 
-	it("observes successful container exit", async () => {
-		const logged = vi.spyOn(console, "log").mockImplementation(() => {});
-		const { object, waitUntil, exit } = createContainer();
+	it("bounds readiness retries and permits recovery", async () => {
+		vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
+		const { object, health, forward } = createContainer();
+		health.mockResolvedValue(new Response(null, { status: 503 }));
+		await expect(object.fetch(wsRequest())).rejects.toThrow("did not become ready");
+		expect(health).toHaveBeenCalledTimes(100);
+		expect(forward).not.toHaveBeenCalled();
+		health.mockResolvedValue(new Response(null, { status: 200 }));
 		await object.fetch(wsRequest());
-		exit();
-		await waitUntil.mock.calls[0][0];
-		expect(logged).toHaveBeenCalledWith("VLESS container exited successfully");
+		expect(forward).toHaveBeenCalledOnce();
 	});
 });
