@@ -366,6 +366,11 @@ func (s *serverState) proxyTCP(stream *websocketStream, buffered *bufio.Reader, 
 		_ = stream.Close()
 		done <- struct{}{}
 	}()
+	// Keep the account slot occupied until both proxy directions have stopped.
+	// Closing both transports after the first direction exits unblocks the other.
+	<-done
+	_ = upstream.Close()
+	_ = stream.Close()
 	<-done
 }
 
@@ -429,6 +434,11 @@ func (s *serverState) proxyUDP(stream *websocketStream, buffered *bufio.Reader, 
 		}
 		done <- struct{}{}
 	}()
+	// Keep the account slot occupied until both proxy directions have stopped.
+	// Closing both transports after the first direction exits unblocks the other.
+	<-done
+	_ = upstream.Close()
+	_ = stream.Close()
 	<-done
 }
 

@@ -483,6 +483,20 @@ export class MyContainer extends DurableObject<Bindings> {
 				await this.pushConfigIfRunning();
 				return Response.json({ user: this.toPublicUser(this.findUser(current.id)!) });
 			}
+			if (url.pathname === "/__admin/live" && request.method === "GET") {
+				const live = await this.fetchRuntimeStats();
+				if (!live) return Response.json({ available: false, containerRunning: Boolean(this.ctx.container?.running) });
+				const activeByUUID = Object.fromEntries(
+					Object.entries(live.users ?? {}).map(([uuid, usage]) => [uuid, usage.active]),
+				);
+				return Response.json({
+					available: true,
+					observedAt: Date.now(),
+					activeConnections: Object.values(live.users ?? {}).reduce((sum, usage) => sum + Math.max(0, Number(usage.active) || 0), 0),
+					users: activeByUUID,
+					containerRunning: true,
+				});
+			}
 			if (url.pathname === "/__admin/stats" && request.method === "GET") {
 				await this.syncUsage();
 				const rows = this.listUsers();
@@ -567,6 +581,25 @@ export class MyContainer extends DurableObject<Bindings> {
 		return this.usageSync;
 	}
 
+	private async fetchRuntimeStats(): Promise<RuntimeStats | null> {
+		const container = this.ctx.container;
+		if (!container?.running) return null;
+		try {
+			const response = await container.getTcpPort(PORT).fetch("http://container/internal/stats", {
+				headers: { Authorization: `Bearer ${this.getControlToken()}` },
+				signal: AbortSignal.timeout(2500),
+			});
+			if (!response.ok) {
+				await response.body?.cancel();
+				return null;
+			}
+			return await response.json() as RuntimeStats;
+		} catch (error) {
+			console.warn("Unable to read live VLESS connection stats:", error);
+			return null;
+		}
+	}
+
 	private async collectUsage(): Promise<void> {
 		const container = this.ctx.container;
 		if (!container?.running) {
@@ -574,12 +607,8 @@ export class MyContainer extends DurableObject<Bindings> {
 			return;
 		}
 		try {
-			const response = await container.getTcpPort(PORT).fetch("http://container/internal/stats", {
-				headers: { Authorization: `Bearer ${this.getControlToken()}` },
-				signal: AbortSignal.timeout(3000),
-			});
-			if (!response.ok) return;
-			const stats = (await response.json()) as RuntimeStats;
+			const stats = await this.fetchRuntimeStats();
+			if (!stats) return;
 			for (const [uuid, usage] of Object.entries(stats.users ?? {})) {
 				const previous = this.ctx.storage.sql
 					.exec("SELECT boot_id,upload_bytes,download_bytes FROM usage_snapshot WHERE uuid=?", uuid)
