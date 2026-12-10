@@ -48,6 +48,7 @@ function createContainer(running = false) {
 		value: { container, waitUntil, id: { toString: () => "test-instance" } },
 	});
 	Object.defineProperty(object, "env", {
+		configurable: true,
 		value: { VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014" },
 	});
 	return {
