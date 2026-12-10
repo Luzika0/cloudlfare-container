@@ -1,2 +1,1 @@
-# Copy this file to .dev.vars. Generate a long random secret.
-CONTROL_TOKEN=replace-with-a-long-random-internal-token
+# No local Worker secrets are required.

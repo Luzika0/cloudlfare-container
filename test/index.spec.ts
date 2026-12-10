@@ -6,7 +6,6 @@ function createEnv() {
 	const getByName = vi.fn(() => ({ fetch }));
 	const env = {
 		MY_CONTAINER: { getByName },
-		CONTROL_TOKEN: "control-test-token",
 	} as unknown as Env;
 	return { env, fetch, getByName };
 }
@@ -16,9 +15,13 @@ function wsRequest(url = "https://example.com/ws") {
 }
 
 function createContainer(running = false) {
-	let adminAuth: { salt: string; password_hash: string } | undefined;
+	let adminAuth: { salt: string; password_hash: string; iterations: number } | undefined;
 	const sessions = new Map<string, number>();
 	const loginAttempts = new Map<string, { attempts: number; windowStartedAt: number; lockedUntil: number }>();
+	const users: Array<{
+		id: string; name: string; uuid: string; enabled: number; max_devices: number;
+		active_devices: number; upload_bytes: number; download_bytes: number; created_at: string;
+	}> = [];
 	const health = vi.fn(async () => new Response(null, { status: 200 }));
 	const forward = vi.fn(async (_request: Request) => new Response("upstream"));
 	let resolveExit: () => void;
@@ -49,12 +52,37 @@ function createContainer(running = false) {
 	const sql = { exec: vi.fn((statement: string, ...args: unknown[]) => {
 		const query = statement.toLowerCase().replace(/\s+/g, " ").trim();
 		let rows: unknown[] = [];
-		if (query.startsWith("select id from admin_auth")) {
+		if (query.startsWith("select id,name,uuid,enabled,max_devices,active_devices,upload_bytes,download_bytes,created_at from users order by")) {
+			rows = [...users];
+		} else if (query.startsWith("select id,name,uuid,enabled,max_devices,active_devices,upload_bytes,download_bytes,created_at from users where id")) {
+			const user = users.find((item) => item.id === args[0]);
+			rows = user ? [user] : [];
+		} else if (query.startsWith("insert into users")) {
+			users.push({
+				id: args[0] as string,
+				name: args[1] as string,
+				uuid: args[2] as string,
+				enabled: args[3] as number,
+				max_devices: args[4] as number,
+				active_devices: 0,
+				upload_bytes: 0,
+				download_bytes: 0,
+				created_at: args[7] as string,
+			});
+		} else if (query.startsWith("update users set active_devices=0")) {
+			for (const user of users) user.active_devices = 0;
+		} else if (query.startsWith("select id from admin_auth")) {
 			rows = adminAuth ? [{ id: 1 }] : [];
-		} else if (query.startsWith("select salt,password_hash from admin_auth")) {
+		} else if (query.startsWith("select salt,password_hash")) {
 			rows = adminAuth ? [adminAuth] : [];
 		} else if (query.startsWith("insert or ignore into admin_auth")) {
-			if (!adminAuth) adminAuth = { salt: args[0] as string, password_hash: args[1] as string };
+			if (!adminAuth) {
+				adminAuth = {
+					salt: args[0] as string,
+					password_hash: args[1] as string,
+					iterations: args[2] as number,
+				};
+			}
 		} else if (query.startsWith("insert into admin_sessions")) {
 			sessions.set(args[0] as string, args[1] as number);
 		} else if (query.startsWith("select token_hash from admin_sessions")) {
@@ -102,9 +130,10 @@ function createContainer(running = false) {
 	});
 	Object.defineProperty(object, "env", {
 		configurable: true,
-		value: { CONTROL_TOKEN: "control-test-token" },
+		value: {},
 	});
 	Object.defineProperty(object, "ready", { value: Promise.resolve() });
+	Object.defineProperty(object, "controlToken", { value: "control-test-token" });
 	return {
 		object,
 		container,
@@ -174,13 +203,13 @@ describe("Worker routes", () => {
 
 	it("requires first-time admin password setup and protects later requests with sessions", async () => {
 		const { object } = createContainer();
-		const password = "a-long-test-password";
+		const password = "simple123";
 		const initialStatus = await object.fetch(adminRequest("/auth/status"));
 		expect(await initialStatus.json()).toEqual({ configured: false });
 
 		const shortPassword = await object.fetch(adminRequest("/auth/setup", {
 			method: "POST",
-			body: { password: "too-short" },
+			body: { password: "short7" },
 		}));
 		expect(shortPassword.status).toBe(400);
 
@@ -221,6 +250,18 @@ describe("Worker routes", () => {
 		const loginSession = await login.json() as { token: string };
 		const authorized = await object.fetch(adminRequest("/users", { token: loginSession.token }));
 		expect(authorized.status).toBe(200);
+		const createUser = await object.fetch(adminRequest("/users", {
+			method: "POST",
+			token: loginSession.token,
+			body: { name: "Panha", maxDevices: 3 },
+		}));
+		expect(createUser.status).toBe(201);
+		const created = await createUser.json() as { user: { maxDevices: number; activeDevices: number } };
+		expect(created.user).toMatchObject({ maxDevices: 3, activeDevices: 0 });
+		const userList = await object.fetch(adminRequest("/users", { token: loginSession.token }));
+		const listed = await userList.json() as { users: Array<{ maxDevices: number; activeDevices: number; max_devices?: number }> };
+		expect(listed.users[0]).toMatchObject({ maxDevices: 3, activeDevices: 0 });
+		expect(listed.users[0].max_devices).toBeUndefined();
 
 		const logout = await object.fetch(adminRequest("/auth/logout", {
 			method: "POST",
@@ -259,7 +300,7 @@ describe("Worker routes", () => {
 });
 
 describe("Container lifecycle and account synchronization", () => {
-	it("starts with the internal control secret and synchronizes the account list", async () => {
+	it("starts the container with its private internal token and synchronizes accounts", async () => {
 		const { object, container, forward } = createContainer();
 		await object.fetch(wsRequest());
 		expect(container.start).toHaveBeenCalledWith({
@@ -276,14 +317,6 @@ describe("Container lifecycle and account synchronization", () => {
 		const { object, container } = createContainer();
 		const response = await object.fetch(new Request("https://example.com/ws"));
 		expect(response.status).toBe(426);
-		expect(container.start).not.toHaveBeenCalled();
-	});
-
-	it("rejects a missing control secret", async () => {
-		const { object, container } = createContainer();
-		Object.defineProperty(object, "env", { value: { CONTROL_TOKEN: "" } });
-		const response = await object.fetch(wsRequest());
-		expect(response.status).toBe(503);
 		expect(container.start).not.toHaveBeenCalled();
 	});
 

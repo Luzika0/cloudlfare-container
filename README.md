@@ -37,7 +37,7 @@ The Durable Object stores accounts in SQLite and sends the current account list 
 - Configurable simultaneous connection limit per account.
 - Admin panel at `/admin`; admin API at `/api/admin/*`.
 - Durable Object SQLite storage for account records and collected usage.
-- Separate admin and internal container-control secrets.
+- Admin password authentication and an automatically managed internal container token.
 
 ## Important device-limit semantics
 
@@ -51,32 +51,12 @@ VLESS over WebSocket does not provide a trustworthy hardware/device identifier. 
 - Go 1.24.3 or compatible for local Go tests.
 - Wrangler login: `npx wrangler login`.
 
-## Configure secrets
+## Authentication
 
-Generate a random secret for the private Durable Object-to-container control API in PowerShell:
-
-```powershell
-$control = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
-$control
-```
-
-Store it as a Worker secret:
-
-```powershell
-npx wrangler secret put CONTROL_TOKEN
-```
-
-- `CONTROL_TOKEN` authenticates the private Durable Object-to-container control API. Never give it to clients.
-- Do not commit it.
+No Cloudflare secret is required. The Durable Object creates a random token, persists it in its SQLite-backed storage, and passes it to the private container API. This token is internal only; users authenticate to the admin panel with the password they set on first visit, and VPN clients use their individual UUIDs.
+The first deployment of this change may restart an already-running container once so it can receive the generated token.
 
 The previous single-account `VLESS_UUID` secret is no longer used. After deploying this version, you may remove it with `npx wrangler secret delete VLESS_UUID`.
-
-For local development, copy the example file and insert a generated secret:
-
-```powershell
-Copy-Item .dev.vars.example .dev.vars
-notepad .dev.vars
-```
 
 ## Install, test, and run locally
 
@@ -97,11 +77,10 @@ Open `http://localhost:8787/admin`, create an admin password on first visit, and
 
 ## Deploy
 
-Make sure Docker Desktop is running and the production control secret is configured:
+Make sure Docker Desktop is running:
 
 ```powershell
 npx wrangler login
-npx wrangler secret put CONTROL_TOKEN
 npm run deploy
 ```
 
@@ -137,14 +116,13 @@ This does not implement XTLS/REALITY, mKCP, gRPC transport, or a complete Xray-c
 
 ## Security and operations
 
-- Create a strong admin password on first visit. The first person to complete setup becomes the admin, so deploy only when you are ready to initialize it.
+- Create an admin password of 8 to 128 characters on first visit; no special characters are required. The first person to complete setup becomes the admin, so deploy only when you are ready to initialize it.
 - Admin passwords are stored as salted PBKDF2 hashes. Admin browser sessions are stored as hashes and expire after 12 hours.
 - Sign-in is temporarily rate-limited after five incorrect passwords from the same IP.
 - Use HTTPS for the admin panel and do not share your password with client users.
 - Rotate a client's UUID from the panel to revoke its old credential.
-- Rotate `CONTROL_TOKEN` only with a coordinated deployment/restart because the container receives it at startup.
 - The admin page is publicly reachable, but all admin API operations require the bearer token.
-- The internal control endpoints are only reachable through the Durable Object's container port and also require `CONTROL_TOKEN`.
+- The internal control token is generated and persisted by the Durable Object, and is only sent to the container over its private port.
 - The panel's device count means simultaneous connections, not hardware identity.
 - Traffic counters are periodically persisted; they are not a real-time billing ledger.
 - Cloudflare Container instance sizes, quotas, pricing, outbound networking, and availability apply. Check the current Cloudflare documentation before production use.

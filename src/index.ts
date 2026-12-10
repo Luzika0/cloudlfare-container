@@ -5,7 +5,9 @@ import { ADMIN_HTML } from "./admin";
 const PORT = 8080;
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000;
 const USAGE_POLL_MS = 30 * 1000;
-const PASSWORD_ITERATIONS = 600_000;
+const PASSWORD_ITERATIONS = 100_000;
+const LEGACY_PASSWORD_ITERATIONS = 600_000;
+const PASSWORD_MIN_LENGTH = 8;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 5;
@@ -13,12 +15,13 @@ const encoder = new TextEncoder();
 
 interface Bindings {
 	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
-	CONTROL_TOKEN: string;
+	CONTROL_TOKEN?: string;
 }
 
 interface AdminAuthRow {
 	salt: string;
 	password_hash: string;
+	iterations: number;
 }
 
 interface UserRow {
@@ -42,6 +45,7 @@ export class MyContainer extends DurableObject<Bindings> {
 	private starting: Promise<void> | undefined;
 	private monitoring: Promise<void> | undefined;
 	private usageSync: Promise<void> | undefined;
+	private controlToken = "";
 	private readonly ready: Promise<void>;
 
 	constructor(ctx: DurableObjectState, env: Bindings) {
@@ -73,9 +77,16 @@ export class MyContainer extends DurableObject<Bindings> {
 					id INTEGER PRIMARY KEY CHECK (id = 1),
 					salt TEXT NOT NULL,
 					password_hash TEXT NOT NULL,
+					iterations INTEGER NOT NULL DEFAULT 100000,
 					created_at INTEGER NOT NULL
 				)
 			`);
+			const authColumns = ctx.storage.sql.exec("SELECT * FROM admin_auth LIMIT 0").columnNames;
+			if (!authColumns.includes("iterations")) {
+				ctx.storage.sql.exec(
+					`ALTER TABLE admin_auth ADD COLUMN iterations INTEGER NOT NULL DEFAULT ${LEGACY_PASSWORD_ITERATIONS}`,
+				);
+			}
 			ctx.storage.sql.exec(`
 				CREATE TABLE IF NOT EXISTS admin_sessions (
 					token_hash TEXT PRIMARY KEY,
@@ -90,6 +101,23 @@ export class MyContainer extends DurableObject<Bindings> {
 					locked_until INTEGER NOT NULL
 				)
 			`);
+			const storedControlToken = await ctx.storage.get<string>("internalControlToken");
+			if (storedControlToken) {
+				this.controlToken = storedControlToken;
+			} else {
+				if (ctx.container?.running) {
+					await ctx.container.destroy("Restarting container to initialize internal control authentication");
+				}
+				const legacyToken = this.env.CONTROL_TOKEN?.trim();
+				if (legacyToken) {
+					this.controlToken = legacyToken;
+				} else {
+					const tokenBytes = new Uint8Array(32);
+					crypto.getRandomValues(tokenBytes);
+					this.controlToken = this.base64(tokenBytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+				}
+				await ctx.storage.put("internalControlToken", this.controlToken);
+			}
 			const alarm = await ctx.storage.getAlarm();
 			if (alarm === null) await ctx.storage.setAlarm(Date.now() + USAGE_POLL_MS);
 			if (ctx.container?.running) {
@@ -117,8 +145,9 @@ export class MyContainer extends DurableObject<Bindings> {
 		if (request.method !== "GET") {
 			return new Response("WebSocket connections require GET", { status: 405 });
 		}
-		if (!this.env.CONTROL_TOKEN) {
-			return new Response("Container control secret is not configured", { status: 503 });
+		const controlToken = this.getControlToken();
+		if (!controlToken) {
+			return new Response("Internal container authentication is unavailable", { status: 503 });
 		}
 
 		this.starting ??= this.startAndWaitForPort().finally(() => {
@@ -140,7 +169,7 @@ export class MyContainer extends DurableObject<Bindings> {
 				image: container.images.base,
 				instance: "lite",
 				enableInternet: true,
-				env: { CONTROL_TOKEN: this.env.CONTROL_TOKEN },
+				env: { CONTROL_TOKEN: this.getControlToken() },
 			});
 		}
 		this.observeExit();
@@ -185,14 +214,18 @@ export class MyContainer extends DurableObject<Bindings> {
 		return btoa(String.fromCharCode(...bytes));
 	}
 
-	private async passwordHash(password: string, salt: Uint8Array): Promise<Uint8Array> {
+	private async passwordHash(password: string, salt: Uint8Array, iterations = PASSWORD_ITERATIONS): Promise<Uint8Array> {
 		const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
 		const bits = await crypto.subtle.deriveBits(
-			{ name: "PBKDF2", salt, iterations: PASSWORD_ITERATIONS, hash: "SHA-256" },
+			{ name: "PBKDF2", salt, iterations, hash: "SHA-256" },
 			key,
 			256,
 		);
 		return new Uint8Array(bits);
+	}
+
+	private getControlToken(): string {
+		return this.controlToken || this.env.CONTROL_TOKEN || "";
 	}
 
 	private async sha256(value: string): Promise<string> {
@@ -305,19 +338,19 @@ export class MyContainer extends DurableObject<Bindings> {
 			if (existing.length > 0) return Response.json({ error: "Admin password is already set up" }, { status: 409 });
 			const body = await this.readAuthBody(request);
 			const password = body?.password;
-			if (typeof password !== "string" || [...password].length < 12 || [...password].length > 128) {
-				return Response.json({ error: "Password must be 12 to 128 characters" }, { status: 400 });
+			if (typeof password !== "string" || [...password].length < PASSWORD_MIN_LENGTH || [...password].length > 128) {
+				return Response.json({ error: "Password must be 8 to 128 characters" }, { status: 400 });
 			}
 			const salt = new Uint8Array(16);
 			crypto.getRandomValues(salt);
 			const saltValue = this.base64(salt);
 			const hashValue = this.base64(await this.passwordHash(password, salt));
 			this.ctx.storage.sql.exec(
-				"INSERT OR IGNORE INTO admin_auth (id,salt,password_hash,created_at) VALUES (1,?,?,?)",
-				saltValue, hashValue, Date.now(),
+				"INSERT OR IGNORE INTO admin_auth (id,salt,password_hash,iterations,created_at) VALUES (1,?,?,?,?)",
+				saltValue, hashValue, PASSWORD_ITERATIONS, Date.now(),
 			);
 			const stored = this.ctx.storage.sql
-				.exec("SELECT salt,password_hash FROM admin_auth WHERE id=1")
+				.exec("SELECT salt,password_hash,iterations FROM admin_auth WHERE id=1")
 				.toArray()[0] as unknown as AdminAuthRow | undefined;
 			if (!stored || stored.salt !== saltValue || stored.password_hash !== hashValue) {
 				return Response.json({ error: "Admin password is already set up" }, { status: 409 });
@@ -340,10 +373,18 @@ export class MyContainer extends DurableObject<Bindings> {
 				return Response.json({ error: "Invalid password" }, { status: 401 });
 			}
 			const stored = this.ctx.storage.sql
-				.exec("SELECT salt,password_hash FROM admin_auth WHERE id=1")
+				.exec("SELECT salt,password_hash,iterations FROM admin_auth WHERE id=1")
 				.toArray()[0] as unknown as AdminAuthRow | undefined;
 			if (!stored) return Response.json({ error: "Admin password has not been set up" }, { status: 409 });
-			const suppliedHash = await this.passwordHash(password, Uint8Array.from(atob(stored.salt), (character) => character.charCodeAt(0)));
+			const iterations = Number(stored.iterations);
+			if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > LEGACY_PASSWORD_ITERATIONS) {
+				throw new Error("Stored admin password hash has an unsupported iteration count");
+			}
+			const suppliedHash = await this.passwordHash(
+				password,
+				Uint8Array.from(atob(stored.salt), (character) => character.charCodeAt(0)),
+				iterations,
+			);
 			const expectedHash = Uint8Array.from(atob(stored.password_hash), (character) => character.charCodeAt(0));
 			if (!this.constantTimeEqual(suppliedHash, expectedHash)) {
 				this.recordLoginFailure(ipHash);
@@ -359,20 +400,26 @@ export class MyContainer extends DurableObject<Bindings> {
 	}
 
 	private async handleAdmin(request: Request, url: URL): Promise<Response> {
-		const authResponse = await this.handleAdminAuth(request, url);
-		if (authResponse) return authResponse;
-		if (!(await this.authorized(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
+		try {
+			const authResponse = await this.handleAdminAuth(request, url);
+			if (authResponse) return authResponse;
+			if (!(await this.authorized(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
+		} catch (error) {
+			console.error("Admin authentication failed:", error);
+			return Response.json({ error: "Authentication failed. Check Worker logs for details." }, { status: 500 });
+		}
 		if (url.pathname === "/__admin/auth/logout" && request.method === "POST") {
 			const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
 			if (token) this.ctx.storage.sql.exec("DELETE FROM admin_sessions WHERE token_hash=?", await this.sha256(token));
 			return Response.json({ ok: true });
 		}
-		if (!this.env.CONTROL_TOKEN) return Response.json({ error: "CONTROL_TOKEN is not configured" }, { status: 503 });
+		const controlToken = this.getControlToken();
+		if (!controlToken) return Response.json({ error: "Internal container authentication is unavailable" }, { status: 503 });
 
 		try {
 			if (url.pathname === "/__admin/users" && request.method === "GET") {
 				await this.syncUsage();
-				return Response.json({ users: this.listUsers() });
+				return Response.json({ users: this.listUsers().map((user) => this.toPublicUser(user)) });
 			}
 			if (url.pathname === "/__admin/users" && request.method === "POST") {
 				const body = (await request.json()) as { name?: string; maxDevices?: number };
@@ -451,7 +498,10 @@ export class MyContainer extends DurableObject<Bindings> {
 			return Response.json({ error: "Not found" }, { status: 404 });
 		} catch (error) {
 			console.error("Admin API error:", error);
-			return Response.json({ error: "Admin operation failed" }, { status: 500 });
+			return Response.json(
+				{ error: error instanceof Error ? error.message : "Unknown admin operation failure" },
+				{ status: 500 },
+			);
 		}
 	}
 
@@ -502,7 +552,7 @@ export class MyContainer extends DurableObject<Bindings> {
 			method: "PUT",
 			headers: {
 				"Content-Type": "application/json",
-				Authorization: `Bearer ${this.env.CONTROL_TOKEN}`,
+				Authorization: `Bearer ${this.getControlToken()}`,
 			},
 			body: JSON.stringify({ users }),
 		});
@@ -525,7 +575,7 @@ export class MyContainer extends DurableObject<Bindings> {
 		}
 		try {
 			const response = await container.getTcpPort(PORT).fetch("http://container/internal/stats", {
-				headers: { Authorization: `Bearer ${this.env.CONTROL_TOKEN}` },
+				headers: { Authorization: `Bearer ${this.getControlToken()}` },
 				signal: AbortSignal.timeout(3000),
 			});
 			if (!response.ok) return;
@@ -570,10 +620,15 @@ app.get("/admin", (c) => {
 	c.header("Referrer-Policy", "no-referrer");
 	return c.html(ADMIN_HTML);
 });
-app.all("/api/admin/*", (c) => {
+app.all("/api/admin/*", async (c) => {
 	const url = new URL(c.req.url);
 	url.pathname = url.pathname.replace(/^\/api\/admin/, "/__admin");
-	return c.env.MY_CONTAINER.getByName("vless-ws").fetch(new Request(url, c.req.raw));
+	try {
+		return await c.env.MY_CONTAINER.getByName("vless-ws").fetch(new Request(url, c.req.raw));
+	} catch (error) {
+		console.error("Admin Durable Object request failed:", error);
+		return c.json({ error: "Admin service unavailable. Check Worker logs for details." }, 502);
+	}
 });
 app.get("/ws", (c) => {
 	if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.text("Expected Upgrade: websocket", 426);
