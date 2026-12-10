@@ -99,6 +99,8 @@ func normalizeUUID(value string) (string, error) {
 
 func (s *serverState) applyConfig(configs []accountConfig) error {
 	next := make(map[string]*accountRuntime, len(configs))
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, config := range configs {
 		uuid, err := normalizeUUID(config.UUID)
 		if err != nil {
@@ -114,19 +116,14 @@ func (s *serverState) applyConfig(configs []accountConfig) error {
 		if _, exists := next[uuid]; exists {
 			return errors.New("duplicate UUID in account configuration")
 		}
-		s.mu.Lock()
-		old := s.users[uuid]
-		s.mu.Unlock()
-		if old != nil {
+		if old := s.users[uuid]; old != nil {
 			old.config = config
 			next[uuid] = old
 		} else {
 			next[uuid] = &accountRuntime{config: config}
 		}
 	}
-	s.mu.Lock()
 	s.users = next
-	s.mu.Unlock()
 	return nil
 }
 
@@ -183,7 +180,7 @@ func readVLESSRequest(reader *bufio.Reader) (vlessRequest, error) {
 	if _, err := io.ReadFull(reader, clientUUID); err != nil {
 		return request, fmt.Errorf("read VLESS UUID: %w", err)
 	}
-	request.uuid = hex.EncodeToString(clientUUID)
+	request.uuid, _ = normalizeUUID(hex.EncodeToString(clientUUID))
 
 	addonLength, err := reader.ReadByte()
 	if err != nil {
@@ -334,18 +331,15 @@ func (s *serverState) vlessHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.release(user)
 
-	if _, err := stream.Write([]byte{request.version, 0}); err != nil {
-		return
-	}
 	destination := net.JoinHostPort(request.host, strconv.Itoa(int(request.port)))
 	if request.command == 1 {
-		s.proxyTCP(stream, buffered, destination, user)
+		s.proxyTCP(stream, buffered, destination, user, request.version)
 		return
 	}
-	s.proxyUDP(stream, buffered, destination, user)
+	s.proxyUDP(stream, buffered, destination, user, request.version)
 }
 
-func (s *serverState) proxyTCP(stream *websocketStream, buffered *bufio.Reader, destination string, user *accountRuntime) {
+func (s *serverState) proxyTCP(stream *websocketStream, buffered *bufio.Reader, destination string, user *accountRuntime, version byte) {
 	dialer := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	upstream, err := dialer.Dial("tcp", destination)
 	if err != nil {
@@ -353,6 +347,9 @@ func (s *serverState) proxyTCP(stream *websocketStream, buffered *bufio.Reader, 
 		return
 	}
 	defer upstream.Close()
+	if _, err := stream.Write([]byte{version, 0}); err != nil {
+		return
+	}
 
 	done := make(chan struct{}, 2)
 	go func() {
@@ -372,7 +369,7 @@ func (s *serverState) proxyTCP(stream *websocketStream, buffered *bufio.Reader, 
 	<-done
 }
 
-func (s *serverState) proxyUDP(stream *websocketStream, buffered *bufio.Reader, destination string, user *accountRuntime) {
+func (s *serverState) proxyUDP(stream *websocketStream, buffered *bufio.Reader, destination string, user *accountRuntime, version byte) {
 	address, err := net.ResolveUDPAddr("udp", destination)
 	if err != nil {
 		log.Printf("Resolve UDP destination %s failed: %v", destination, err)
@@ -384,6 +381,9 @@ func (s *serverState) proxyUDP(stream *websocketStream, buffered *bufio.Reader, 
 		return
 	}
 	defer upstream.Close()
+	if _, err := stream.Write([]byte{version, 0}); err != nil {
+		return
+	}
 
 	done := make(chan struct{}, 2)
 	go func() {
