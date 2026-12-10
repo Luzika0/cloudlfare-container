@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG XRAY_VERSION=26.11.9
+ARG XRAY_VERSION=26.10.31
 
 FROM alpine:3.22 AS xray-download
 ARG XRAY_VERSION
