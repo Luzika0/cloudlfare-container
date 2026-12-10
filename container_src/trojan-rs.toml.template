@@ -7,12 +7,6 @@ shutdown_timeout_secs = 15
 [server.outbound]
 block_private_addresses = true
 
-[server.grpc]
-max_concurrent_streams = 128
-max_read_buffer_bytes = 65536
-max_inbound_hunk_bytes = 4194304
-max_send_queue_bytes = 131072
-
 [[inbounds]]
 tag = "vless-ws"
 listen = ["0.0.0.0:8080"]
@@ -21,14 +15,6 @@ protocol = "vless"
 password = "${VLESS_UUID}"
 ws_host = "container"
 ws_path = "/ws"
-
-[[inbounds]]
-tag = "vless-grpc"
-listen = ["0.0.0.0:8082"]
-transport = "grpc"
-grpc_service_name = "${GRPC_NAME}"
-protocol = "vless"
-password = "${VLESS_UUID}"
 
 [log]
 level = "warn"
