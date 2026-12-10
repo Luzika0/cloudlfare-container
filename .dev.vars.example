@@ -1,2 +1,1 @@
-# No admin environment variables are required. Create the admin account on the first visit to /admin.
-# The internal container control token is generated and stored automatically.
+# No local Worker secrets are required.
