@@ -1,44 +1,60 @@
 package main
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"os/exec"
-	"strings"
+	"bufio"
+	"bytes"
+	"encoding/hex"
 	"testing"
 )
 
-func TestHealth(t *testing.T) {
-	w := httptest.NewRecorder()
-	newRouter().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
-	if w.Code != http.StatusOK || w.Body.Len() != 0 {
-		t.Fatalf("health: status=%d body=%q", w.Code, w.Body.String())
+func TestParseUUID(t *testing.T) {
+	const id = "de305d54-75b4-431b-adb2-eb6b9e546014"
+	got, err := parseUUID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(got) != "de305d5475b4431badb2eb6b9e546014" {
+		t.Fatalf("unexpected UUID bytes: %x", got)
+	}
+	if _, err := parseUUID("not-a-uuid"); err == nil {
+		t.Fatal("expected invalid UUID to be rejected")
 	}
 }
 
-func TestMessageAndInstance(t *testing.T) {
-	t.Setenv("MESSAGE", "hello from startup")
-	t.Setenv("INSTANCE_ID", "test-instance")
-	for _, path := range []string{"/container/one", "/lb", "/singleton"} {
-		w := httptest.NewRecorder()
-		newRouter().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "hello from startup") || !strings.Contains(w.Body.String(), "test-instance") {
-			t.Fatalf("%s: status=%d body=%q", path, w.Code, w.Body.String())
-		}
+func TestReadVLESSRequestDomain(t *testing.T) {
+	uuid, _ := parseUUID("de305d54-75b4-431b-adb2-eb6b9e546014")
+	// Version, UUID, addon length, TCP command, port 443, domain address, then early payload.
+	header := []byte{0}
+	header = append(header, uuid...)
+	header = append(header, 0, 1, 1, 0xbb, 2, byte(len("example.com")))
+	header = append(header, []byte("example.com")...)
+	header = append(header, []byte("early-data")...)
+
+	reader := bufio.NewReader(bytes.NewReader(header))
+	request, err := readVLESSRequest(reader, uuid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request.host != "example.com" || request.port != 443 || request.version != 0 {
+		t.Fatalf("unexpected request: %+v", request)
+	}
+	payload := make([]byte, len("early-data"))
+	if _, err := reader.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	if string(payload) != "early-data" {
+		t.Fatalf("early payload was not preserved: %q", payload)
 	}
 }
 
-func TestErrorExitsProcess(t *testing.T) {
-	if os.Getenv("TEST_CONTAINER_ERROR_EXIT") == "1" {
-		newRouter().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/error", nil))
-		return
-	}
-	command := exec.Command(os.Args[0], "-test.run=^TestErrorExitsProcess$")
-	command.Env = append(os.Environ(), "TEST_CONTAINER_ERROR_EXIT=1")
-	output, err := command.CombinedOutput()
-	exit, ok := err.(*exec.ExitError)
-	if !ok || exit.ExitCode() != 1 || !strings.Contains(string(output), "Exiting with code 1") {
-		t.Fatalf("expected exit 1 from error route; err=%v output=%s", err, output)
+func TestReadVLESSRequestRejectsWrongUUID(t *testing.T) {
+	expected, _ := parseUUID("de305d54-75b4-431b-adb2-eb6b9e546014")
+	other, _ := parseUUID("00000000-0000-0000-0000-000000000001")
+	header := append([]byte{0}, other...)
+	header = append(header, 0, 1, 1, 0xbb, 2, 11)
+	header = append(header, []byte("example.com")...)
+
+	if _, err := readVLESSRequest(bufio.NewReader(bytes.NewReader(header)), expected); err == nil {
+		t.Fatal("expected wrong UUID to be rejected")
 	}
 }

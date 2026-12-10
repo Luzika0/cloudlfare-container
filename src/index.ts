@@ -3,26 +3,37 @@ import { Hono } from "hono";
 
 const PORT = 8080;
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000;
-const POOL_SIZE = 3;
 
-export class MyContainer extends DurableObject<Env> {
+interface Bindings {
+	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
+	VLESS_UUID: string;
+}
+
+export class MyContainer extends DurableObject<Bindings> {
 	private starting: Promise<void> | undefined;
 	private monitoring: Promise<void> | undefined;
 
-	constructor(ctx: DurableObjectState, env: Env) {
+	constructor(ctx: DurableObjectState, env: Bindings) {
 		super(ctx, env);
-		const container = ctx.container;
-		if (container?.running) {
-			// Restore the timeout and exit monitoring after a DO restart.
+		if (ctx.container?.running) {
 			void ctx.blockConcurrencyWhile(() =>
-				container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS),
+				ctx.container!.setInactivityTimeout(INACTIVITY_TIMEOUT_MS),
 			);
 			this.observeExit();
 		}
 	}
 
 	async fetch(request: Request): Promise<Response> {
-		// Share startup across concurrent requests, including after a failed attempt.
+		if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+			return new Response("Expected a WebSocket upgrade", { status: 426 });
+		}
+		if (request.method !== "GET") {
+			return new Response("WebSocket connections require GET", { status: 405 });
+		}
+		if (!this.env.VLESS_UUID) {
+			return new Response("Server UUID is not configured", { status: 503 });
+		}
+
 		this.starting ??= this.startAndWaitForPort().finally(() => {
 			this.starting = undefined;
 		});
@@ -33,6 +44,8 @@ export class MyContainer extends DurableObject<Env> {
 		url.host = "container";
 		const forwarded = new Request(url, request);
 		forwarded.headers.delete("host");
+
+		// Return the container response unchanged: this preserves the 101 upgrade.
 		return this.ctx.container!.getTcpPort(PORT).fetch(forwarded);
 	}
 
@@ -42,18 +55,17 @@ export class MyContainer extends DurableObject<Env> {
 			container.start({
 				image: container.images.base,
 				instance: "lite",
-				enableInternet: false,
+				enableInternet: true,
 				env: {
-					MESSAGE: "I was passed in when the Durable Object started me!",
-					INSTANCE_ID: this.ctx.id.toString(),
+					VLESS_UUID: this.env.VLESS_UUID,
 				},
 			});
 		}
 		this.observeExit();
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 
-		// running means startup was requested, not that the HTTP server is ready.
 		const port = container.getTcpPort(PORT);
+		let lastError: unknown;
 		for (let attempt = 0; attempt < 100; attempt++) {
 			try {
 				const response = await port.fetch("http://container/health", {
@@ -61,20 +73,23 @@ export class MyContainer extends DurableObject<Env> {
 				});
 				await response.body?.cancel();
 				if (response.ok) return;
-			} catch {
-				// The port may not be listening yet. Retry the readiness probe only.
+				lastError = new Error(`Health check returned ${response.status}`);
+			} catch (error) {
+				lastError = error;
 			}
 			await scheduler.wait(200);
 		}
-		throw new Error("Container did not become ready on port 8080");
+		throw new Error("VLESS container did not become ready on port 8080", {
+			cause: lastError,
+		});
 	}
 
 	private observeExit(): void {
 		if (this.monitoring) return;
 		this.monitoring = this.ctx
 			.container!.monitor()
-			.then(() => console.log("Container exited successfully"))
-			.catch((error: unknown) => console.error("Container failed:", error))
+			.then(() => console.log("VLESS container exited successfully"))
+			.catch((error: unknown) => console.error("VLESS container failed:", error))
 			.finally(() => {
 				this.monitoring = undefined;
 			});
@@ -82,43 +97,32 @@ export class MyContainer extends DurableObject<Env> {
 	}
 }
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{ Bindings: Bindings }>();
 
 app.get("/", (c) =>
 	c.text(
-		"Available endpoints:\n" +
-			"GET /container/<ID> - Route to a named container\n" +
-			"GET /lb - Route to one of three container instances\n" +
-			"GET /error - Exit a dedicated test container with an error\n" +
-			"GET /singleton - Route to the same container instance",
+		"VLESS over WebSocket is running.\n" +
+			"WebSocket endpoint: /ws\n" +
+			"Transport: WebSocket\n" +
+			"Authentication: UUID\n" +
+			"Network: TCP",
 	),
 );
 
-app.get("/container/:id", (c) =>
-	c.env.MY_CONTAINER.getByName(`/container/${c.req.param("id")}`).fetch(
-		c.req.raw,
-	),
-);
+app.get("/health", (c) => c.json({ status: "ok", service: "vless-ws" }));
 
-app.get("/error", (c) =>
-	c.env.MY_CONTAINER.getByName("error-test").fetch(c.req.raw),
-);
-
-app.get("/lb", (c) => {
-	const index = Math.floor(Math.random() * POOL_SIZE);
-	return c.env.MY_CONTAINER.getByName(`pool-${index}`).fetch(c.req.raw);
+app.get("/ws", (c) => {
+	if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
+		return c.text("Expected Upgrade: websocket", 426);
+	}
+	return c.env.MY_CONTAINER.getByName("vless-ws").fetch(c.req.raw);
 });
 
-app.get("/singleton", (c) =>
-	c.env.MY_CONTAINER.getByName("singleton").fetch(c.req.raw),
-);
+app.notFound((c) => c.text("Not found. Connect to /ws.", 404));
 
 app.onError((error, c) => {
-	console.error("Container request failed:", error);
-	return c.text(
-		"Container request failed. Check the Worker logs and retry.",
-		502,
-	);
+	console.error("VLESS request failed:", error);
+	return c.text("VLESS proxy unavailable. Check Worker and Container logs.", 502);
 });
 
 export default app;
