@@ -1,100 +1,145 @@
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cloudflare/templates/tree/main/containers-template)
+# VLESS WebSocket on Cloudflare Containers
 
-# Containers Starter
+A VLESS TCP proxy transported over WebSocket, hosted in a Go Cloudflare Container and exposed through a Cloudflare Worker and Durable Object.
 
-![Containers Template Preview](https://imagedelivery.net/_yJ02hpOMj_EnGvsU2aygw/5aba1fb7-b937-46fd-fa67-138221082200/public)
+## Architecture
 
-<!-- dash-content-start -->
-
-Run a Go HTTP server in [Cloudflare Containers](https://developers.cloudflare.com/containers/), with a Worker routing requests to named instances, a single shared instance, or a pool of three instances.
-
-The template uses the `durable_object` scheduling policy. Each Durable Object selects its container image and size, passes environment variables at startup, waits for HTTP readiness, and monitors the container's exit. An intentional-failure route demonstrates error handling.
-
-<!-- dash-content-end -->
-
-## Get started
-
-Install Node.js and start a Docker-compatible engine before running this template locally. The template pins Wrangler 4.136.1; local development with the `durable_object` policy requires Wrangler 4.136.0 or later.
-
-Create a project with [C3](https://developers.cloudflare.com/workers/get-started/guide/):
-
-```bash
-npm create cloudflare@latest -- --template=cloudflare/templates/containers-template
+```text
+VLESS client (VLESS + WebSocket + TLS)
+             |
+             | wss://<worker-host>/ws
+             v
+       Cloudflare Worker
+             |
+             v
+     Durable Object (stable name: vless-ws)
+             |
+             | container port 8080 / WebSocket upgrade
+             v
+       Go VLESS container
+             |
+             | outbound TCP
+             v
+        Destination host
 ```
 
-From your new project directory, install dependencies and start the development server:
+The Worker and Durable Object handle routing and container lifecycle. The Go process handles the VLESS request header, UUID authentication, WebSocket stream, and outbound TCP connection.
 
-```bash
-npm install
+## Supported protocol
+
+- Protocol: VLESS
+- Transport: WebSocket
+- Path: `/ws`
+- Authentication: UUID
+- Network command: TCP CONNECT
+- Address types: IPv4, IPv6, and domain names
+- TLS: terminate TLS at Cloudflare; clients connect using `wss://`
+
+UDP and VLESS XTLS/REALITY are not implemented. This project is a TCP-over-WebSocket implementation, not a full Xray-core replacement.
+
+## Requirements
+
+- A Cloudflare account with Containers enabled for the account/region.
+- Node.js and npm.
+- Docker Desktop (running) for local container builds and Wrangler deployment.
+- A Cloudflare API login: `npx wrangler login`.
+
+## Configure the UUID secret
+
+Generate a UUID locally in PowerShell:
+
+```powershell
+[guid]::NewGuid().ToString()
+```
+
+From the repository root, store it as a Worker secret:
+
+```powershell
+npx wrangler secret put VLESS_UUID
+```
+
+Paste the UUID when Wrangler prompts. Do not put the UUID in `wrangler.jsonc`, source files, or Git.
+
+For local development, create a `.dev.vars` file in the repository root (it is ignored by Git):
+
+```dotenv
+VLESS_UUID=replace-with-your-uuid
+```
+
+The Durable Object passes this secret to the container only when it starts. If you rotate the secret, restart existing containers so they receive the new value.
+
+## Install and run locally
+
+Start Docker Desktop, then run:
+
+```powershell
+npm ci
+Push-Location .\container_src
+go test ./...
+Pop-Location
+npm run cf-typegen
+npm run check
 npm run dev
 ```
 
-Open [http://localhost:8787](http://localhost:8787) to see the available endpoints. The first container request builds and starts the Go server, so it can take longer than subsequent requests.
+Wrangler local development with Containers requires a Docker-compatible engine and Wrangler 4.136.0 or later. Open `http://localhost:8787/` for the service information. The WebSocket endpoint is:
 
-## Try the routes
-
-| Route            | Behavior                                                                                            |
-| ---------------- | --------------------------------------------------------------------------------------------------- |
-| `/`              | List the available endpoints without starting a container.                                          |
-| `/container/one` | Start or reuse the named instance `one`. Change the final path segment to use a different instance. |
-| `/singleton`     | Route every request to the same shared instance.                                                    |
-| `/lb`            | Randomly select one of three named instances. This is a fixed pool.                                 |
-| `/error`         | Stop a dedicated test instance with exit code 1. The Worker returns HTTP 502 and logs the failure.  |
-
-```bash
-curl http://localhost:8787/container/one
-curl http://localhost:8787/container/two
-curl http://localhost:8787/singleton
-curl http://localhost:8787/lb
-curl -i http://localhost:8787/error
+```text
+ws://localhost:8787/ws
 ```
 
-Successful container responses include the startup message and Durable Object ID. The Worker passes its ID through `INSTANCE_ID` so the output identifies each instance in both local development and deployed applications. Repeated requests for the same name reach the same Durable Object. A stopped container starts again on the next request; its local filesystem is not persistent application storage.
+Use a VLESS client configured with:
+- Address: `127.0.0.1`
+- Port: `8787`
+- UUID: the value in `.dev.vars`
+- Encryption: `none`
+- Network/transport: `ws`
+- WebSocket path: `/ws`
+- TLS: disabled for local development
 
-The `/lb` pool has three names, but `/container/<ID>` can start additional instances. Add authentication and application-specific limits before exposing arbitrary instance creation to users. Running containers count toward your [account limits](https://developers.cloudflare.com/containers/platform/limits/#account-limits).
-
-## How it works
-
-`wrangler.jsonc` associates the `MyContainer` Durable Object with the `durable_object` policy. The named image `base` is built from `Dockerfile` and exposed as `ctx.container.images.base`. The `exports` entry declares the class with SQLite storage.
-
-In `src/index.ts`, `MyContainer` extends `DurableObject` from `cloudflare:workers`. Its `fetch()` method:
-
-1. Starts the configured image with the `lite` instance size, outbound Internet access turned off, and `MESSAGE` and `INSTANCE_ID` environment variables.
-2. Waits for a successful response from `/health` on port 8080. Concurrent requests share this readiness check.
-3. Forwards the incoming request to `ctx.container.getTcpPort(8080)`. Application requests are not automatically retried.
-
-`monitor()` logs successful exits and failures. The Durable Object restores monitoring and its two-minute inactivity timeout when it restarts with an existing container. A pending monitor can keep the Durable Object active for up to 15 minutes, so the inactivity timeout is **not** a two-minute deadline from the last HTTP request. See the [Container API lifecycle methods](https://developers.cloudflare.com/containers/api/durable-object-container/#monitor).
-
-Edit `container_src/main.go` to change the Go server and `src/index.ts` to change routing or startup options. Set runtime environment variables in `start({ env: { ... } })`. Keep secrets out of source code; use [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/) when needed.
-
-## Check your changes
-
-```bash
-npm run cf-typegen
-npm run check
-npm test
-```
-
-The unit tests run the Worker code with mocked container boundaries, without Docker. To test the actual image, use `npm run dev` and the routes above. If Go is installed locally, run its handler and process-exit tests too:
-
-```bash
-cd container_src
-go test ./...
-```
+The first connection can take longer while Wrangler builds and starts the container.
 
 ## Deploy
 
-With Docker running, deploy the Worker and its named image:
+Make sure Docker Desktop is running and Wrangler is authenticated:
 
-```bash
+```powershell
+npx wrangler login
+npx wrangler secret put VLESS_UUID
 npm run deploy
 ```
 
-Use the deployed Worker URL to try the same routes. Container instances start when they receive requests. Updating the named image does not restart existing instances; running instances keep their startup image until they stop. See [image updates](https://developers.cloudflare.com/containers/guides/image-management/#roll-out-a-named-image-update).
+Use the deployed Worker hostname with:
+- Address: your Worker hostname
+- Port: `443`
+- UUID: the same UUID stored as the Worker secret
+- Encryption: `none`
+- Network/transport: `ws`
+- WebSocket path: `/ws`
+- TLS: enabled
+- SNI/Host: your Worker hostname
 
-## Learn more
+Cloudflare terminates TLS at its edge. The Worker forwards the WebSocket upgrade to the container. The container requires outbound Internet access to open destination TCP connections.
 
-- [Containers examples](https://developers.cloudflare.com/containers/examples/)
-- [Durable Object Container API](https://developers.cloudflare.com/containers/api/durable-object-container/)
-- [Scheduling policy](https://developers.cloudflare.com/containers/configuration/scheduling-policy/#use-the-durable-object-scheduling-policy)
-- [Local development](https://developers.cloudflare.com/containers/guides/local-dev/)
+## Useful commands
+
+```powershell
+npm run cf-typegen
+npm run check
+npm test
+Push-Location .\container_src
+go test ./...
+Pop-Location
+npm run dev
+npm run deploy
+```
+
+## Security and operations
+
+- Keep the UUID private and use a long, random UUID.
+- The Worker does not expose the container port directly; traffic enters through the Worker route.
+- The container uses constant-time UUID comparison.
+- Only VLESS TCP CONNECT is supported. UDP, DNS-over-UDP, mKCP, gRPC, and XTLS/REALITY are not supported.
+- Monitor Worker and Container logs for failed connections and container restarts.
+- Cloudflare Container availability, instance limits, outbound networking rules, and account quotas apply. Review the current Cloudflare Containers limits before production use.
+- An open WebSocket keeps its Durable Object active. Container inactivity timeout applies after the Durable Object becomes inactive.
