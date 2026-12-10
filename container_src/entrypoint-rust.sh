@@ -4,8 +4,8 @@ set -eu
 : "${VLESS_UUID:?VLESS_UUID Worker secret is required}"
 
 umask 077
-envsubst '${VLESS_UUID}' \
-  < /etc/trojan-rs/server.toml.template \
+sed "s|VLESS_UUID_PLACEHOLDER|${VLESS_UUID}|g" \
+  /etc/trojan-rs/server.toml.template \
   > /tmp/trojan-rs.toml
 
 echo "[entrypoint] validating Rust VPN configuration"
