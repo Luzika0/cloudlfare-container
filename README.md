@@ -30,7 +30,7 @@ Cloudflare edge TLS and VLESS Encryption are separate layers. Edge PQC protects 
 - TCP and UDP proxying through Xray-core.
 - Cloudflare Worker and Durable Object lifecycle management.
 - Dedicated container health endpoint on port 8081.
-- Xray version pinned to `26.11.9` in the Dockerfile.
+- Xray version pinned to `26.10.31` in the Dockerfile.
 
 ## Required Worker secrets
 
@@ -58,7 +58,7 @@ npx wrangler secret put VLESS_UUID
 Use the exact Xray version used by this container:
 
 ```powershell
-docker run --rm -it ghcr.io/xtls/xray-core:26.11.9 vlessenc
+docker run --rm -it ghcr.io/xtls/xray-core:26.10.31 vlessenc
 ```
 
 The command generates the server and client configuration values. Keep the output private. Put the generated server-side value (the value for inbound `settings.decryption`) into the Worker secret:
