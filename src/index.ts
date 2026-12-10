@@ -5,11 +5,20 @@ import { ADMIN_HTML } from "./admin";
 const PORT = 8080;
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000;
 const USAGE_POLL_MS = 30 * 1000;
+const PASSWORD_ITERATIONS = 600_000;
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 5;
+const encoder = new TextEncoder();
 
 interface Bindings {
 	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
-	ADMIN_TOKEN: string;
 	CONTROL_TOKEN: string;
+}
+
+interface AdminAuthRow {
+	salt: string;
+	password_hash: string;
 }
 
 interface UserRow {
@@ -57,6 +66,28 @@ export class MyContainer extends DurableObject<Bindings> {
 					boot_id TEXT NOT NULL,
 					upload_bytes INTEGER NOT NULL,
 					download_bytes INTEGER NOT NULL
+				)
+			`);
+			ctx.storage.sql.exec(`
+				CREATE TABLE IF NOT EXISTS admin_auth (
+					id INTEGER PRIMARY KEY CHECK (id = 1),
+					salt TEXT NOT NULL,
+					password_hash TEXT NOT NULL,
+					created_at INTEGER NOT NULL
+				)
+			`);
+			ctx.storage.sql.exec(`
+				CREATE TABLE IF NOT EXISTS admin_sessions (
+					token_hash TEXT PRIMARY KEY,
+					expires_at INTEGER NOT NULL
+				)
+			`);
+			ctx.storage.sql.exec(`
+				CREATE TABLE IF NOT EXISTS admin_login_attempts (
+					ip_hash TEXT PRIMARY KEY,
+					attempts INTEGER NOT NULL,
+					window_started_at INTEGER NOT NULL,
+					locked_until INTEGER NOT NULL
 				)
 			`);
 			const alarm = await ctx.storage.getAlarm();
@@ -133,7 +164,9 @@ export class MyContainer extends DurableObject<Bindings> {
 			}
 			await scheduler.wait(200);
 		}
-		throw new Error("VLESS container did not become ready on port 8080", { cause: lastError });
+		const error = new Error("VLESS container did not become ready on port 8080");
+		Object.defineProperty(error, "cause", { value: lastError });
+		throw error;
 	}
 
 	private observeExit(): void {
@@ -148,17 +181,192 @@ export class MyContainer extends DurableObject<Bindings> {
 		this.ctx.waitUntil(this.monitoring);
 	}
 
-	private authorized(request: Request): boolean {
-		const expected = this.env.ADMIN_TOKEN ?? "";
-		const provided = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-		if (!expected || expected.length !== provided.length) return false;
+	private base64(bytes: Uint8Array): string {
+		return btoa(String.fromCharCode(...bytes));
+	}
+
+	private async passwordHash(password: string, salt: Uint8Array): Promise<Uint8Array> {
+		const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+		const bits = await crypto.subtle.deriveBits(
+			{ name: "PBKDF2", salt, iterations: PASSWORD_ITERATIONS, hash: "SHA-256" },
+			key,
+			256,
+		);
+		return new Uint8Array(bits);
+	}
+
+	private async sha256(value: string): Promise<string> {
+		return this.base64(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value))));
+	}
+
+	private constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean {
+		if (left.length !== right.length) return false;
 		let difference = 0;
-		for (let i = 0; i < expected.length; i++) difference |= expected.charCodeAt(i) ^ provided.charCodeAt(i);
+		for (let i = 0; i < left.length; i++) difference |= left[i] ^ right[i];
 		return difference === 0;
 	}
 
+	private async readAuthBody(request: Request): Promise<Record<string, unknown> | null> {
+		const stream = request.body;
+		if (!stream) return null;
+		const declaredLength = Number(request.headers.get("Content-Length"));
+		if (Number.isFinite(declaredLength) && declaredLength > 4096) {
+			await stream.cancel();
+			return null;
+		}
+		const reader = stream.getReader();
+		const chunks: Uint8Array[] = [];
+		let length = 0;
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			length += value.byteLength;
+			if (length > 4096) {
+				await reader.cancel();
+				return null;
+			}
+			chunks.push(value);
+		}
+		const bytes = new Uint8Array(length);
+		let offset = 0;
+		for (const chunk of chunks) {
+			bytes.set(chunk, offset);
+			offset += chunk.byteLength;
+		}
+		try {
+			const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
+			return body !== null && typeof body === "object" && !Array.isArray(body)
+				? body as Record<string, unknown>
+				: null;
+		} catch {
+			return null;
+		}
+	}
+
+	private async createAdminSession(): Promise<Response> {
+		const rawToken = new Uint8Array(32);
+		crypto.getRandomValues(rawToken);
+		const token = this.base64(rawToken).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+		const expiresAt = Date.now() + SESSION_TTL_MS;
+		this.ctx.storage.sql.exec("DELETE FROM admin_sessions WHERE expires_at <= ?", Date.now());
+		this.ctx.storage.sql.exec(
+			"INSERT INTO admin_sessions (token_hash,expires_at) VALUES (?,?)",
+			await this.sha256(token),
+			expiresAt,
+		);
+		return Response.json(
+			{ token, expiresAt },
+			{ headers: { "Cache-Control": "no-store" } },
+		);
+	}
+
+	private async authorized(request: Request): Promise<boolean> {
+		const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+		if (!token || token.length > 128) return false;
+		const session = this.ctx.storage.sql
+			.exec("SELECT token_hash FROM admin_sessions WHERE token_hash=? AND expires_at>?", await this.sha256(token), Date.now())
+			.toArray()[0] as unknown as { token_hash: string } | undefined;
+		return session !== undefined;
+	}
+
+	private async loginIpHash(request: Request): Promise<string> {
+		return this.sha256(request.headers.get("CF-Connecting-IP") ?? "unknown");
+	}
+
+	private async loginIsLocked(ipHash: string): Promise<boolean> {
+		const attempt = this.ctx.storage.sql
+			.exec("SELECT locked_until FROM admin_login_attempts WHERE ip_hash=?", ipHash)
+			.toArray()[0] as unknown as { locked_until: number } | undefined;
+		return attempt !== undefined && attempt.locked_until > Date.now();
+	}
+
+	private recordLoginFailure(ipHash: string): void {
+		const now = Date.now();
+		const windowStart = now - LOGIN_WINDOW_MS;
+		this.ctx.storage.sql.exec(
+			"INSERT INTO admin_login_attempts (ip_hash,attempts,window_started_at,locked_until) VALUES (?,1,?,0) " +
+			"ON CONFLICT(ip_hash) DO UPDATE SET " +
+			"attempts=CASE WHEN window_started_at<=? THEN 1 ELSE attempts+1 END, " +
+			"window_started_at=CASE WHEN window_started_at<=? THEN excluded.window_started_at ELSE window_started_at END, " +
+			"locked_until=CASE WHEN window_started_at<=? THEN 0 WHEN attempts+1>=? THEN ? ELSE locked_until END",
+			ipHash, now, windowStart, windowStart, windowStart, LOGIN_MAX_ATTEMPTS, now + LOGIN_WINDOW_MS,
+		);
+	}
+
+	private async handleAdminAuth(request: Request, url: URL): Promise<Response | null> {
+		if (url.pathname === "/__admin/auth/status" && request.method === "GET") {
+			const configured = this.ctx.storage.sql
+				.exec("SELECT id FROM admin_auth WHERE id=1")
+				.toArray().length > 0;
+			return Response.json({ configured }, { headers: { "Cache-Control": "no-store" } });
+		}
+		if (url.pathname === "/__admin/auth/setup" && request.method === "POST") {
+			const existing = this.ctx.storage.sql.exec("SELECT id FROM admin_auth WHERE id=1").toArray();
+			if (existing.length > 0) return Response.json({ error: "Admin password is already set up" }, { status: 409 });
+			const body = await this.readAuthBody(request);
+			const password = body?.password;
+			if (typeof password !== "string" || [...password].length < 12 || [...password].length > 128) {
+				return Response.json({ error: "Password must be 12 to 128 characters" }, { status: 400 });
+			}
+			const salt = new Uint8Array(16);
+			crypto.getRandomValues(salt);
+			const saltValue = this.base64(salt);
+			const hashValue = this.base64(await this.passwordHash(password, salt));
+			this.ctx.storage.sql.exec(
+				"INSERT OR IGNORE INTO admin_auth (id,salt,password_hash,created_at) VALUES (1,?,?,?)",
+				saltValue, hashValue, Date.now(),
+			);
+			const stored = this.ctx.storage.sql
+				.exec("SELECT salt,password_hash FROM admin_auth WHERE id=1")
+				.toArray()[0] as unknown as AdminAuthRow | undefined;
+			if (!stored || stored.salt !== saltValue || stored.password_hash !== hashValue) {
+				return Response.json({ error: "Admin password is already set up" }, { status: 409 });
+			}
+			const response = await this.createAdminSession();
+			return new Response(response.body, { status: 201, headers: response.headers });
+		}
+		if (url.pathname === "/__admin/auth/login" && request.method === "POST") {
+			const ipHash = await this.loginIpHash(request);
+			if (await this.loginIsLocked(ipHash)) {
+				return Response.json(
+					{ error: "Too many sign-in attempts. Try again in 15 minutes." },
+					{ status: 429, headers: { "Retry-After": "900" } },
+				);
+			}
+			const body = await this.readAuthBody(request);
+			const password = body?.password;
+			if (typeof password !== "string" || [...password].length > 128) {
+				this.recordLoginFailure(ipHash);
+				return Response.json({ error: "Invalid password" }, { status: 401 });
+			}
+			const stored = this.ctx.storage.sql
+				.exec("SELECT salt,password_hash FROM admin_auth WHERE id=1")
+				.toArray()[0] as unknown as AdminAuthRow | undefined;
+			if (!stored) return Response.json({ error: "Admin password has not been set up" }, { status: 409 });
+			const suppliedHash = await this.passwordHash(password, Uint8Array.from(atob(stored.salt), (character) => character.charCodeAt(0)));
+			const expectedHash = Uint8Array.from(atob(stored.password_hash), (character) => character.charCodeAt(0));
+			if (!this.constantTimeEqual(suppliedHash, expectedHash)) {
+				this.recordLoginFailure(ipHash);
+				return Response.json({ error: "Incorrect password" }, { status: 401 });
+			}
+			this.ctx.storage.sql.exec("DELETE FROM admin_login_attempts WHERE ip_hash=?", ipHash);
+			return this.createAdminSession();
+		}
+		if (url.pathname.startsWith("/__admin/auth/") && url.pathname !== "/__admin/auth/logout") {
+			return Response.json({ error: "Not found" }, { status: 404 });
+		}
+		return null;
+	}
+
 	private async handleAdmin(request: Request, url: URL): Promise<Response> {
-		if (!this.authorized(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+		const authResponse = await this.handleAdminAuth(request, url);
+		if (authResponse) return authResponse;
+		if (!(await this.authorized(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
+		if (url.pathname === "/__admin/auth/logout" && request.method === "POST") {
+			const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+			if (token) this.ctx.storage.sql.exec("DELETE FROM admin_sessions WHERE token_hash=?", await this.sha256(token));
+			return Response.json({ ok: true });
+		}
 		if (!this.env.CONTROL_TOKEN) return Response.json({ error: "CONTROL_TOKEN is not configured" }, { status: 503 });
 
 		try {
@@ -355,9 +563,14 @@ const app = new Hono<{ Bindings: Bindings }>();
 
 app.get("/", (c) => c.text("VLESS over WebSocket is running.\nWebSocket endpoint: /ws\nTransport: WebSocket\nAuthentication: per-user UUID\nNetwork: TCP + UDP"));
 app.get("/health", (c) => c.json({ status: "ok", service: "vless-ws" }));
-app.get("/admin", (c) => c.html(ADMIN_HTML));
+app.get("/admin", (c) => {
+	c.header("Cache-Control", "no-store");
+	c.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+	c.header("X-Content-Type-Options", "nosniff");
+	c.header("Referrer-Policy", "no-referrer");
+	return c.html(ADMIN_HTML);
+});
 app.all("/api/admin/*", (c) => {
-	if (!c.env.ADMIN_TOKEN) return c.json({ error: "ADMIN_TOKEN is not configured" }, 503);
 	const url = new URL(c.req.url);
 	url.pathname = url.pathname.replace(/^\/api\/admin/, "/__admin");
 	return c.env.MY_CONTAINER.getByName("vless-ws").fetch(new Request(url, c.req.raw));

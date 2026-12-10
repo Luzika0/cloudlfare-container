@@ -53,29 +53,25 @@ VLESS over WebSocket does not provide a trustworthy hardware/device identifier. 
 
 ## Configure secrets
 
-Generate two different random secrets in PowerShell:
+Generate a random secret for the private Durable Object-to-container control API in PowerShell:
 
 ```powershell
-$admin = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
 $control = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
-$admin
 $control
 ```
 
-Store them as Worker secrets (paste the matching value at each prompt):
+Store it as a Worker secret:
 
 ```powershell
-npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put CONTROL_TOKEN
 ```
 
-- `ADMIN_TOKEN` protects the browser admin API. Keep it private.
 - `CONTROL_TOKEN` authenticates the private Durable Object-to-container control API. Never give it to clients.
-- Do not commit either value.
+- Do not commit it.
 
 The previous single-account `VLESS_UUID` secret is no longer used. After deploying this version, you may remove it with `npx wrangler secret delete VLESS_UUID`.
 
-For local development, copy the example file and insert two independently generated secrets:
+For local development, copy the example file and insert a generated secret:
 
 ```powershell
 Copy-Item .dev.vars.example .dev.vars
@@ -97,26 +93,25 @@ Pop-Location
 npm run dev
 ```
 
-Open `http://localhost:8787/admin`, paste the local `ADMIN_TOKEN`, and create a client. The VLESS endpoint is `ws://localhost:8787/ws` (TLS disabled locally).
+Open `http://localhost:8787/admin`, create an admin password on first visit, and then create a client. The VLESS endpoint is `ws://localhost:8787/ws` (TLS disabled locally).
 
 ## Deploy
 
-Make sure Docker Desktop is running and both production secrets are configured:
+Make sure Docker Desktop is running and the production control secret is configured:
 
 ```powershell
 npx wrangler login
-npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put CONTROL_TOKEN
 npm run deploy
 ```
 
-Open the admin panel:
+Open the admin panel and create your admin password on first visit:
 
 ```text
 https://<your-worker-host>/admin
 ```
 
-Paste the value of `ADMIN_TOKEN`. Create one UUID per client. Copy each generated UUID into the client configuration:
+Create one UUID per client. Copy each generated UUID into the client configuration:
 
 | Client setting | Value |
 |---|---|
@@ -142,7 +137,10 @@ This does not implement XTLS/REALITY, mKCP, gRPC transport, or a complete Xray-c
 
 ## Security and operations
 
-- Protect `ADMIN_TOKEN`; use HTTPS and do not share it with client users.
+- Create a strong admin password on first visit. The first person to complete setup becomes the admin, so deploy only when you are ready to initialize it.
+- Admin passwords are stored as salted PBKDF2 hashes. Admin browser sessions are stored as hashes and expire after 12 hours.
+- Sign-in is temporarily rate-limited after five incorrect passwords from the same IP.
+- Use HTTPS for the admin panel and do not share your password with client users.
 - Rotate a client's UUID from the panel to revoke its old credential.
 - Rotate `CONTROL_TOKEN` only with a coordinated deployment/restart because the container receives it at startup.
 - The admin page is publicly reachable, but all admin API operations require the bearer token.

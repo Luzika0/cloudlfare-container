@@ -6,7 +6,6 @@ function createEnv() {
 	const getByName = vi.fn(() => ({ fetch }));
 	const env = {
 		MY_CONTAINER: { getByName },
-		ADMIN_TOKEN: "admin-test-token",
 		CONTROL_TOKEN: "control-test-token",
 	} as unknown as Env;
 	return { env, fetch, getByName };
@@ -17,6 +16,9 @@ function wsRequest(url = "https://example.com/ws") {
 }
 
 function createContainer(running = false) {
+	let adminAuth: { salt: string; password_hash: string } | undefined;
+	const sessions = new Map<string, number>();
+	const loginAttempts = new Map<string, { attempts: number; windowStartedAt: number; lockedUntil: number }>();
 	const health = vi.fn(async () => new Response(null, { status: 200 }));
 	const forward = vi.fn(async (_request: Request) => new Response("upstream"));
 	let resolveExit: () => void;
@@ -44,9 +46,51 @@ function createContainer(running = false) {
 		})),
 	};
 	const waitUntil = vi.fn();
-	const sql = {
-		exec: vi.fn(() => ({ toArray: () => [] })),
-	};
+	const sql = { exec: vi.fn((statement: string, ...args: unknown[]) => {
+		const query = statement.toLowerCase().replace(/\s+/g, " ").trim();
+		let rows: unknown[] = [];
+		if (query.startsWith("select id from admin_auth")) {
+			rows = adminAuth ? [{ id: 1 }] : [];
+		} else if (query.startsWith("select salt,password_hash from admin_auth")) {
+			rows = adminAuth ? [adminAuth] : [];
+		} else if (query.startsWith("insert or ignore into admin_auth")) {
+			if (!adminAuth) adminAuth = { salt: args[0] as string, password_hash: args[1] as string };
+		} else if (query.startsWith("insert into admin_sessions")) {
+			sessions.set(args[0] as string, args[1] as number);
+		} else if (query.startsWith("select token_hash from admin_sessions")) {
+			const expiresAt = sessions.get(args[0] as string);
+			rows = expiresAt !== undefined && expiresAt > (args[1] as number)
+				? [{ token_hash: args[0] }]
+				: [];
+		} else if (query.startsWith("delete from admin_sessions where expires_at")) {
+			for (const [hash, expiresAt] of sessions) {
+				if (expiresAt <= (args[0] as number)) sessions.delete(hash);
+			}
+		} else if (query.startsWith("delete from admin_sessions where token_hash")) {
+			sessions.delete(args[0] as string);
+		} else if (query.startsWith("select locked_until from admin_login_attempts")) {
+			const attempt = loginAttempts.get(args[0] as string);
+			rows = attempt ? [{ locked_until: attempt.lockedUntil }] : [];
+		} else if (query.startsWith("insert into admin_login_attempts")) {
+			const hash = args[0] as string;
+			const now = args[1] as number;
+			const windowStart = args[2] as number;
+			const current = loginAttempts.get(hash);
+			if (!current || current.windowStartedAt <= windowStart) {
+				loginAttempts.set(hash, { attempts: 1, windowStartedAt: now, lockedUntil: 0 });
+			} else {
+				const attempts = current.attempts + 1;
+				loginAttempts.set(hash, {
+					attempts,
+					windowStartedAt: current.windowStartedAt,
+					lockedUntil: attempts >= (args[5] as number) ? args[6] as number : current.lockedUntil,
+				});
+			}
+		} else if (query.startsWith("delete from admin_login_attempts")) {
+			loginAttempts.delete(args[0] as string);
+		}
+		return { toArray: () => rows };
+	}) };
 	const object: MyContainer = Object.create(MyContainer.prototype);
 	Object.defineProperty(object, "ctx", {
 		value: {
@@ -58,7 +102,7 @@ function createContainer(running = false) {
 	});
 	Object.defineProperty(object, "env", {
 		configurable: true,
-		value: { ADMIN_TOKEN: "admin-test-token", CONTROL_TOKEN: "control-test-token" },
+		value: { CONTROL_TOKEN: "control-test-token" },
 	});
 	Object.defineProperty(object, "ready", { value: Promise.resolve() });
 	return {
@@ -78,6 +122,17 @@ function createContainer(running = false) {
 	};
 }
 
+function adminRequest(path: string, options: { method?: string; token?: string; body?: unknown } = {}) {
+	const headers = new Headers();
+	if (options.token) headers.set("Authorization", `Bearer ${options.token}`);
+	if (options.body !== undefined) headers.set("Content-Type", "application/json");
+	return new Request(`https://example.com/__admin${path}`, {
+		method: options.method ?? "GET",
+		headers,
+		body: options.body === undefined ? undefined : JSON.stringify(options.body),
+	});
+}
+
 afterEach(() => vi.restoreAllMocks());
 
 describe("Worker routes", () => {
@@ -93,7 +148,10 @@ describe("Worker routes", () => {
 		const { env, getByName } = createEnv();
 		const response = await worker.request("http://example.com/admin", undefined, env);
 		expect(response.status).toBe(200);
-		expect(await response.text()).toContain("VLESS Control Panel");
+		const html = await response.text();
+		expect(html).toContain("VLESS Control Panel");
+		expect(html).toContain("Set up your admin password");
+		expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
 		expect(getByName).not.toHaveBeenCalled();
 	});
 
@@ -108,10 +166,82 @@ describe("Worker routes", () => {
 	it("routes authenticated admin API requests to the Durable Object", async () => {
 		const { env, fetch } = createEnv();
 		const response = await worker.request("http://example.com/api/admin/users", {
-			headers: { Authorization: "Bearer admin-test-token" },
+			headers: { Authorization: "Bearer session-token" },
 		}, env);
 		expect(response.status).toBe(200);
 		expect(fetch).toHaveBeenCalledOnce();
+	});
+
+	it("requires first-time admin password setup and protects later requests with sessions", async () => {
+		const { object } = createContainer();
+		const password = "a-long-test-password";
+		const initialStatus = await object.fetch(adminRequest("/auth/status"));
+		expect(await initialStatus.json()).toEqual({ configured: false });
+
+		const shortPassword = await object.fetch(adminRequest("/auth/setup", {
+			method: "POST",
+			body: { password: "too-short" },
+		}));
+		expect(shortPassword.status).toBe(400);
+
+		const oversizedPassword = await object.fetch(adminRequest("/auth/setup", {
+			method: "POST",
+			body: { password: "x".repeat(5000) },
+		}));
+		expect(oversizedPassword.status).toBe(400);
+
+		const setup = await object.fetch(adminRequest("/auth/setup", {
+			method: "POST",
+			body: { password },
+		}));
+		expect(setup.status).toBe(201);
+		const setupSession = await setup.json() as { token: string };
+		expect(setupSession.token).toBeTruthy();
+
+		const repeatSetup = await object.fetch(adminRequest("/auth/setup", {
+			method: "POST",
+			body: { password: "another-long-password" },
+		}));
+		expect(repeatSetup.status).toBe(409);
+
+		const unauthorized = await object.fetch(adminRequest("/users"));
+		expect(unauthorized.status).toBe(401);
+
+		const badLogin = await object.fetch(adminRequest("/auth/login", {
+			method: "POST",
+			body: { password: "incorrect-password" },
+		}));
+		expect(badLogin.status).toBe(401);
+
+		const login = await object.fetch(adminRequest("/auth/login", {
+			method: "POST",
+			body: { password },
+		}));
+		expect(login.status).toBe(200);
+		const loginSession = await login.json() as { token: string };
+		const authorized = await object.fetch(adminRequest("/users", { token: loginSession.token }));
+		expect(authorized.status).toBe(200);
+
+		const logout = await object.fetch(adminRequest("/auth/logout", {
+			method: "POST",
+			token: loginSession.token,
+		}));
+		expect(logout.status).toBe(200);
+		const expiredSession = await object.fetch(adminRequest("/users", { token: loginSession.token }));
+		expect(expiredSession.status).toBe(401);
+
+		for (let attempt = 0; attempt < 5; attempt++) {
+			const failedAttempt = await object.fetch(adminRequest("/auth/login", {
+				method: "POST",
+				body: { password: "incorrect-password" },
+			}));
+			expect(failedAttempt.status).toBe(401);
+		}
+		const rateLimited = await object.fetch(adminRequest("/auth/login", {
+			method: "POST",
+			body: { password },
+		}));
+		expect(rateLimited.status).toBe(429);
 	});
 
 	it("rejects a request to /ws without a WebSocket upgrade", async () => {
