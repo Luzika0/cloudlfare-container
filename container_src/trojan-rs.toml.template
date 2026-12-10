@@ -26,7 +26,7 @@ ws_path = "/ws"
 tag = "vless-grpc"
 listen = ["0.0.0.0:8082"]
 transport = "grpc"
-grpc_service_name = "GunService"
+grpc_service_name = "${GRPC_NAME}"
 protocol = "vless"
 password = "${VLESS_UUID}"
 
