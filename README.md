@@ -37,7 +37,7 @@ The Durable Object stores accounts in SQLite and sends the current account list 
 - Configurable simultaneous connection limit per account.
 - Admin panel at `/admin`; admin API at `/api/admin/*`.
 - Durable Object SQLite storage for account records and collected usage.
-- Separate admin and internal container-control secrets.
+- Username/password admin sign-in with a secure session cookie; an internal container-control token is generated and stored automatically by the Durable Object.
 
 ## Important device-limit semantics
 
@@ -51,31 +51,20 @@ VLESS over WebSocket does not provide a trustworthy hardware/device identifier. 
 - Go 1.24.3 or compatible for local Go tests.
 - Wrangler login: `npx wrangler login`.
 
-## Configure secrets
+## Configure admin login
 
-Generate two different random secrets in PowerShell:
-
-```powershell
-$admin = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
-$control = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
-$admin
-$control
-```
-
-Store them as Worker secrets (paste the matching value at each prompt):
+Set two Worker secrets for the panel login. You choose the username and password; use a long, unique password and do not commit either value.
 
 ```powershell
-npx wrangler secret put ADMIN_TOKEN
-npx wrangler secret put CONTROL_TOKEN
+npx wrangler secret put ADMIN_USERNAME
+npx wrangler secret put ADMIN_PASSWORD
 ```
 
-- `ADMIN_TOKEN` protects the browser admin API. Keep it private.
-- `CONTROL_TOKEN` authenticates the private Durable Object-to-container control API. Never give it to clients.
-- Do not commit either value.
+The panel uses a signed, HttpOnly, Secure, SameSite session cookie. The internal Worker-to-container control token is generated automatically and persisted in Durable Object storage. You do not need to create or configure `ADMIN_TOKEN` or `CONTROL_TOKEN`.
 
 The previous single-account `VLESS_UUID` secret is no longer used. After deploying this version, you may remove it with `npx wrangler secret delete VLESS_UUID`.
 
-For local development, copy the example file and insert two independently generated secrets:
+For local development, copy the example file and set the same two values:
 
 ```powershell
 Copy-Item .dev.vars.example .dev.vars
@@ -97,16 +86,16 @@ Pop-Location
 npm run dev
 ```
 
-Open `http://localhost:8787/admin`, paste the local `ADMIN_TOKEN`, and create a client. The VLESS endpoint is `ws://localhost:8787/ws` (TLS disabled locally).
+Open `http://localhost:8787/admin` and sign in with the local `ADMIN_USERNAME` and `ADMIN_PASSWORD` values. The VLESS endpoint is `ws://localhost:8787/ws` (TLS disabled locally).
 
 ## Deploy
 
-Make sure Docker Desktop is running and both production secrets are configured:
+Make sure Docker Desktop is running and the admin login secrets are configured:
 
 ```powershell
 npx wrangler login
-npx wrangler secret put ADMIN_TOKEN
-npx wrangler secret put CONTROL_TOKEN
+npx wrangler secret put ADMIN_USERNAME
+npx wrangler secret put ADMIN_PASSWORD
 npm run deploy
 ```
 
@@ -116,7 +105,7 @@ Open the admin panel:
 https://<your-worker-host>/admin
 ```
 
-Paste the value of `ADMIN_TOKEN`. Create one UUID per client. Copy each generated UUID into the client configuration:
+Sign in with your username and password. Create a client, then use **Copy VLESS link** to import its ready-to-use connection into your VLESS-compatible VPN app. You can also copy the UUID and enter it manually:
 
 | Client setting | Value |
 |---|---|
@@ -142,11 +131,11 @@ This does not implement XTLS/REALITY, mKCP, gRPC transport, or a complete Xray-c
 
 ## Security and operations
 
-- Protect `ADMIN_TOKEN`; use HTTPS and do not share it with client users.
+- Protect `ADMIN_PASSWORD`; use HTTPS and do not share admin credentials with client users.
 - Rotate a client's UUID from the panel to revoke its old credential.
-- Rotate `CONTROL_TOKEN` only with a coordinated deployment/restart because the container receives it at startup.
-- The admin page is publicly reachable, but all admin API operations require the bearer token.
-- The internal control endpoints are only reachable through the Durable Object's container port and also require `CONTROL_TOKEN`.
+- The internal control token is generated and stored by the Durable Object; it is never shown to the browser or VPN clients.
+- The admin page is publicly reachable, but admin API operations require a valid signed login session.
+- The internal control endpoints are only reachable through the Durable Object's private container port and require the automatically generated internal token.
 - The panel's device count means simultaneous connections, not hardware identity.
 - Traffic counters are periodically persisted; they are not a real-time billing ledger.
 - Cloudflare Container instance sizes, quotas, pricing, outbound networking, and availability apply. Check the current Cloudflare documentation before production use.
