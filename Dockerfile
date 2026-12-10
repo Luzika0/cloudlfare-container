@@ -15,9 +15,9 @@ RUN cargo build --release --locked \
     && strip --strip-unneeded /src/target/release/trojan-rs
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates libgcc libstdc++ gettext \
+RUN apk add --no-cache ca-certificates libgcc libstdc++ gettext busybox-extras \
     && mkdir -p /etc/trojan-rs /www \
-    && printf 'ok\n' > /www/health
+    && printf 'ok\\n' > /www/health
 COPY --from=rust-build /src/target/release/trojan-rs /usr/local/bin/trojan-rs
 COPY --from=rust-build /src/LICENSE /usr/share/licenses/trojan-rs/LICENSE
 COPY container_src/trojan-rs.toml.template /etc/trojan-rs/server.toml.template
