@@ -56,12 +56,8 @@ VLESS over WebSocket does not provide a trustworthy hardware/device identifier. 
 Generate two different random secrets in PowerShell:
 
 ```powershell
-$bytes = New-Object byte[] 32
-[Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-$admin = [Convert]::ToBase64String($bytes)
-$bytes = New-Object byte[] 32
-[Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-$control = [Convert]::ToBase64String($bytes)
+$admin = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+$control = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
 $admin
 $control
 ```
