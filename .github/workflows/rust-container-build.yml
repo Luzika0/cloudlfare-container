@@ -3,7 +3,7 @@ name: Rust VPN container build
 on:
   push:
     branches:
-      - experiment/rust-vless-trojan-rs
+      - rust-only-grpc-next
   pull_request:
     branches:
       - main
@@ -22,4 +22,4 @@ jobs:
           context: .
           file: ./Dockerfile
           push: false
-          tags: cloudlfare-container:rust-test
+          tags: cloudlfare-container:rust-only-grpc-next
