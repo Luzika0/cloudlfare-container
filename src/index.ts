@@ -8,8 +8,9 @@ const USAGE_POLL_MS = 30 * 1000;
 
 interface Bindings {
 	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
-	ADMIN_TOKEN: string;
-	CONTROL_TOKEN: string;
+	ADMIN_USERNAME: string;
+	ADMIN_PASSWORD: string;
+
 }
 
 interface UserRow {
@@ -34,10 +35,18 @@ export class MyContainer extends DurableObject<Bindings> {
 	private monitoring: Promise<void> | undefined;
 	private usageSync: Promise<void> | undefined;
 	private readonly ready: Promise<void>;
+	private controlToken = "";
 
 	constructor(ctx: DurableObjectState, env: Bindings) {
 		super(ctx, env);
 		this.ready = ctx.blockConcurrencyWhile(async () => {
+			let controlToken = await ctx.storage.get<string>("internal_control_token");
+			if (!controlToken) {
+				const bytes = crypto.getRandomValues(new Uint8Array(32));
+				controlToken = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+				await ctx.storage.put("internal_control_token", controlToken);
+			}
+			this.controlToken = controlToken;
 			ctx.storage.sql.exec(`
 				CREATE TABLE IF NOT EXISTS users (
 					id TEXT PRIMARY KEY,
@@ -86,10 +95,6 @@ export class MyContainer extends DurableObject<Bindings> {
 		if (request.method !== "GET") {
 			return new Response("WebSocket connections require GET", { status: 405 });
 		}
-		if (!this.env.CONTROL_TOKEN) {
-			return new Response("Container control secret is not configured", { status: 503 });
-		}
-
 		this.starting ??= this.startAndWaitForPort().finally(() => {
 			this.starting = undefined;
 		});
@@ -109,7 +114,7 @@ export class MyContainer extends DurableObject<Bindings> {
 				image: container.images.base,
 				instance: "lite",
 				enableInternet: true,
-				env: { CONTROL_TOKEN: this.env.CONTROL_TOKEN },
+				env: { CONTROL_TOKEN: this.controlToken },
 			});
 		}
 		this.observeExit();
@@ -158,9 +163,6 @@ export class MyContainer extends DurableObject<Bindings> {
 	}
 
 	private async handleAdmin(request: Request, url: URL): Promise<Response> {
-		if (!this.authorized(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
-		if (!this.env.CONTROL_TOKEN) return Response.json({ error: "CONTROL_TOKEN is not configured" }, { status: 503 });
-
 		try {
 			if (url.pathname === "/__admin/users" && request.method === "GET") {
 				await this.syncUsage();
@@ -294,7 +296,7 @@ export class MyContainer extends DurableObject<Bindings> {
 			method: "PUT",
 			headers: {
 				"Content-Type": "application/json",
-				Authorization: `Bearer ${this.env.CONTROL_TOKEN}`,
+				Authorization: `Bearer ${this.controlToken}`,
 			},
 			body: JSON.stringify({ users }),
 		});
@@ -317,7 +319,7 @@ export class MyContainer extends DurableObject<Bindings> {
 		}
 		try {
 			const response = await container.getTcpPort(PORT).fetch("http://container/internal/stats", {
-				headers: { Authorization: `Bearer ${this.env.CONTROL_TOKEN}` },
+				headers: { Authorization: `Bearer ${this.controlToken}` },
 				signal: AbortSignal.timeout(3000),
 			});
 			if (!response.ok) return;
@@ -356,10 +358,48 @@ const app = new Hono<{ Bindings: Bindings }>();
 app.get("/", (c) => c.text("VLESS over WebSocket is running.\nWebSocket endpoint: /ws\nTransport: WebSocket\nAuthentication: per-user UUID\nNetwork: TCP + UDP"));
 app.get("/health", (c) => c.json({ status: "ok", service: "vless-ws" }));
 app.get("/admin", (c) => c.html(ADMIN_HTML));
-app.all("/api/admin/*", (c) => {
-	if (!c.env.ADMIN_TOKEN) return c.json({ error: "ADMIN_TOKEN is not configured" }, 503);
+
+async function makeSession(username: string, password: string): Promise<string> {
+	const timestamp = Date.now().toString();
+	const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+	const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(username + ":" + timestamp));
+	const encoded = btoa(String.fromCharCode(...new Uint8Array(signature))).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+	return timestamp + "." + encoded;
+}
+
+async function validSession(cookie: string | undefined, username: string, password: string): Promise<boolean> {
+	if (!cookie || !username || !password) return false;
+	const [timestamp, signature] = cookie.split(".");
+	const issued = Number(timestamp);
+	if (!Number.isFinite(issued) || Date.now() - issued > 12 * 60 * 60 * 1000 || issued > Date.now() + 60_000) return false;
+	const expected = await makeSession(username, password);
+	const expectedSignature = expected.split(".")[1] ?? "";
+	return signature === expectedSignature;
+}
+
+app.post("/api/admin/login", async (c) => {
+	if (!c.env.ADMIN_USERNAME || !c.env.ADMIN_PASSWORD) return c.json({ error: "Set ADMIN_USERNAME and ADMIN_PASSWORD Worker secrets first" }, 503);
+	const body = await c.req.json<{ username?: string; password?: string }>().catch(() => ({}));
+	const username = String(body.username ?? "");
+	const password = String(body.password ?? "");
+	if (username !== c.env.ADMIN_USERNAME || password !== c.env.ADMIN_PASSWORD) return c.json({ error: "Invalid username or password" }, 401);
+	const session = await makeSession(c.env.ADMIN_USERNAME, c.env.ADMIN_PASSWORD);
+	c.header("Set-Cookie", "vless_admin=" + session + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200");
+	return c.json({ ok: true });
+});
+
+app.post("/api/admin/logout", (c) => {
+	c.header("Set-Cookie", "vless_admin=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
+	return c.json({ ok: true });
+});
+
+app.all("/api/admin/*", async (c) => {
+	if (c.req.path === "/api/admin/login" || c.req.path === "/api/admin/logout") return c.json({ error: "Not found" }, 404);
+	if (!await validSession(c.req.header("Cookie")?.match(/(?:^|;\\s*)vless_admin=([^;]+)/)?.[1], c.env.ADMIN_USERNAME, c.env.ADMIN_PASSWORD)) {
+		return c.json({ error: "Please sign in again" }, 401);
+	}
 	const url = new URL(c.req.url);
-	url.pathname = url.pathname.replace(/^\/api\/admin/, "/__admin");
+	url.pathname = url.pathname.replace(/^\\/api\\/admin/, "/__admin");
 	return c.env.MY_CONTAINER.getByName("vless-ws").fetch(new Request(url, c.req.raw));
 });
 app.get("/ws", (c) => {
