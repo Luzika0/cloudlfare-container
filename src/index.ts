@@ -176,6 +176,7 @@ export class MyContainer extends DurableObject<Bindings> {
 					uuid: crypto.randomUUID(),
 					enabled: 1,
 					max_devices: maxDevices,
+					active_devices: 0,
 					upload_bytes: 0,
 					download_bytes: 0,
 					created_at: new Date().toISOString(),
@@ -253,7 +254,7 @@ export class MyContainer extends DurableObject<Bindings> {
 
 	private findUser(id: string): UserRow | undefined {
 		return this.ctx.storage.sql
-			.exec("SELECT id,name,uuid,enabled,max_devices,upload_bytes,download_bytes,created_at FROM users WHERE id=?", id)
+			.exec("SELECT id,name,uuid,enabled,max_devices,active_devices,upload_bytes,download_bytes,created_at FROM users WHERE id=?", id)
 			.toArray()[0] as unknown as UserRow | undefined;
 	}
 
