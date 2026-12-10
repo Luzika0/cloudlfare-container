@@ -12,7 +12,7 @@ tag = "vless-ws"
 listen = ["0.0.0.0:8080"]
 transport = "websocket"
 protocol = "vless"
-password = "${VLESS_UUID}"
+password = "VLESS_UUID_PLACEHOLDER"
 ws_host = "container"
 ws_path = "/ws"
 
