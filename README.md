@@ -51,25 +51,17 @@ VLESS over WebSocket does not provide a trustworthy hardware/device identifier. 
 - Go 1.24.3 or compatible for local Go tests.
 - Wrangler login: `npx wrangler login`.
 
-## Configure admin login
+## First-time admin setup
 
-Set two Worker secrets for the panel login. You choose the username and password; use a long, unique password and do not commit either value.
+No admin username or password environment variables are required. On the first visit to `/admin`, create your admin username and password in the setup screen. Use a password with at least 12 characters.
 
-```powershell
-npx wrangler secret put ADMIN_USERNAME
-npx wrangler secret put ADMIN_PASSWORD
-```
+The username and a salted PBKDF2 password hash are stored in the Durable Object's persistent SQLite storage. After setup, the page shows the normal sign-in screen. The first-time setup endpoint refuses to create another admin account once one exists. Login uses a signed, HttpOnly, Secure, SameSite session cookie.
 
-The panel uses a signed, HttpOnly, Secure, SameSite session cookie. The internal Worker-to-container control token is generated automatically and persisted in Durable Object storage. You do not need to create or configure `ADMIN_TOKEN` or `CONTROL_TOKEN`.
+The internal Worker-to-container control token is generated automatically and persisted in Durable Object storage. You do not need to create or configure `ADMIN_TOKEN` or `CONTROL_TOKEN`.
 
 The previous single-account `VLESS_UUID` secret is no longer used. After deploying this version, you may remove it with `npx wrangler secret delete VLESS_UUID`.
 
-For local development, copy the example file and set the same two values:
-
-```powershell
-Copy-Item .dev.vars.example .dev.vars
-notepad .dev.vars
-```
+For local development, no admin secrets are needed in `.dev.vars`; visit the local `/admin` page and create the first account there.
 
 ## Install, test, and run locally
 
@@ -90,12 +82,10 @@ Open `http://localhost:8787/admin` and sign in with the local `ADMIN_USERNAME` a
 
 ## Deploy
 
-Make sure Docker Desktop is running and the admin login secrets are configured:
+Make sure Docker Desktop is running, then deploy:
 
 ```powershell
 npx wrangler login
-npx wrangler secret put ADMIN_USERNAME
-npx wrangler secret put ADMIN_PASSWORD
 npm run deploy
 ```
 
