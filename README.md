@@ -1,26 +1,28 @@
 # Rust VLESS on Cloudflare Containers
 
-This project runs the Rust `trojan-rs` VLESS engine in a Cloudflare Durable Object Container and exposes VLESS over WebSocket through a Cloudflare Worker.
+This project runs the Rust Trojan-RS VLESS engine in a Cloudflare Durable Object Container. The container is configured with **both WebSocket and gRPC VLESS listeners** using the same VLESS UUID.
 
 ## Runtime
 
-- Rust only: no Go source, Go module, Go compiler, or Go runtime.
-- Multi-stage Docker build: Rust/Alpine builder, minimal Alpine runtime.
-- VLESS UUID authentication; no VLESS PQC/decryption secret.
-- WebSocket transport on container port `8080`, path `/ws`.
-- TCP and UDP proxy support provided by the pinned Trojan-RS build.
-- Health endpoint on container port `8081`.
-- A gRPC VLESS listener is configured inside the container on port `8082`, service name `GunService`.
+- Rust-only VPN runtime; no Go or Xray process is installed in the container.
+- Multi-stage Docker build with a minimal Alpine runtime.
+- Standard VLESS UUID authentication; encryption is `none` and no PQC is configured.
+- WebSocket listener: container TCP port `8080`, path `/ws`.
+- gRPC listener: container TCP port `8082`, service name `GunService`.
+- Health endpoint: container TCP port `8081`, path `/health`.
+- TCP and UDP forwarding are provided by the pinned Trojan-RS build.
 
-The runtime image contains only the Rust VPN executable, its required shared libraries, CA certificates, gettext for environment substitution, and the BusyBox health server. The Go implementation and its module files have been removed.
+The gRPC service name is set by `GRPC_NAME` and defaults to `GunService`. The Worker currently passes `GunService` to the container.
 
-## Current public endpoint
+## Public endpoints and transport availability
 
-The existing Worker exposes:
+### WebSocket
 
-- `wss://<worker-host>/ws`
+The existing public Worker endpoint remains:
 
-Use a standard VLESS UUID profile with:
+`wss://<worker-host>/ws`
+
+Use a standard VLESS profile:
 - Address: your Worker hostname
 - Port: `443`
 - UUID: the value stored in the `VLESS_UUID` Worker secret
@@ -35,20 +37,23 @@ Set the UUID as a Worker secret:
 npx wrangler secret put VLESS_UUID
 ```
 
-Do not commit the UUID to Git.
+### gRPC
 
-## gRPC status and required Cloudflare ingress
+The Rust container has a gRPC listener on port `8082` with service name `GunService`, but **the existing HTTP Worker route does not expose it publicly yet**. Public gRPC requires Cloudflare's Spectrum Worker-origin TCP ingress and a Worker `connect()` handler that forwards the raw bidirectional TCP stream to the container. It also requires a TLS certificate/key for the gRPC hostname so the container can negotiate TLS and HTTP/2 (ALPN `h2`).
 
-The Rust container has a gRPC listener configured on port `8082` with service name `GunService`. **The public gRPC endpoint is not enabled by the current Worker yet.** The current `fetch()` route only forwards WebSocket HTTP upgrades to port `8080`; it cannot transparently forward a raw bidirectional TCP/gRPC stream.
+Spectrum Worker origins are currently public beta. Cloudflare documents availability for Pro and Business zones, or Enterprise zones with Spectrum Enterprise enabled; Free zones are not supported for this ingress path. A zone without Spectrum Enterprise is limited to one Worker-origin application on one TCP port. See the [Cloudflare TCP-to-Worker requirements](https://developers.cloudflare.com/spectrum/how-to/route-tcp-traffic-to-a-worker/) and [bidirectional gRPC example](https://developers.cloudflare.com/workers/examples/bidirectional-grpc/).
 
-Cloudflare's supported public path for bidirectional gRPC is Spectrum TCP ingress to a Worker `connect()` handler, then a Durable Object socket, then the container TCP port. This requires:
-- A Cloudflare zone and Spectrum Worker-origin application entitlement (currently public beta; plan/zone restrictions apply).
-- A TCP Spectrum application targeting the Worker's deployed ID.
-- A gRPC hostname and TLS certificate/key available to the container.
-- A Worker `connect()` handler and Durable Object `connect()` forwarding both directions with half-close support.
-- A verified Rust gRPC listener that terminates TLS and negotiates HTTP/2 (ALPN `h2`).
+Do not switch a client to the gRPC profile until the Spectrum application, TCP `connect()` forwarding, TLS certificate, and real client test are complete.
 
-Do not publish or switch a VPN client to a gRPC profile until that full path is configured and tested. The WebSocket endpoint remains the working transport during this step.
+## Xray-compatible client template
+
+`config.template.json` contains two selectable Xray VLESS outbound profiles:
+- `vless-ws`: public Worker WebSocket endpoint.
+- `vless-grpc`: intended Spectrum TCP endpoint, using `grpcSettings.serviceName = "GunService"`.
+
+Replace the hostname and UUID placeholders before using it. The default routing rule selects WebSocket; change `outboundTag` to `vless-grpc` only after public gRPC ingress has been configured and tested.
+
+This JSON is a **client configuration template only**. The container runtime uses `container_src/trojan-rs.toml.template`; it does not run Xray.
 
 ## Build and deploy
 
@@ -62,8 +67,6 @@ npm test
 npm run deploy
 ```
 
-The Dockerfile builds the pinned Rust engine in a separate builder stage and copies only the executable and required runtime assets into the final Alpine image.
-
 ## Verify
 
 ```powershell
@@ -75,7 +78,8 @@ A browser GET to `/ws` is not a VLESS test. Verify with an Xray-compatible clien
 
 ## Security
 
-- Keep `VLESS_UUID` in Worker secrets.
+- Keep `VLESS_UUID` in Worker secrets; never commit it.
 - Use a strong, unique UUID and rotate it if exposed.
-- Do not expose the container's internal listener ports directly.
+- Keep gRPC TLS private keys in a secrets system; never commit certificate private keys.
+- Do not expose container listener ports directly.
 - Keep the Trojan-RS upstream commit pinned and retain its license.
