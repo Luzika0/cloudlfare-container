@@ -6,7 +6,7 @@ FROM golang:1.24-alpine AS build
 WORKDIR /app
 
 # Download any Go modules
-COPY container_src/go.mod container_src/go.sum ./
+COPY container_src/go.mod ./
 RUN go mod download
 
 # Copy container source code

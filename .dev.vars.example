@@ -1,1 +1,2 @@
-# No local Worker secrets are required.
+# Copy this file to .dev.vars and replace the value with a private UUID.
+VLESS_UUID=replace-with-your-uuid
