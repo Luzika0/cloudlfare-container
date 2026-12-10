@@ -90,7 +90,7 @@ Open the admin panel and create your admin password on first visit:
 https://<your-worker-host>/admin
 ```
 
-Create one UUID per client. Copy each generated UUID into the client configuration:
+Create one UUID per client. Use **Copy VLESS link** in the client table to import a ready-to-use profile, or copy the UUID and enter it manually:
 
 | Client setting | Value |
 |---|---|
