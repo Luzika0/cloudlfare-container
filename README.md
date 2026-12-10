@@ -1,6 +1,6 @@
 # VLESS WebSocket on Cloudflare Containers
 
-A Go VLESS proxy over WebSocket, routed by a Cloudflare Worker and Durable Object. Includes TCP and UDP commands, multiple UUID accounts, per-account traffic counters, concurrent connection limits, and a browser-based admin panel.
+A VLESS TCP and UDP proxy transported over WebSocket, hosted in a Go Cloudflare Container and exposed through a Cloudflare Worker and Durable Object.
 
 ## Architecture
 
@@ -10,122 +10,116 @@ VLESS client (VLESS + WebSocket + TLS)
              | wss://<worker-host>/ws
              v
        Cloudflare Worker
-          |          \
-          |           \ /admin + /api/admin/*
-          v            v
-  Durable Object     Browser admin panel
-  (SQLite account DB)
-          |
-          | WebSocket forwarding + private control API
-          v
+             |
+             v
+     Durable Object (stable name: vless-ws)
+             |
+             | container port 8080 / WebSocket upgrade
+             v
        Go VLESS container
-          |
-          +---- outbound TCP
-          |
-          +---- outbound UDP (requires container Internet egress)
+             |
+             | outbound TCP
+             v
+        Destination host
 ```
 
-The Durable Object stores accounts in SQLite and sends the current account list to the container over its private container port. The Go server enforces UUID authentication and simultaneous connection limits, forwards TCP/UDP traffic, and tracks upload/download bytes. The Durable Object periodically collects counters and persists usage totals.
+The Worker and Durable Object handle routing and container lifecycle. The Go process handles the VLESS request header, UUID authentication, WebSocket stream, and outbound TCP and UDP connections.
 
-## Features
+## Supported protocol
 
-- VLESS over WebSocket at `/ws`.
-- TCP CONNECT and UDP ASSOCIATE command handling (UDP datagrams are length-prefixed in the VLESS stream).
-- Multiple independent UUID accounts.
-- Create, enable/disable, rotate, and delete client accounts.
-- Per-account upload and download byte totals.
-- Configurable simultaneous connection limit per account.
-- Admin panel at `/admin`; admin API at `/api/admin/*`.
-- Durable Object SQLite storage for account records and collected usage.
-- Admin password authentication and an automatically managed internal container token.
+- Protocol: VLESS
+- Transport: WebSocket
+- Path: `/ws`
+- Authentication: UUID
+- Network commands: TCP CONNECT and UDP
+- Address types: IPv4, IPv6, and domain names
+- TLS: terminate TLS at Cloudflare; clients connect using `wss://`
 
-## Important device-limit semantics
-
-VLESS over WebSocket does not provide a trustworthy hardware/device identifier. The configured device limit therefore counts simultaneous authenticated VLESS connections per UUID. It does not identify a physical phone or prevent one device from opening multiple connections below the limit. Disabling or deleting an account blocks new connections; existing sessions close when their current connection ends.
+VLESS UDP is carried over the WebSocket stream using length-prefixed datagrams, then forwarded through an outbound UDP socket. TCP CONNECT remains supported. VLESS XTLS/REALITY are not implemented. This project is not a full Xray-core replacement.
 
 ## Requirements
 
-- Cloudflare account with Workers and Containers enabled. Containers are available on Workers Paid plans; account/region limits apply.
+- A Cloudflare account with Containers enabled for the account/region.
 - Node.js and npm.
-- Docker Desktop running for Wrangler container image builds/deploys.
-- Go 1.24.3 or compatible for local Go tests.
-- Wrangler login: `npx wrangler login`.
+- Docker Desktop (running) for local container builds and Wrangler deployment.
+- A Cloudflare API login: `npx wrangler login`.
 
-## Authentication
+## Configure the UUID secret
 
-No Cloudflare secret is required. The Durable Object creates a random token, persists it in its SQLite-backed storage, and passes it to the private container API. This token is internal only; users authenticate to the admin panel with the password they set on first visit, and VPN clients use their individual UUIDs.
-The first deployment of this change may restart an already-running container once so it can receive the generated token.
+Generate a UUID locally in PowerShell:
 
-The previous single-account `VLESS_UUID` secret is no longer used. After deploying this version, you may remove it with `npx wrangler secret delete VLESS_UUID`.
+```powershell
+[guid]::NewGuid().ToString()
+```
 
-## Install, test, and run locally
+From the repository root, store it as a Worker secret:
 
-Start Docker Desktop, then from the repository root:
+```powershell
+npx wrangler secret put VLESS_UUID
+```
+
+Paste the UUID when Wrangler prompts. Do not put the UUID in `wrangler.jsonc`, source files, or Git.
+
+For local development, create a `.dev.vars` file in the repository root (it is ignored by Git):
+
+```dotenv
+VLESS_UUID=replace-with-your-uuid
+```
+
+The Durable Object passes this secret to the container only when it starts. If you rotate the secret, restart existing containers so they receive the new value.
+
+## Install and run locally
+
+Start Docker Desktop, then run:
 
 ```powershell
 npm ci
-npm run cf-typegen
-npm run check
-npm test
 Push-Location .\container_src
 go test ./...
 Pop-Location
+npm run cf-typegen
+npm run check
 npm run dev
 ```
 
-Open `http://localhost:8787/admin`, create an admin password on first visit, and then create a client. The VLESS endpoint is `ws://localhost:8787/ws` (TLS disabled locally).
+Wrangler local development with Containers requires a Docker-compatible engine and Wrangler 4.136.0 or later. Open `http://localhost:8787/` for the service information. The WebSocket endpoint is:
+
+```text
+ws://localhost:8787/ws
+```
+
+Use a VLESS client configured with:
+- Address: `127.0.0.1`
+- Port: `8787`
+- UUID: the value in `.dev.vars`
+- Encryption: `none`
+- Network/transport: `ws`
+- WebSocket path: `/ws`
+- TLS: disabled for local development
+
+The first connection can take longer while Wrangler builds and starts the container.
 
 ## Deploy
 
-Make sure Docker Desktop is running:
+Make sure Docker Desktop is running and Wrangler is authenticated:
 
 ```powershell
 npx wrangler login
+npx wrangler secret put VLESS_UUID
 npm run deploy
 ```
 
-Open the admin panel and create your admin password on first visit:
+Use the deployed Worker hostname with:
+- Address: your Worker hostname
+- Port: `443`
+- UUID: the same UUID stored as the Worker secret
+- Encryption: `none`
+- Network/transport: `ws`
+- WebSocket path: `/ws`
+- TLS: enabled
+- SNI/Host: your Worker hostname
 
-```text
-https://<your-worker-host>/admin
-```
-
-Create one UUID per client. Use **Copy VLESS link** in the client table to import a ready-to-use profile, or copy the UUID and enter it manually:
-
-| Client setting | Value |
-|---|---|
-| Protocol | VLESS |
-| Address | Your Worker/custom domain |
-| Port | 443 |
-| UUID | UUID created in the admin panel |
-| Encryption | none |
-| Network | WebSocket |
-| Path | `/ws` |
-| TLS | Enabled |
-| SNI | Your Worker/custom domain |
-
-## Bandwidth accounting
-
-The Go process maintains upload/download counters per account. The Durable Object polls the internal stats endpoint every 30 seconds and accumulates deltas in SQLite. The panel shows the last collected totals. Because usage is polled, the final uncollected interval can be lost if the container stops unexpectedly. These are byte counters, not a bandwidth speed cap or monthly quota enforcement.
-
-## UDP and Cloudflare networking
-
-The VLESS UDP command is implemented as UDP datagrams carried inside the WebSocket stream. The Go process opens outbound UDP sockets to the requested destination. The container is started with `enableInternet: true`, which permits direct Internet egress; Cloudflare's outbound HTTP/HTTPS intercept mechanism does not proxy arbitrary UDP. UDP must be tested from the deployed account/region and may be affected by platform/account networking restrictions. DNS and QUIC use UDP and depend on successful UDP egress.
-
-This does not implement XTLS/REALITY, mKCP, gRPC transport, or a complete Xray-core feature set.
-
-## Security and operations
-
-- Create an admin password of 8 to 128 characters on first visit; no special characters are required. The first person to complete setup becomes the admin, so deploy only when you are ready to initialize it.
-- Admin passwords are stored as salted PBKDF2 hashes. Admin browser sessions are stored as hashes and expire after 12 hours.
-- Sign-in is temporarily rate-limited after five incorrect passwords from the same IP.
-- Use HTTPS for the admin panel and do not share your password with client users.
-- Rotate a client's UUID from the panel to revoke its old credential.
-- The admin page is publicly reachable, but all admin API operations require the bearer token.
-- The internal control token is generated and persisted by the Durable Object, and is only sent to the container over its private port.
-- The panel's device count means simultaneous connections, not hardware identity.
-- Traffic counters are periodically persisted; they are not a real-time billing ledger.
-- Cloudflare Container instance sizes, quotas, pricing, outbound networking, and availability apply. Check the current Cloudflare documentation before production use.
+Cloudflare terminates TLS at its edge. The Worker forwards the WebSocket upgrade to the container. The container requires outbound Internet access to open destination TCP connections.
 
 ## Useful commands
 
@@ -139,3 +133,13 @@ Pop-Location
 npm run dev
 npm run deploy
 ```
+
+## Security and operations
+
+- Keep the UUID private and use a long, random UUID.
+- The Worker does not expose the container port directly; traffic enters through the Worker route.
+- The container uses constant-time UUID comparison.
+- VLESS TCP CONNECT and UDP datagrams are supported. UDP availability still depends on Cloudflare Container outbound networking and destination reachability. mKCP, gRPC, and XTLS/REALITY are not supported.
+- Monitor Worker and Container logs for failed connections and container restarts.
+- Cloudflare Container availability, instance limits, outbound networking rules, and account quotas apply. Review the current Cloudflare Containers limits before production use.
+- An open WebSocket keeps its Durable Object active. Container inactivity timeout applies after the Durable Object becomes inactive.
