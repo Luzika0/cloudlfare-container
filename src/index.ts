@@ -8,8 +8,6 @@ const USAGE_POLL_MS = 30 * 1000;
 
 interface Bindings {
 	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
-	ADMIN_USERNAME: string;
-	ADMIN_PASSWORD: string;
 
 }
 
@@ -58,6 +56,14 @@ export class MyContainer extends DurableObject<Bindings> {
 					upload_bytes INTEGER NOT NULL DEFAULT 0,
 					download_bytes INTEGER NOT NULL DEFAULT 0,
 					created_at TEXT NOT NULL
+				)
+			`);
+			ctx.storage.sql.exec(`
+				CREATE TABLE IF NOT EXISTS admin_credentials (
+					id INTEGER PRIMARY KEY CHECK (id = 1),
+					username TEXT NOT NULL,
+					salt TEXT NOT NULL,
+					password_hash TEXT NOT NULL
 				)
 			`);
 			ctx.storage.sql.exec(`
@@ -155,6 +161,35 @@ export class MyContainer extends DurableObject<Bindings> {
 
 	private async handleAdmin(request: Request, url: URL): Promise<Response> {
 		try {
+			if (url.pathname === "/__admin/status" && request.method === "GET") {
+				const row = this.ctx.storage.sql.exec("SELECT username FROM admin_credentials WHERE id=1").toArray()[0];
+				return Response.json({ setupRequired: !row });
+			}
+			if (url.pathname === "/__admin/setup" && request.method === "POST") {
+				const body = await request.json() as { username?: string; password?: string };
+				const username = String(body.username ?? "").trim();
+				const password = String(body.password ?? "");
+				if (username.length < 3 || username.length > 64 || password.length < 12 || password.length > 256) return Response.json({ error: "Username must be 3–64 characters and password at least 12 characters." }, { status: 400 });
+				const existing = this.ctx.storage.sql.exec("SELECT id FROM admin_credentials WHERE id=1").toArray()[0];
+				if (existing) return Response.json({ error: "Admin account is already configured. Please sign in." }, { status: 409 });
+				const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+				const salt = Array.from(saltBytes, b => b.toString(16).padStart(2, "0")).join("");
+				const passwordHash = await this.hashPassword(password, salt);
+				this.ctx.storage.sql.exec("INSERT INTO admin_credentials (id,username,salt,password_hash) VALUES (1,?,?,?)", username, salt, passwordHash);
+				return this.createAdminSession(username);
+			}
+			if (url.pathname === "/__admin/login" && request.method === "POST") {
+				const body = await request.json() as { username?: string; password?: string };
+				const username = String(body.username ?? "");
+				const password = String(body.password ?? "");
+				const row = this.ctx.storage.sql.exec("SELECT username,salt,password_hash FROM admin_credentials WHERE id=1").toArray()[0] as { username: string; salt: string; password_hash: string } | undefined;
+				if (!row || username !== row.username || !await this.verifyPassword(password, row.salt, row.password_hash)) return Response.json({ error: "Invalid username or password" }, { status: 401 });
+				return this.createAdminSession(username);
+			}
+			if (url.pathname === "/__admin/logout" && request.method === "POST") {
+				return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json", "Set-Cookie": "vless_admin=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0" } });
+			}
+			if (!await this.isAdminSession(request.headers.get("Cookie"))) return Response.json({ error: "Please sign in again" }, { status: 401 });
 			if (url.pathname === "/__admin/users" && request.method === "GET") {
 				await this.syncUsage();
 				return Response.json({ users: this.listUsers() });
@@ -238,6 +273,46 @@ export class MyContainer extends DurableObject<Bindings> {
 			console.error("Admin API error:", error);
 			return Response.json({ error: "Admin operation failed" }, { status: 500 });
 		}
+	}
+
+	private async hashPassword(password: string, saltHex: string): Promise<string> {
+		const salt = new Uint8Array(saltHex.match(/.{2}/g)!.map(v => parseInt(v, 16)));
+		const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+		const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" }, material, 256);
+		return Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, "0")).join("");
+	}
+
+	private async verifyPassword(password: string, salt: string, expected: string): Promise<boolean> {
+		const actual = await this.hashPassword(password, salt);
+		if (actual.length !== expected.length) return false;
+		let diff = 0;
+		for (let i = 0; i < actual.length; i++) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+		return diff === 0;
+	}
+
+	private async createAdminSession(username: string): Promise<Response> {
+		const timestamp = Date.now().toString();
+		const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(this.controlToken), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+		const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(username + ":" + timestamp)));
+		const signature = btoa(String.fromCharCode(...sig)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+		return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json", "Set-Cookie": "vless_admin=" + timestamp + "." + signature + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200" } });
+	}
+
+	private async isAdminSession(cookieHeader: string | null): Promise<boolean> {
+		const cookie = cookieHeader?.match(/(?:^|;\s*)vless_admin=([^;]+)/)?.[1];
+		if (!cookie) return false;
+		const [timestamp, signature] = cookie.split(".");
+		const issued = Number(timestamp);
+		if (!Number.isFinite(issued) || Date.now() - issued > 12 * 60 * 60 * 1000 || issued > Date.now() + 60000) return false;
+		const row = this.ctx.storage.sql.exec("SELECT username FROM admin_credentials WHERE id=1").toArray()[0] as { username: string } | undefined;
+		if (!row) return false;
+		const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(this.controlToken), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+		const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(row.username + ":" + timestamp)));
+		const expected = btoa(String.fromCharCode(...sig)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+		if (signature.length !== expected.length) return false;
+		let diff = 0;
+		for (let i = 0; i < expected.length; i++) diff |= signature.charCodeAt(i) ^ expected.charCodeAt(i);
+		return diff === 0;
 	}
 
 	private listUsers(): UserRow[] {
@@ -350,46 +425,7 @@ app.get("/", (c) => c.text("VLESS over WebSocket is running.\nWebSocket endpoint
 app.get("/health", (c) => c.json({ status: "ok", service: "vless-ws" }));
 app.get("/admin", (c) => c.html(ADMIN_HTML));
 
-async function signSession(username: string, password: string, timestamp: string): Promise<string> {
-	const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-	const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(username + ":" + timestamp));
-	const bytes = new Uint8Array(signature);
-	let binary = "";
-	for (const value of bytes) binary += String.fromCharCode(value);
-	const encoded = btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-	return timestamp + "." + encoded;
-}
-
-async function validSession(cookie: string | undefined, username: string, password: string): Promise<boolean> {
-	if (!cookie || !username || !password) return false;
-	const [timestamp, signature] = cookie.split(".");
-	const issued = Number(timestamp);
-	if (!Number.isFinite(issued) || Date.now() - issued > 12 * 60 * 60 * 1000 || issued > Date.now() + 60_000) return false;
-	const expected = (await signSession(username, password, timestamp)).split(".")[1] ?? "";
-	return signature === expected;
-}
-
-app.post("/api/admin/login", async (c) => {
-	if (!c.env.ADMIN_USERNAME || !c.env.ADMIN_PASSWORD) return c.json({ error: "Set ADMIN_USERNAME and ADMIN_PASSWORD Worker secrets first" }, 503);
-	const body = await c.req.json<{ username?: string; password?: string }>().catch(() => null);
-	const username = String(body?.username ?? "");
-	const password = String(body?.password ?? "");
-	if (username !== c.env.ADMIN_USERNAME || password !== c.env.ADMIN_PASSWORD) return c.json({ error: "Invalid username or password" }, 401);
-	const session = await signSession(c.env.ADMIN_USERNAME, c.env.ADMIN_PASSWORD, Date.now().toString());
-	c.header("Set-Cookie", "vless_admin=" + session + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200");
-	return c.json({ ok: true });
-});
-
-app.post("/api/admin/logout", (c) => {
-	c.header("Set-Cookie", "vless_admin=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
-	return c.json({ ok: true });
-});
-
 app.all("/api/admin/*", async (c) => {
-	if (c.req.path === "/api/admin/login" || c.req.path === "/api/admin/logout") return c.json({ error: "Not found" }, 404);
-	if (!await validSession(c.req.header("Cookie")?.match(/(?:^|;\s*)vless_admin=([^;]+)/)?.[1], c.env.ADMIN_USERNAME, c.env.ADMIN_PASSWORD)) {
-		return c.json({ error: "Please sign in again" }, 401);
-	}
 	const url = new URL(c.req.url);
 	url.pathname = url.pathname.replace(/^\/api\/admin/, "/__admin");
 	return c.env.MY_CONTAINER.getByName("vless-ws").fetch(new Request(url, c.req.raw));
