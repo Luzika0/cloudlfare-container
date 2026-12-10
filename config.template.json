@@ -37,7 +37,9 @@
         "security": "tls",
         "tlsSettings": {
           "serverName": "YOUR_WORKER_HOSTNAME",
-          "alpn": ["http/1.1"]
+          "alpn": [
+            "http/1.1"
+          ]
         },
         "wsSettings": {
           "path": "/ws",
@@ -69,7 +71,9 @@
         "security": "tls",
         "tlsSettings": {
           "serverName": "YOUR_GRPC_SPECTRUM_HOSTNAME",
-          "alpn": ["h2"]
+          "alpn": [
+            "h2"
+          ]
         },
         "grpcSettings": {
           "serviceName": "GunService",
@@ -93,7 +97,9 @@
     "rules": [
       {
         "type": "field",
-        "inboundTag": ["local-socks"],
+        "inboundTag": [
+          "local-socks"
+        ],
         "outboundTag": "vless-ws"
       }
     ]
