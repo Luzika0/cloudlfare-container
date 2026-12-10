@@ -44,7 +44,7 @@ interface RuntimeStats {
 export class MyContainer extends DurableObject<Bindings> {
 	private starting: Promise<void> | undefined;
 	private monitoring: Promise<void> | undefined;
-	private usageSync: Promise<void> | undefined;
+	private usageSync: Promise<boolean> | undefined;
 	private controlToken = "";
 	private readonly ready: Promise<void>;
 
@@ -418,8 +418,12 @@ export class MyContainer extends DurableObject<Bindings> {
 
 		try {
 			if (url.pathname === "/__admin/users" && request.method === "GET") {
-				await this.syncUsage();
-				return Response.json({ users: this.listUsers().map((user) => this.toPublicUser(user)) });
+				const connectionsAvailable = await this.syncUsage();
+				return Response.json({
+					users: this.listUsers().map((user) => this.toPublicUser(user, connectionsAvailable)),
+					connectionsAvailable,
+					connectionSnapshotAt: connectionsAvailable ? new Date().toISOString() : null,
+				});
 			}
 			if (url.pathname === "/__admin/users" && request.method === "POST") {
 				const body = (await request.json()) as { name?: string; maxDevices?: number };
@@ -484,11 +488,13 @@ export class MyContainer extends DurableObject<Bindings> {
 				return Response.json({ user: this.toPublicUser(this.findUser(current.id)!) });
 			}
 			if (url.pathname === "/__admin/stats" && request.method === "GET") {
-				await this.syncUsage();
+				const connectionsAvailable = await this.syncUsage();
 				const rows = this.listUsers();
 				return Response.json({
 					accounts: rows.length,
-					activeConnections: rows.reduce((sum, user) => sum + user.active_devices, 0),
+					activeConnections: connectionsAvailable ? rows.reduce((sum, user) => sum + user.active_devices, 0) : null,
+					connectionsAvailable,
+					connectionSnapshotAt: connectionsAvailable ? new Date().toISOString() : null,
 					enabled: rows.filter((user) => user.enabled === 1).length,
 					uploadBytes: rows.reduce((sum, user) => sum + user.upload_bytes, 0),
 					downloadBytes: rows.reduce((sum, user) => sum + user.download_bytes, 0),
@@ -517,14 +523,14 @@ export class MyContainer extends DurableObject<Bindings> {
 			.toArray()[0] as unknown as UserRow | undefined;
 	}
 
-	private toPublicUser(user: UserRow) {
+	private toPublicUser(user: UserRow, connectionsAvailable = true) {
 		return {
 			id: user.id,
 			name: user.name,
 			uuid: user.uuid,
 			enabled: user.enabled,
 			maxDevices: user.max_devices,
-			activeDevices: user.active_devices,
+			activeDevices: connectionsAvailable ? user.active_devices : null,
 			uploadBytes: user.upload_bytes,
 			downloadBytes: user.download_bytes,
 			totalBytes: user.upload_bytes + user.download_bytes,
@@ -560,26 +566,27 @@ export class MyContainer extends DurableObject<Bindings> {
 		await response.body?.cancel();
 	}
 
-	private syncUsage(): Promise<void> {
+	private syncUsage(): Promise<boolean> {
 		this.usageSync ??= this.collectUsage().finally(() => {
 			this.usageSync = undefined;
 		});
 		return this.usageSync;
 	}
 
-	private async collectUsage(): Promise<void> {
+	private async collectUsage(): Promise<boolean> {
 		const container = this.ctx.container;
-		if (!container?.running) {
-			this.ctx.storage.sql.exec("UPDATE users SET active_devices=0");
-			return;
-		}
+		if (!container?.running) return false;
 		try {
 			const response = await container.getTcpPort(PORT).fetch("http://container/internal/stats", {
 				headers: { Authorization: `Bearer ${this.getControlToken()}` },
 				signal: AbortSignal.timeout(3000),
 			});
-			if (!response.ok) return;
+			if (!response.ok) return false;
 			const stats = (await response.json()) as RuntimeStats;
+			if (!stats || typeof stats.bootId !== "string" || !stats.users || typeof stats.users !== "object") return false;
+			// A successful runtime snapshot is authoritative: clear persisted counts first so
+			// removed, disconnected, or no-longer-reported UUIDs cannot retain stale sessions.
+			this.ctx.storage.sql.exec("UPDATE users SET active_devices=0");
 			for (const [uuid, usage] of Object.entries(stats.users ?? {})) {
 				const previous = this.ctx.storage.sql
 					.exec("SELECT boot_id,upload_bytes,download_bytes FROM usage_snapshot WHERE uuid=?", uuid)
@@ -603,8 +610,10 @@ export class MyContainer extends DurableObject<Bindings> {
 					usage.upload, usage.download, uuid,
 				);
 			}
+			return true;
 		} catch (error) {
-			console.warn("Unable to collect VLESS usage counters:", error);
+			console.warn("Unable to collect VLESS runtime stats:", error);
+			return false;
 		}
 	}
 }
