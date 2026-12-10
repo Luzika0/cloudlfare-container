@@ -79,7 +79,7 @@ export class MyContainer extends DurableObject<Bindings> {
 			}
 			await scheduler.wait(200);
 		}
-		throw new Error("Xray container did not become ready", { cause: lastError });
+		throw new Error("Rust VLESS container did not become ready", { cause: lastError });
 	}
 
 	private observeExit(): void {
@@ -99,11 +99,11 @@ const app = new Hono<{ Bindings: Bindings }>();
 
 app.get("/", (c) =>
 	c.text(
-		"VLESS over WebSocket is running.\\n" +
-			"WebSocket endpoint: /ws\\n" +
-			"Engine: Trojan-RS (Rust)\\n" +
-			"Authentication: standard VLESS UUID (no PQC)\\n" +
-			"Network: TCP and UDP\\n" +
+		"VLESS over WebSocket is running.\n" +
+			"WebSocket endpoint: /ws\n" +
+			"Engine: Trojan-RS (Rust)\n" +
+			"Authentication: standard VLESS UUID (no PQC)\n" +
+			"Network: TCP and UDP\n" +
 			"gRPC listener: configured internally on port 8082; public Worker ingress is not enabled",
 	),
 );
