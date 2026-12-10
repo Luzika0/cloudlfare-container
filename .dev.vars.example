@@ -1,3 +1,2 @@
-# Admin panel credentials for local development.
-ADMIN_USERNAME=change-this-admin-username
-ADMIN_PASSWORD=replace-with-a-long-unique-password
+# No admin environment variables are required. Create the admin account on the first visit to /admin.
+# The internal container control token is generated and stored automatically.
