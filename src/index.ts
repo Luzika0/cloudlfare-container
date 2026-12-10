@@ -8,7 +8,6 @@ const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000;
 interface Bindings {
 	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
 	VLESS_UUID: string;
-	VLESS_DECRYPTION: string;
 }
 
 export class MyContainer extends DurableObject<Bindings> {
@@ -32,8 +31,8 @@ export class MyContainer extends DurableObject<Bindings> {
 		if (request.method !== "GET") {
 			return new Response("WebSocket connections require GET", { status: 405 });
 		}
-		if (!this.env.VLESS_UUID || !this.env.VLESS_DECRYPTION) {
-			return new Response("VLESS UUID or PQC decryption secret is not configured", { status: 503 });
+		if (!this.env.VLESS_UUID) {
+			return new Response("VLESS UUID is not configured", { status: 503 });
 		}
 
 		this.starting ??= this.startAndWaitForPort().finally(() => {
@@ -59,7 +58,6 @@ export class MyContainer extends DurableObject<Bindings> {
 				enableInternet: true,
 				env: {
 					VLESS_UUID: this.env.VLESS_UUID,
-					VLESS_DECRYPTION: this.env.VLESS_DECRYPTION,
 				},
 			});
 		}
@@ -81,15 +79,15 @@ export class MyContainer extends DurableObject<Bindings> {
 			}
 			await scheduler.wait(200);
 		}
-		throw new Error("Xray container did not become ready", { cause: lastError });
+		throw new Error("Rust VLESS container did not become ready", { cause: lastError });
 	}
 
 	private observeExit(): void {
 		if (this.monitoring) return;
 		this.monitoring = this.ctx
 			.container!.monitor()
-			.then(() => console.log("Xray container exited successfully"))
-			.catch((error: unknown) => console.error("Xray container failed:", error))
+			.then(() => console.log("Rust VLESS container exited successfully"))
+			.catch((error: unknown) => console.error("Rust VLESS container failed:", error))
 			.finally(() => {
 				this.monitoring = undefined;
 			});
@@ -103,13 +101,14 @@ app.get("/", (c) =>
 	c.text(
 		"VLESS over WebSocket is running.\n" +
 			"WebSocket endpoint: /ws\n" +
-			"Engine: Xray-core\n" +
-			"Authentication: UUID + VLESS Encryption (ML-KEM-768 + X25519)\n" +
-			"Network: TCP and UDP",
+			"Engine: Trojan-RS (Rust)\n" +
+			"Authentication: standard VLESS UUID (no PQC)\n" +
+			"Network: TCP and UDP\n" +
+			"gRPC listener: configured internally on port 8082; public Worker ingress is not enabled",
 	),
 );
 
-app.get("/health", (c) => c.json({ status: "ok", service: "xray-vless-ws" }));
+app.get("/health", (c) => c.json({ status: "ok", service: "rust-vless-ws" }));
 
 app.get("/ws", (c) => {
 	if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
@@ -122,7 +121,7 @@ app.notFound((c) => c.text("Not found. Connect to /ws.", 404));
 
 app.onError((error, c) => {
 	console.error("VLESS request failed:", error);
-	return c.text("VLESS proxy unavailable. Check Worker and Container logs.", 502);
+	return c.text("VLESS proxy unavailable. Check Worker and Rust container logs.", 502);
 });
 
 export default app;
