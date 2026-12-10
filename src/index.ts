@@ -32,6 +32,7 @@ interface RuntimeStats {
 export class MyContainer extends DurableObject<Bindings> {
 	private starting: Promise<void> | undefined;
 	private monitoring: Promise<void> | undefined;
+	private usageSync: Promise<void> | undefined;
 	private readonly ready: Promise<void>;
 
 	constructor(ctx: DurableObjectState, env: Bindings) {
@@ -274,7 +275,11 @@ export class MyContainer extends DurableObject<Bindings> {
 	}
 
 	private async pushConfigIfRunning(): Promise<void> {
-		if (this.ctx.container?.running) await this.pushConfig();
+		if (this.starting) {
+			await this.starting;
+		} else if (this.ctx.container?.running) {
+			await this.pushConfig();
+		}
 	}
 
 	private async pushConfig(): Promise<void> {
@@ -297,7 +302,14 @@ export class MyContainer extends DurableObject<Bindings> {
 		await response.body?.cancel();
 	}
 
-	private async syncUsage(): Promise<void> {
+	private syncUsage(): Promise<void> {
+		this.usageSync ??= this.collectUsage().finally(() => {
+			this.usageSync = undefined;
+		});
+		return this.usageSync;
+	}
+
+	private async collectUsage(): Promise<void> {
 		const container = this.ctx.container;
 		if (!container?.running) {
 			this.ctx.storage.sql.exec("UPDATE users SET active_devices=0");
