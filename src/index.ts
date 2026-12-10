@@ -3,8 +3,6 @@ import { Hono } from "hono";
 
 const VLESS_PORT = 8080;
 const HEALTH_PORT = 8081;
-const GRPC_PORT = 8082;
-const GRPC_SERVICE_NAME = "GunService";
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000;
 
 interface Bindings {
@@ -60,7 +58,6 @@ export class MyContainer extends DurableObject<Bindings> {
 				enableInternet: true,
 				env: {
 					VLESS_UUID: this.env.VLESS_UUID,
-					GRPC_NAME: GRPC_SERVICE_NAME,
 				},
 			});
 		}
@@ -106,12 +103,11 @@ app.get("/", (c) =>
 			"WebSocket endpoint: /ws\n" +
 			"Engine: Trojan-RS (Rust)\n" +
 			"Authentication: standard VLESS UUID (no PQC)\n" +
-			"Network: TCP and UDP\n" +
-			`gRPC listener: configured internally on port ${GRPC_PORT}; service name: ${GRPC_SERVICE_NAME}; public ingress requires Spectrum TCP`,
+			"Network: TCP and UDP",
 	),
 );
 
-app.get("/health", (c) => c.json({ status: "ok", service: "rust-vless-hybrid", transports: ["ws", "grpc"], grpcServiceName: GRPC_SERVICE_NAME }));
+app.get("/health", (c) => c.json({ status: "ok", service: "rust-vless-ws", transport: "ws" }));
 
 app.get("/ws", (c) => {
 	if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
