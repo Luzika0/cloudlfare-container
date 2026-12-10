@@ -15,7 +15,7 @@ RUN cargo build --release --locked \
     && strip --strip-unneeded /src/target/release/trojan-rs
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates libgcc libstdc++ gettext busybox-extras \
+RUN apk add --no-cache ca-certificates libgcc libstdc++ busybox-extras \
     && mkdir -p /etc/trojan-rs /www \
     && printf 'ok\\n' > /www/health
 COPY --from=rust-build /src/target/release/trojan-rs /usr/local/bin/trojan-rs
