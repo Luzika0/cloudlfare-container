@@ -1,0 +1,101 @@
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "inbounds": [
+    {
+      "tag": "local-socks",
+      "listen": "127.0.0.1",
+      "port": 10808,
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": true
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "vless-ws",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "YOUR_WORKER_HOSTNAME",
+            "port": 443,
+            "users": [
+              {
+                "id": "YOUR-VLESS-UUID",
+                "encryption": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "ws",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "YOUR_WORKER_HOSTNAME",
+          "alpn": ["http/1.1"]
+        },
+        "wsSettings": {
+          "path": "/ws",
+          "headers": {
+            "Host": "YOUR_WORKER_HOSTNAME"
+          }
+        }
+      }
+    },
+    {
+      "tag": "vless-grpc",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "YOUR_GRPC_SPECTRUM_HOSTNAME",
+            "port": 443,
+            "users": [
+              {
+                "id": "YOUR-VLESS-UUID",
+                "encryption": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "grpc",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "YOUR_GRPC_SPECTRUM_HOSTNAME",
+          "alpn": ["h2"]
+        },
+        "grpcSettings": {
+          "serviceName": "GunService",
+          "multiMode": true
+        }
+      }
+    },
+    {
+      "tag": "direct",
+      "protocol": "freedom",
+      "settings": {}
+    },
+    {
+      "tag": "block",
+      "protocol": "blackhole",
+      "settings": {}
+    }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": ["local-socks"],
+        "outboundTag": "vless-ws"
+      }
+    ]
+  }
+}
