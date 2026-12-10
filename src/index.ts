@@ -299,7 +299,10 @@ export class MyContainer extends DurableObject<Bindings> {
 
 	private async syncUsage(): Promise<void> {
 		const container = this.ctx.container;
-		if (!container?.running) return;
+		if (!container?.running) {
+			this.ctx.storage.sql.exec("UPDATE users SET active_devices=0");
+			return;
+		}
 		try {
 			const response = await container.getTcpPort(PORT).fetch("http://container/internal/stats", {
 				headers: { Authorization: `Bearer ${this.env.CONTROL_TOKEN}` },
@@ -316,6 +319,7 @@ export class MyContainer extends DurableObject<Bindings> {
 						"INSERT INTO usage_snapshot (uuid,boot_id,upload_bytes,download_bytes) VALUES (?,?,?,?) ON CONFLICT(uuid) DO UPDATE SET boot_id=excluded.boot_id,upload_bytes=excluded.upload_bytes,download_bytes=excluded.download_bytes",
 						uuid, stats.bootId, usage.upload, usage.download,
 					);
+					this.ctx.storage.sql.exec("UPDATE users SET active_devices=? WHERE uuid=?", usage.active, uuid);
 					continue;
 				}
 				const uploadDelta = Math.max(0, usage.upload - previous.upload_bytes);
