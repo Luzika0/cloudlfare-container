@@ -116,7 +116,6 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 			enableInternet: true,
 			env: {
 				VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014",
-				GRPC_NAME: "GunService",
 			},
 		});
 		expect(container.setInactivityTimeout).toHaveBeenCalledWith(120_000);
