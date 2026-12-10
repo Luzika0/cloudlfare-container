@@ -153,15 +153,6 @@ export class MyContainer extends DurableObject<Bindings> {
 		this.ctx.waitUntil(this.monitoring);
 	}
 
-	private authorized(request: Request): boolean {
-		const expected = this.env.ADMIN_TOKEN ?? "";
-		const provided = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-		if (!expected || expected.length !== provided.length) return false;
-		let difference = 0;
-		for (let i = 0; i < expected.length; i++) difference |= expected.charCodeAt(i) ^ provided.charCodeAt(i);
-		return difference === 0;
-	}
-
 	private async handleAdmin(request: Request, url: URL): Promise<Response> {
 		try {
 			if (url.pathname === "/__admin/users" && request.method === "GET") {
@@ -359,11 +350,13 @@ app.get("/", (c) => c.text("VLESS over WebSocket is running.\nWebSocket endpoint
 app.get("/health", (c) => c.json({ status: "ok", service: "vless-ws" }));
 app.get("/admin", (c) => c.html(ADMIN_HTML));
 
-async function makeSession(username: string, password: string): Promise<string> {
-	const timestamp = Date.now().toString();
+async function signSession(username: string, password: string, timestamp: string): Promise<string> {
 	const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
 	const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(username + ":" + timestamp));
-	const encoded = btoa(String.fromCharCode(...new Uint8Array(signature))).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+	const bytes = new Uint8Array(signature);
+	let binary = "";
+	for (const value of bytes) binary += String.fromCharCode(value);
+	const encoded = btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 	return timestamp + "." + encoded;
 }
 
@@ -372,9 +365,8 @@ async function validSession(cookie: string | undefined, username: string, passwo
 	const [timestamp, signature] = cookie.split(".");
 	const issued = Number(timestamp);
 	if (!Number.isFinite(issued) || Date.now() - issued > 12 * 60 * 60 * 1000 || issued > Date.now() + 60_000) return false;
-	const expected = await makeSession(username, password);
-	const expectedSignature = expected.split(".")[1] ?? "";
-	return signature === expectedSignature;
+	const expected = (await signSession(username, password, timestamp)).split(".")[1] ?? "";
+	return signature === expected;
 }
 
 app.post("/api/admin/login", async (c) => {
@@ -383,7 +375,7 @@ app.post("/api/admin/login", async (c) => {
 	const username = String(body.username ?? "");
 	const password = String(body.password ?? "");
 	if (username !== c.env.ADMIN_USERNAME || password !== c.env.ADMIN_PASSWORD) return c.json({ error: "Invalid username or password" }, 401);
-	const session = await makeSession(c.env.ADMIN_USERNAME, c.env.ADMIN_PASSWORD);
+	const session = await signSession(c.env.ADMIN_USERNAME, c.env.ADMIN_PASSWORD, Date.now().toString());
 	c.header("Set-Cookie", "vless_admin=" + session + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200");
 	return c.json({ ok: true });
 });
@@ -395,11 +387,11 @@ app.post("/api/admin/logout", (c) => {
 
 app.all("/api/admin/*", async (c) => {
 	if (c.req.path === "/api/admin/login" || c.req.path === "/api/admin/logout") return c.json({ error: "Not found" }, 404);
-	if (!await validSession(c.req.header("Cookie")?.match(/(?:^|;\\s*)vless_admin=([^;]+)/)?.[1], c.env.ADMIN_USERNAME, c.env.ADMIN_PASSWORD)) {
+	if (!await validSession(c.req.header("Cookie")?.match(/(?:^|;\s*)vless_admin=([^;]+)/)?.[1], c.env.ADMIN_USERNAME, c.env.ADMIN_PASSWORD)) {
 		return c.json({ error: "Please sign in again" }, 401);
 	}
 	const url = new URL(c.req.url);
-	url.pathname = url.pathname.replace(/^\\/api\\/admin/, "/__admin");
+	url.pathname = url.pathname.replace(/^\/api\/admin/, "/__admin");
 	return c.env.MY_CONTAINER.getByName("vless-ws").fetch(new Request(url, c.req.raw));
 });
 app.get("/ws", (c) => {
