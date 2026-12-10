@@ -18,6 +18,7 @@ interface UserRow {
 	uuid: string;
 	enabled: number;
 	max_devices: number;
+	active_devices: number;
 	upload_bytes: number;
 	download_bytes: number;
 	created_at: string;
@@ -43,6 +44,7 @@ export class MyContainer extends DurableObject<Bindings> {
 					uuid TEXT NOT NULL UNIQUE,
 					enabled INTEGER NOT NULL DEFAULT 1,
 					max_devices INTEGER NOT NULL DEFAULT 1,
+					active_devices INTEGER NOT NULL DEFAULT 0,
 					upload_bytes INTEGER NOT NULL DEFAULT 0,
 					download_bytes INTEGER NOT NULL DEFAULT 0,
 					created_at TEXT NOT NULL
@@ -229,6 +231,7 @@ export class MyContainer extends DurableObject<Bindings> {
 				const rows = this.listUsers();
 				return Response.json({
 					accounts: rows.length,
+					activeConnections: rows.reduce((sum, user) => sum + user.active_devices, 0),
 					enabled: rows.filter((user) => user.enabled === 1).length,
 					uploadBytes: rows.reduce((sum, user) => sum + user.upload_bytes, 0),
 					downloadBytes: rows.reduce((sum, user) => sum + user.download_bytes, 0),
@@ -244,7 +247,7 @@ export class MyContainer extends DurableObject<Bindings> {
 
 	private listUsers(): UserRow[] {
 		return this.ctx.storage.sql
-			.exec("SELECT id,name,uuid,enabled,max_devices,upload_bytes,download_bytes,created_at FROM users ORDER BY created_at DESC")
+			.exec("SELECT id,name,uuid,enabled,max_devices,active_devices,upload_bytes,download_bytes,created_at FROM users ORDER BY created_at DESC")
 			.toArray() as unknown as UserRow[];
 	}
 
@@ -261,6 +264,7 @@ export class MyContainer extends DurableObject<Bindings> {
 			uuid: user.uuid,
 			enabled: user.enabled,
 			maxDevices: user.max_devices,
+			activeDevices: user.active_devices,
 			uploadBytes: user.upload_bytes,
 			downloadBytes: user.download_bytes,
 			totalBytes: user.upload_bytes + user.download_bytes,
@@ -316,8 +320,8 @@ export class MyContainer extends DurableObject<Bindings> {
 				const uploadDelta = Math.max(0, usage.upload - previous.upload_bytes);
 				const downloadDelta = Math.max(0, usage.download - previous.download_bytes);
 				this.ctx.storage.sql.exec(
-					"UPDATE users SET upload_bytes=upload_bytes+?,download_bytes=download_bytes+? WHERE uuid=?",
-					uploadDelta, downloadDelta, uuid,
+					"UPDATE users SET upload_bytes=upload_bytes+?,download_bytes=download_bytes+?,active_devices=? WHERE uuid=?",
+					uploadDelta, downloadDelta, usage.active, uuid,
 				);
 				this.ctx.storage.sql.exec(
 					"UPDATE usage_snapshot SET upload_bytes=?,download_bytes=? WHERE uuid=?",
