@@ -37,7 +37,7 @@ The Durable Object stores accounts in SQLite and sends the current account list 
 - Configurable simultaneous connection limit per account.
 - Admin panel at `/admin`; admin API at `/api/admin/*`.
 - Durable Object SQLite storage for account records and collected usage.
-- Username/password admin sign-in with a secure session cookie; an internal container-control token is generated and stored automatically by the Durable Object.
+- Admin password authentication and an automatically managed internal container token.
 
 ## Important device-limit semantics
 
@@ -51,17 +51,12 @@ VLESS over WebSocket does not provide a trustworthy hardware/device identifier. 
 - Go 1.24.3 or compatible for local Go tests.
 - Wrangler login: `npx wrangler login`.
 
-## First-time admin setup
+## Authentication
 
-No admin username or password environment variables are required. On the first visit to `/admin`, create your admin username and password in the setup screen. Use a password with at least 12 characters.
-
-The username and a salted PBKDF2 password hash are stored in the Durable Object's persistent SQLite storage. After setup, the page shows the normal sign-in screen. The first-time setup endpoint refuses to create another admin account once one exists. Login uses a signed, HttpOnly, Secure, SameSite session cookie.
-
-The internal Worker-to-container control token is generated automatically and persisted in Durable Object storage. You do not need to create or configure `ADMIN_TOKEN` or `CONTROL_TOKEN`.
+No Cloudflare secret is required. The Durable Object creates a random token, persists it in its SQLite-backed storage, and passes it to the private container API. This token is internal only; users authenticate to the admin panel with the password they set on first visit, and VPN clients use their individual UUIDs.
+The first deployment of this change may restart an already-running container once so it can receive the generated token.
 
 The previous single-account `VLESS_UUID` secret is no longer used. After deploying this version, you may remove it with `npx wrangler secret delete VLESS_UUID`.
-
-For local development, no admin secrets are needed in `.dev.vars`; visit the local `/admin` page and create the first account there.
 
 ## Install, test, and run locally
 
@@ -78,24 +73,24 @@ Pop-Location
 npm run dev
 ```
 
-Open `http://localhost:8787/admin` and sign in with the local `ADMIN_USERNAME` and `ADMIN_PASSWORD` values. The VLESS endpoint is `ws://localhost:8787/ws` (TLS disabled locally).
+Open `http://localhost:8787/admin`, create an admin password on first visit, and then create a client. The VLESS endpoint is `ws://localhost:8787/ws` (TLS disabled locally).
 
 ## Deploy
 
-Make sure Docker Desktop is running, then deploy:
+Make sure Docker Desktop is running:
 
 ```powershell
 npx wrangler login
 npm run deploy
 ```
 
-Open the admin panel:
+Open the admin panel and create your admin password on first visit:
 
 ```text
 https://<your-worker-host>/admin
 ```
 
-Sign in with your username and password. Create a client, then use **Copy VLESS link** to import its ready-to-use connection into your VLESS-compatible VPN app. You can also copy the UUID and enter it manually:
+Create one UUID per client. Use **Copy VLESS link** in the client table to import a ready-to-use profile, or copy the UUID and enter it manually:
 
 | Client setting | Value |
 |---|---|
@@ -121,11 +116,13 @@ This does not implement XTLS/REALITY, mKCP, gRPC transport, or a complete Xray-c
 
 ## Security and operations
 
-- Protect `ADMIN_PASSWORD`; use HTTPS and do not share admin credentials with client users.
+- Create an admin password of 8 to 128 characters on first visit; no special characters are required. The first person to complete setup becomes the admin, so deploy only when you are ready to initialize it.
+- Admin passwords are stored as salted PBKDF2 hashes. Admin browser sessions are stored as hashes and expire after 12 hours.
+- Sign-in is temporarily rate-limited after five incorrect passwords from the same IP.
+- Use HTTPS for the admin panel and do not share your password with client users.
 - Rotate a client's UUID from the panel to revoke its old credential.
-- The internal control token is generated and stored by the Durable Object; it is never shown to the browser or VPN clients.
-- The admin page is publicly reachable, but admin API operations require a valid signed login session.
-- The internal control endpoints are only reachable through the Durable Object's private container port and require the automatically generated internal token.
+- The admin page is publicly reachable, but all admin API operations require the bearer token.
+- The internal control token is generated and persisted by the Durable Object, and is only sent to the container over its private port.
 - The panel's device count means simultaneous connections, not hardware identity.
 - Traffic counters are periodically persisted; they are not a real-time billing ledger.
 - Cloudflare Container instance sizes, quotas, pricing, outbound networking, and availability apply. Check the current Cloudflare documentation before production use.
