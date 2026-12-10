@@ -2,10 +2,9 @@
 set -eu
 
 : "${VLESS_UUID:?VLESS_UUID Worker secret is required}"
-: "${GRPC_NAME:=GunService}"
 
 umask 077
-envsubst '${VLESS_UUID} ${GRPC_NAME}' \
+envsubst '${VLESS_UUID}' \
   < /etc/trojan-rs/server.toml.template \
   > /tmp/trojan-rs.toml
 
