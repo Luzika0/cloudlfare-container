@@ -1,12 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
 
-const PORT = 8080;
+const VLESS_PORT = 8080;
+const HEALTH_PORT = 8081;
 const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000;
 
 interface Bindings {
 	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
 	VLESS_UUID: string;
+	VLESS_DECRYPTION: string;
 }
 
 export class MyContainer extends DurableObject<Bindings> {
@@ -30,8 +32,8 @@ export class MyContainer extends DurableObject<Bindings> {
 		if (request.method !== "GET") {
 			return new Response("WebSocket connections require GET", { status: 405 });
 		}
-		if (!this.env.VLESS_UUID) {
-			return new Response("Server UUID is not configured", { status: 503 });
+		if (!this.env.VLESS_UUID || !this.env.VLESS_DECRYPTION) {
+			return new Response("VLESS UUID or PQC decryption secret is not configured", { status: 503 });
 		}
 
 		this.starting ??= this.startAndWaitForPort().finally(() => {
@@ -45,8 +47,7 @@ export class MyContainer extends DurableObject<Bindings> {
 		const forwarded = new Request(url, request);
 		forwarded.headers.delete("host");
 
-		// Return the container response unchanged: this preserves the 101 upgrade.
-		return this.ctx.container!.getTcpPort(PORT).fetch(forwarded);
+		return this.ctx.container!.getTcpPort(VLESS_PORT).fetch(forwarded);
 	}
 
 	private async startAndWaitForPort(): Promise<void> {
@@ -58,17 +59,18 @@ export class MyContainer extends DurableObject<Bindings> {
 				enableInternet: true,
 				env: {
 					VLESS_UUID: this.env.VLESS_UUID,
+					VLESS_DECRYPTION: this.env.VLESS_DECRYPTION,
 				},
 			});
 		}
 		this.observeExit();
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 
-		const port = container.getTcpPort(PORT);
+		const healthPort = container.getTcpPort(HEALTH_PORT);
 		let lastError: unknown;
 		for (let attempt = 0; attempt < 100; attempt++) {
 			try {
-				const response = await port.fetch("http://container/health", {
+				const response = await healthPort.fetch("http://container/health", {
 					signal: AbortSignal.timeout(1000),
 				});
 				await response.body?.cancel();
@@ -79,17 +81,15 @@ export class MyContainer extends DurableObject<Bindings> {
 			}
 			await scheduler.wait(200);
 		}
-		throw new Error("VLESS container did not become ready on port 8080", {
-			cause: lastError,
-		});
+		throw new Error("Xray container did not become ready", { cause: lastError });
 	}
 
 	private observeExit(): void {
 		if (this.monitoring) return;
 		this.monitoring = this.ctx
 			.container!.monitor()
-			.then(() => console.log("VLESS container exited successfully"))
-			.catch((error: unknown) => console.error("VLESS container failed:", error))
+			.then(() => console.log("Xray container exited successfully"))
+			.catch((error: unknown) => console.error("Xray container failed:", error))
 			.finally(() => {
 				this.monitoring = undefined;
 			});
@@ -103,13 +103,13 @@ app.get("/", (c) =>
 	c.text(
 		"VLESS over WebSocket is running.\n" +
 			"WebSocket endpoint: /ws\n" +
-			"Transport: WebSocket\n" +
-			"Authentication: UUID\n" +
+			"Engine: Xray-core\n" +
+			"Authentication: UUID + VLESS Encryption (ML-KEM-768 + X25519)\n" +
 			"Network: TCP and UDP",
 	),
 );
 
-app.get("/health", (c) => c.json({ status: "ok", service: "vless-ws" }));
+app.get("/health", (c) => c.json({ status: "ok", service: "xray-vless-ws" }));
 
 app.get("/ws", (c) => {
 	if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
