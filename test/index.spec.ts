@@ -134,8 +134,8 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 			image: container.images.base,
 			instance: {
 				vcpu: 1,
-				memoryMib: 3072,
-				diskMb: 6000,
+				memoryMib: 1024,
+				diskMb: 5000,
 			},
 			enableInternet: true,
 			env: {
