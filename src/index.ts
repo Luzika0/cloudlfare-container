@@ -133,7 +133,8 @@ app.get("/ws", (c) => {
 	if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
 		return c.text("Expected Upgrade: websocket", 426);
 	}
-	return c.env.MY_CONTAINER.getByName("vless-ws").fetch(c.req.raw);
+	// This is a new deterministic DO name so its first creation can use the Southeast Asia hint.
+	return c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw);
 });
 
 app.notFound((c) => c.text("Not found. Connect to /ws.", 404));
