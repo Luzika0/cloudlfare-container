@@ -146,6 +146,14 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(container.getTcpPort).toHaveBeenCalledWith(8080);
 	});
 
+	it("reuses the successful listener readiness check for later sessions", async () => {
+		const { object, readiness, forward } = createContainer();
+		await object.fetch(wsRequest());
+		await object.fetch(wsRequest("https://example.com/ws?session=2"));
+		expect(readiness).toHaveBeenCalledOnce();
+		expect(forward).toHaveBeenCalledTimes(2);
+	});
+
 	it("rejects non-WebSocket requests before starting the container", async () => {
 		const { object, container } = createContainer();
 		const response = await object.fetch(new Request("https://example.com/ws"));
@@ -235,12 +243,13 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 
 	it("observes failure and restarts on the next request", async () => {
 		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-		const { object, container, waitUntil, fail } = createContainer();
+		const { object, container, waitUntil, fail, readiness } = createContainer();
 		await object.fetch(wsRequest());
 		fail();
 		await waitUntil.mock.calls[0][0];
 		expect(logged).toHaveBeenCalledWith("Rust VLESS container failed:", expect.any(Error));
 		await object.fetch(wsRequest());
+		expect(readiness).toHaveBeenCalledTimes(2);
 		expect(container.start).toHaveBeenCalledTimes(2);
 		expect(container.monitor).toHaveBeenCalledTimes(2);
 	});
