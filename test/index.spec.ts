@@ -16,7 +16,7 @@ function wsRequest(url = "https://example.com/ws") {
 }
 
 function createContainer(running = false) {
-	const health = vi.fn(async () => new Response(null, { status: 200 }));
+	const readiness = vi.fn(async () => new Response(null, { status: 404 }));
 	const forward = vi.fn(async (_request: Request) => new Response("upstream"));
 	let resolveExit: () => void;
 	let rejectExit: (error: Error) => void;
@@ -37,10 +37,13 @@ function createContainer(running = false) {
 					rejectExit = reject;
 				}),
 		),
-		getTcpPort: vi.fn(() => ({
-			fetch: (request: Request | string) =>
-				typeof request === "string" ? health() : forward(request),
-		})),
+		getTcpPort: vi.fn((port: number) => {
+			expect(port).toBe(8080);
+			return {
+				fetch: (request: Request | string) =>
+					typeof request === "string" ? readiness() : forward(request),
+			};
+		}),
 	};
 	const waitUntil = vi.fn();
 	const object: MyContainer = Object.create(MyContainer.prototype);
@@ -54,7 +57,7 @@ function createContainer(running = false) {
 	return {
 		object,
 		container,
-		health,
+		readiness,
 		forward,
 		waitUntil,
 		exit: () => {
@@ -76,6 +79,14 @@ describe("Worker routes", () => {
 		const response = await worker.request("http://example.com/", undefined, env);
 		expect(response.status).toBe(200);
 		expect(await response.text()).toContain("WebSocket endpoint: /ws");
+		expect(getByName).not.toHaveBeenCalled();
+	});
+
+	it("reports Worker health without starting the VPN container", async () => {
+		const { env, getByName } = createEnv();
+		const response = await worker.request("http://example.com/health", undefined, env);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ status: "ok", component: "worker" });
 		expect(getByName).not.toHaveBeenCalled();
 	});
 
@@ -112,19 +123,29 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		await object.fetch(wsRequest());
 		expect(container.start).toHaveBeenCalledWith({
 			image: container.images.base,
-			instance: "lite",
+			instance: "basic",
 			enableInternet: true,
 			env: {
 				VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014",
 			},
 		});
-		expect(container.setInactivityTimeout).toHaveBeenCalledWith(120_000);
+		expect(container.setInactivityTimeout).toHaveBeenCalledWith(300_000);
+		expect(container.getTcpPort).toHaveBeenCalledWith(8080);
 	});
 
 	it("rejects non-WebSocket requests before starting the container", async () => {
 		const { object, container } = createContainer();
 		const response = await object.fetch(new Request("https://example.com/ws"));
 		expect(response.status).toBe(426);
+		expect(container.start).not.toHaveBeenCalled();
+	});
+
+	it("rejects non-GET WebSocket requests before starting the container", async () => {
+		const { object, container } = createContainer();
+		const response = await object.fetch(
+			new Request("https://example.com/ws", { method: "POST", headers: { Upgrade: "websocket" } }),
+		);
+		expect(response.status).toBe(405);
 		expect(container.start).not.toHaveBeenCalled();
 	});
 
@@ -136,10 +157,10 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(container.start).not.toHaveBeenCalled();
 	});
 
-	it("shares startup and does not forward until the health check succeeds", async () => {
-		const { object, container, health, forward } = createContainer();
+	it("shares startup and does not forward until the Rust listener responds", async () => {
+		const { object, container, readiness, forward } = createContainer();
 		let ready: (response: Response) => void;
-		health.mockImplementation(
+		readiness.mockImplementation(
 			() =>
 				new Promise((resolve) => {
 					ready = resolve;
@@ -147,33 +168,34 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		);
 		const first = object.fetch(wsRequest());
 		const second = object.fetch(wsRequest("https://example.com/ws?client=2"));
-		await vi.waitFor(() => expect(health).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(readiness).toHaveBeenCalledOnce());
 		expect(container.start).toHaveBeenCalledOnce();
 		expect(forward).not.toHaveBeenCalled();
-		ready!(new Response(null, { status: 200 }));
+		ready!(new Response(null, { status: 404 }));
 		await Promise.all([first, second]);
 		expect(forward).toHaveBeenCalledTimes(2);
 	});
 
-	it("retries connection failures and unhealthy responses", async () => {
+	it("retries connection failures and server errors but accepts an HTTP 4xx listener response", async () => {
 		vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
-		const { object, health, forward } = createContainer();
-		health
+		const { object, readiness, forward } = createContainer();
+		readiness
 			.mockRejectedValueOnce(new Error("not listening"))
-			.mockResolvedValueOnce(new Response(null, { status: 503 }));
+			.mockResolvedValueOnce(new Response(null, { status: 503 }))
+			.mockResolvedValueOnce(new Response(null, { status: 404 }));
 		await object.fetch(wsRequest());
-		expect(health).toHaveBeenCalledTimes(3);
+		expect(readiness).toHaveBeenCalledTimes(3);
 		expect(forward).toHaveBeenCalledOnce();
 	});
 
 	it("bounds readiness retries and lets a later request recover", async () => {
 		vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
-		const { object, container, health, forward } = createContainer();
-		health.mockResolvedValue(new Response(null, { status: 503 }));
+		const { object, container, readiness, forward } = createContainer();
+		readiness.mockResolvedValue(new Response(null, { status: 503 }));
 		await expect(object.fetch(wsRequest())).rejects.toThrow("did not become ready");
-		expect(health).toHaveBeenCalledTimes(100);
+		expect(readiness).toHaveBeenCalledTimes(60);
 		expect(forward).not.toHaveBeenCalled();
-		health.mockResolvedValue(new Response(null, { status: 200 }));
+		readiness.mockResolvedValue(new Response(null, { status: 404 }));
 		await object.fetch(wsRequest());
 		expect(container.start).toHaveBeenCalledOnce();
 		expect(forward).toHaveBeenCalledOnce();

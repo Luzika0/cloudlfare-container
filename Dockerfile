@@ -15,14 +15,14 @@ RUN cargo build --release --locked \
     && strip --strip-unneeded /src/target/release/trojan-rs
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates libgcc libstdc++ busybox-extras \
-    && mkdir -p /etc/trojan-rs /www \
-    && printf 'ok\\n' > /www/health
+# Keep only the runtime libraries required by the Rust binary.
+RUN apk add --no-cache ca-certificates libgcc libstdc++ \
+    && mkdir -p /etc/trojan-rs
 COPY --from=rust-build /src/target/release/trojan-rs /usr/local/bin/trojan-rs
 COPY --from=rust-build /src/LICENSE /usr/share/licenses/trojan-rs/LICENSE
 COPY container_src/trojan-rs.toml.template /etc/trojan-rs/server.toml.template
 COPY container_src/entrypoint-rust.sh /entrypoint.sh
 RUN chmod 0755 /entrypoint.sh /usr/local/bin/trojan-rs
-EXPOSE 8080 8081
+EXPOSE 8080
 USER 65532:65532
 ENTRYPOINT ["/entrypoint.sh"]

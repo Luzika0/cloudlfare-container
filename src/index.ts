@@ -2,8 +2,11 @@ import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
 
 const VLESS_PORT = 8080;
-const HEALTH_PORT = 8081;
-const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000;
+// Keep the Rust process warm briefly after the last request to reduce repeat cold starts.
+const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
+const READINESS_ATTEMPTS = 60;
+const READINESS_INTERVAL_MS = 200;
+const READINESS_REQUEST_TIMEOUT_MS = 750;
 
 interface Bindings {
 	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
@@ -16,25 +19,28 @@ export class MyContainer extends DurableObject<Bindings> {
 
 	constructor(ctx: DurableObjectState, env: Bindings) {
 		super(ctx, env);
-		if (ctx.container?.running) {
+		const container = ctx.container;
+		if (container?.running) {
+			// A Durable Object can restart while its container is still running.
 			void ctx.blockConcurrencyWhile(() =>
-				ctx.container!.setInactivityTimeout(INACTIVITY_TIMEOUT_MS),
+				container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS),
 			);
 			this.observeExit();
 		}
 	}
 
 	async fetch(request: Request): Promise<Response> {
-		if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-			return new Response("Expected a WebSocket upgrade", { status: 426 });
-		}
 		if (request.method !== "GET") {
 			return new Response("WebSocket connections require GET", { status: 405 });
+		}
+		if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+			return new Response("Expected a WebSocket upgrade", { status: 426 });
 		}
 		if (!this.env.VLESS_UUID) {
 			return new Response("VLESS UUID is not configured", { status: 503 });
 		}
 
+		// Concurrent clients share one startup/readiness operation.
 		this.starting ??= this.startAndWaitForPort().finally(() => {
 			this.starting = undefined;
 		});
@@ -46,6 +52,7 @@ export class MyContainer extends DurableObject<Bindings> {
 		const forwarded = new Request(url, request);
 		forwarded.headers.delete("host");
 
+		// Do not buffer or retry the upgraded request: preserve the live WebSocket.
 		return this.ctx.container!.getTcpPort(VLESS_PORT).fetch(forwarded);
 	}
 
@@ -54,7 +61,7 @@ export class MyContainer extends DurableObject<Bindings> {
 		if (!container.running) {
 			container.start({
 				image: container.images.base,
-				instance: "lite",
+				instance: "basic",
 				enableInternet: true,
 				env: {
 					VLESS_UUID: this.env.VLESS_UUID,
@@ -64,22 +71,32 @@ export class MyContainer extends DurableObject<Bindings> {
 		this.observeExit();
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 
-		const healthPort = container.getTcpPort(HEALTH_PORT);
+		// Probe the actual Rust VLESS listener, not a separate health process.
+		// A 4xx response is expected for this non-upgrade probe and proves that
+		// the WebSocket HTTP listener is accepting connections.
+		const port = container.getTcpPort(VLESS_PORT);
 		let lastError: unknown;
-		for (let attempt = 0; attempt < 100; attempt++) {
+		for (let attempt = 0; attempt < READINESS_ATTEMPTS; attempt++) {
 			try {
-				const response = await healthPort.fetch("http://container/health", {
-					signal: AbortSignal.timeout(1000),
+				const response = await port.fetch("http://container/ws", {
+					signal: AbortSignal.timeout(READINESS_REQUEST_TIMEOUT_MS),
 				});
 				await response.body?.cancel();
-				if (response.ok) return;
-				lastError = new Error(`Health check returned ${response.status}`);
+				if (response.status < 500) {
+					return;
+				}
+				lastError = new Error(`VLESS listener returned HTTP ${response.status}`);
 			} catch (error) {
 				lastError = error;
 			}
-			await scheduler.wait(200);
+			if (attempt + 1 < READINESS_ATTEMPTS) {
+				await scheduler.wait(READINESS_INTERVAL_MS);
+			}
 		}
-		throw new Error("Rust VLESS container did not become ready", { cause: lastError });
+
+		throw new Error("Rust VLESS listener did not become ready on port 8080", {
+			cause: lastError,
+		});
 	}
 
 	private observeExit(): void {
@@ -107,7 +124,10 @@ app.get("/", (c) =>
 	),
 );
 
-app.get("/health", (c) => c.json({ status: "ok", service: "rust-vless-ws", transport: "ws" }));
+// This endpoint checks the edge Worker only; it does not start the VPN container.
+app.get("/health", (c) =>
+	c.json({ status: "ok", component: "worker", service: "rust-vless-ws" }),
+);
 
 app.get("/ws", (c) => {
 	if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {

@@ -8,8 +8,10 @@ This project runs the Rust Trojan-RS VLESS engine in a Cloudflare Durable Object
 - Multi-stage Docker build with a minimal Alpine runtime.
 - Standard VLESS UUID authentication; encryption is `none`; no PQC is configured.
 - VLESS over WebSocket listener: container TCP port `8080`, path `/ws`.
-- Health endpoint: container TCP port `8081`, path `/health`.
+- The container has only one long-running process: Trojan-RS. The Worker checks readiness against the actual VLESS listener on port 8080; there is no separate BusyBox health server.
+- Worker health endpoint: `/health` (checks the edge Worker only and does not start the container).
 - TCP and UDP forwarding are provided by the pinned Trojan-RS build.
+- The container uses the `basic` instance (1/4 vCPU and 1 GiB RAM) to provide more headroom for concurrent VPN traffic, and remains warm for five minutes after its Durable Object becomes inactive to reduce repeat cold starts. This uses more provisioned resources than `lite`.
 
 ## Public WebSocket endpoint
 
@@ -56,7 +58,11 @@ curl.exe -i https://<worker-host>/
 curl.exe -i https://<worker-host>/health
 ```
 
-A browser GET to `/ws` is not a VLESS test. Verify with an Xray-compatible client using a valid VLESS UUID profile, then test TCP and UDP traffic.
+A browser GET to `/ws` is not a VLESS test. Verify with an Xray-compatible client using a valid VLESS UUID profile, then test TCP and UDP traffic. The Worker `/health` endpoint is not a VPN data-plane test.
+
+## Performance testing
+
+Measure cold and warm connection times separately. For each run, record client connection duration, time to first byte, download/upload throughput, ping, jitter, packet loss, container CPU, and memory. Compare results using the same client, destination, network, and instance size.
 
 ## Security
 

@@ -11,18 +11,6 @@ sed "s|VLESS_UUID_PLACEHOLDER|${VLESS_UUID}|g" \
 echo "[entrypoint] validating Rust VPN configuration"
 /usr/local/bin/trojan-rs --config-file /tmp/trojan-rs.toml --check-config
 
-echo "[entrypoint] starting Rust VPN listeners"
-/usr/local/bin/trojan-rs --config-file /tmp/trojan-rs.toml &
-VPN_PID=$!
-
-echo "[entrypoint] starting BusyBox health server on 0.0.0.0:8081"
-/bin/busybox-extras httpd -f -p 0.0.0.0:8081 -h /www &
-HEALTH_PID=$!
-
-cleanup() {
-  kill "$HEALTH_PID" 2>/dev/null || true
-  kill "$VPN_PID" 2>/dev/null || true
-}
-trap cleanup EXIT INT TERM
-
-wait "$VPN_PID"
+echo "[entrypoint] starting Rust VLESS listener on 0.0.0.0:8080"
+# Run the VPN engine as PID 1 so SIGTERM/SIGINT are delivered directly.
+exec /usr/local/bin/trojan-rs --config-file /tmp/trojan-rs.toml
