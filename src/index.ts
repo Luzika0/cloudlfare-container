@@ -60,13 +60,17 @@ export class MyContainer extends DurableObject<Bindings> {
 		const container = this.ctx.container!;
 		if (!container.running) {
 			container.start({
-				image: container.images.base,
-				instance: "basic",
-				enableInternet: true,
-				env: {
-					VLESS_UUID: this.env.VLESS_UUID,
-				},
-			});
+                image: container.images.base,
+                instance: {
+                    vcpu: 1,
+                    memoryMib: 3072,
+                    diskMb: 6000,
+                },
+                enableInternet: true,
+                env: {
+                    VLESS_UUID: this.env.VLESS_UUID,
+                },
+            });
 		}
 		this.observeExit();
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
