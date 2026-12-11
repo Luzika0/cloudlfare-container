@@ -3,7 +3,6 @@ import { Hono } from "hono";
 
 const VLESS_PORT = 8080;
 // Keep the Rust process warm briefly after the last request to reduce repeat cold starts.
-// Keep the container warm for 15 minutes to avoid cold starts during short idle gaps.
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
 const READINESS_ATTEMPTS = 60;
 const READINESS_INTERVAL_MS = 200;
@@ -23,6 +22,7 @@ export class MyContainer extends DurableObject<Bindings> {
 		const container = ctx.container;
 		if (container?.running) {
 			// A Durable Object can restart while its container is still running.
+			// Restore the timeout once when this DO instance is rehydrated.
 			void ctx.blockConcurrencyWhile(() =>
 				container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS),
 			);
@@ -60,21 +60,23 @@ export class MyContainer extends DurableObject<Bindings> {
 	private async startAndWaitForPort(): Promise<void> {
 		const container = this.ctx.container!;
 		if (!container.running) {
-            container.start({
-                image: container.images.base,
-                instance: {
-                    vcpu: 1,
-                    memoryMib: 3072,
-                    diskMb: 6000,
-                },
-                enableInternet: true,
-                env: {
-                    VLESS_UUID: this.env.VLESS_UUID,
-                },
-            });
-        }
+			container.start({
+				image: container.images.base,
+				instance: {
+					vcpu: 1,
+					memoryMib: 3072,
+					diskMb: 6000,
+				},
+				enableInternet: true,
+				env: {
+					VLESS_UUID: this.env.VLESS_UUID,
+				},
+			});
+			// Set the idle timeout when starting a new container. Subsequent
+			// requests renew activity without another control-plane call.
+			await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+		}
 		this.observeExit();
-		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 
 		// Once this DO has verified the listener, avoid another TCP handshake for
 		// every new client session. A container exit clears this cached state.
