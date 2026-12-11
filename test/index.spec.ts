@@ -152,6 +152,9 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		await object.fetch(wsRequest("https://example.com/ws?session=2"));
 		expect(readiness).toHaveBeenCalledOnce();
 		expect(forward).toHaveBeenCalledTimes(2);
+		// The timeout is configured once at startup, not on every session.
+		const timeoutCalls = (object as unknown as { ctx: { container: { setInactivityTimeout: ReturnType<typeof vi.fn> } } }).ctx.container.setInactivityTimeout;
+		expect(timeoutCalls).toHaveBeenCalledOnce();
 	});
 
 	it("rejects non-WebSocket requests before starting the container", async () => {
