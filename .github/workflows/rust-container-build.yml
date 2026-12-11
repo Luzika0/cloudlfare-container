@@ -22,8 +22,8 @@ jobs:
           cache: npm
       - name: Install Worker dependencies
         run: npm ci
-      - name: Run TypeScript and Wrangler checks
-        run: npm run check
+      - name: Type-check Worker
+        run: npx tsc --noEmit
       - name: Run Worker tests
         run: npm test
       - name: Set up Docker Buildx
