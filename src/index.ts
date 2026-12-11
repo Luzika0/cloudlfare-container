@@ -59,7 +59,7 @@ export class MyContainer extends DurableObject<Bindings> {
 	private async startAndWaitForPort(): Promise<void> {
 		const container = this.ctx.container!;
 		if (!container.running) {
-			container.start({
+            container.start({
                 image: container.images.base,
                 instance: {
                     vcpu: 1,
@@ -71,7 +71,7 @@ export class MyContainer extends DurableObject<Bindings> {
                     VLESS_UUID: this.env.VLESS_UUID,
                 },
             });
-		}
+        }
 		this.observeExit();
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 
