@@ -17,5 +17,5 @@ ws_host = "container"
 ws_path = "/ws"
 
 [log]
-# Keep startup and listener diagnostics visible in Cloudflare container logs.
-level = "info"
+# Reduce per-connection logging overhead on the VPN data path.
+level = "warn"
