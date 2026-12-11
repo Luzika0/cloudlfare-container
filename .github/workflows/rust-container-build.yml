@@ -36,3 +36,5 @@ jobs:
           file: ./Dockerfile
           push: false
           tags: cloudlfare-container:rust-vless
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
