@@ -16,6 +16,7 @@ interface Bindings {
 export class MyContainer extends DurableObject<Bindings> {
 	private starting: Promise<void> | undefined;
 	private monitoring: Promise<void> | undefined;
+	private ready = false;
 
 	constructor(ctx: DurableObjectState, env: Bindings) {
 		super(ctx, env);
@@ -75,6 +76,10 @@ export class MyContainer extends DurableObject<Bindings> {
 		this.observeExit();
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 
+		// Once this DO has verified the listener, avoid another TCP handshake for
+		// every new client session. A container exit clears this cached state.
+		if (this.ready && container.running) return;
+
 		// Probe TCP directly. The VLESS WebSocket endpoint is not a health
 		// endpoint: a plain HTTP GET can be closed by the protocol server without
 		// an HTTP response, even though the TCP listener is healthy.
@@ -87,6 +92,7 @@ export class MyContainer extends DurableObject<Bindings> {
 			try {
 				await connection.opened;
 				connection.close();
+				this.ready = true;
 				console.log(`Rust VLESS TCP listener ready on port ${VLESS_PORT}`);
 				return;
 			} catch (error) {
@@ -111,8 +117,14 @@ export class MyContainer extends DurableObject<Bindings> {
 		if (this.monitoring) return;
 		this.monitoring = this.ctx
 			.container!.monitor()
-			.then(() => console.log("Rust VLESS container exited successfully"))
-			.catch((error: unknown) => console.error("Rust VLESS container failed:", error))
+			.then(() => {
+				this.ready = false;
+				console.log("Rust VLESS container exited successfully");
+			})
+			.catch((error: unknown) => {
+				this.ready = false;
+				console.error("Rust VLESS container failed:", error);
+			})
 			.finally(() => {
 				this.monitoring = undefined;
 			});
