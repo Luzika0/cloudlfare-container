@@ -61,7 +61,7 @@ export class MyContainer extends DurableObject<Bindings> {
 		if (!container.running) {
 			container.start({
 				image: container.images.base,
-				instance: "lite",
+				instance: "basic",
 				enableInternet: true,
 				env: {
 					VLESS_UUID: this.env.VLESS_UUID,
