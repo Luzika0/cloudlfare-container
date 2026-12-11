@@ -21,8 +21,13 @@ RUN apk add --no-cache ca-certificates libgcc libstdc++ \
 COPY --from=rust-build /src/target/release/trojan-rs /usr/local/bin/trojan-rs
 COPY --from=rust-build /src/LICENSE /usr/share/licenses/trojan-rs/LICENSE
 COPY container_src/trojan-rs.toml.template /etc/trojan-rs/server.toml.template
-COPY container_src/entrypoint-rust.sh /entrypoint.sh
-RUN chmod 0755 /entrypoint.sh /usr/local/bin/trojan-rs
+# Install the entrypoint in PATH and normalize Windows line endings so the
+# kernel can always resolve its /bin/sh interpreter.
+COPY container_src/entrypoint-rust.sh /usr/local/bin/entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh \
+    && chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/trojan-rs \
+    && test -x /usr/local/bin/entrypoint.sh \
+    && /bin/sh -n /usr/local/bin/entrypoint.sh
 EXPOSE 8080
 USER 65532:65532
-ENTRYPOINT ["/entrypoint.sh"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
