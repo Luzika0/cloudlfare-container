@@ -18,12 +18,20 @@ function wsRequest(url = "https://example.com/ws") {
 function createContainer(running = false) {
 	const readiness = vi.fn(async () => new Response(null, { status: 404 }));
 	const forward = vi.fn(async (_request: Request) => new Response("upstream"));
+	const connect = vi.fn(() => ({
+		opened: readiness().then((response) => {
+			if (response.status >= 500) {
+				throw new Error(`Readiness probe returned ${response.status}`);
+			}
+		}),
+		close: vi.fn(),
+	}));
 	let resolveExit: () => void;
 	let rejectExit: (error: Error) => void;
 	const container = {
 		running,
 		images: { base: "registry.cloudflare.com/example/image@sha256:abc" },
-		start: vi.fn((options: { env: Record<string, string> }) => {
+		start: vi.fn((options: { env: Record<string, string>; instance: unknown }) => {
 			expect(options.env.VLESS_UUID).toBe("de305d54-75b4-431b-adb2-eb6b9e546014");
 			container.running = true;
 		}),
@@ -40,6 +48,7 @@ function createContainer(running = false) {
 		getTcpPort: vi.fn((port: number) => {
 			expect(port).toBe(8080);
 			return {
+				connect,
 				fetch: (request: Request | string) =>
 					typeof request === "string" ? readiness() : forward(request),
 			};
@@ -123,13 +132,17 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		await object.fetch(wsRequest());
 		expect(container.start).toHaveBeenCalledWith({
 			image: container.images.base,
-			instance: "basic",
+			instance: {
+				vcpu: 1,
+				memoryMib: 3072,
+				diskMb: 6000,
+			},
 			enableInternet: true,
 			env: {
 				VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014",
 			},
 		});
-		expect(container.setInactivityTimeout).toHaveBeenCalledWith(300_000);
+		expect(container.setInactivityTimeout).toHaveBeenCalledWith(900_000);
 		expect(container.getTcpPort).toHaveBeenCalledWith(8080);
 	});
 
