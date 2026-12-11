@@ -6,7 +6,6 @@ const VLESS_PORT = 8080;
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
 const READINESS_ATTEMPTS = 60;
 const READINESS_INTERVAL_MS = 200;
-const READINESS_REQUEST_TIMEOUT_MS = 750;
 
 interface Bindings {
 	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
@@ -71,23 +70,23 @@ export class MyContainer extends DurableObject<Bindings> {
 		this.observeExit();
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 
-		// Probe the actual Rust VLESS listener, not a separate health process.
-		// A 4xx response is expected for this non-upgrade probe and proves that
-		// the WebSocket HTTP listener is accepting connections.
+		// Probe TCP directly. The VLESS WebSocket endpoint is not a health
+		// endpoint: a plain HTTP GET can be closed by the protocol server without
+		// an HTTP response, even though the TCP listener is healthy.
+		// Cloudflare's container port connector targets the container at
+		// 10.0.0.1:<port>.
 		const port = container.getTcpPort(VLESS_PORT);
 		let lastError: unknown;
 		for (let attempt = 0; attempt < READINESS_ATTEMPTS; attempt++) {
+			const connection = port.connect(`10.0.0.1:${VLESS_PORT}`);
 			try {
-				const response = await port.fetch("http://container/ws", {
-					signal: AbortSignal.timeout(READINESS_REQUEST_TIMEOUT_MS),
-				});
-				await response.body?.cancel();
-				if (response.status < 500) {
-					return;
-				}
-				lastError = new Error(`VLESS listener returned HTTP ${response.status}`);
+				await connection.opened;
+				connection.close();
+				console.log(`Rust VLESS TCP listener ready on port ${VLESS_PORT}`);
+				return;
 			} catch (error) {
 				lastError = error;
+				connection.close();
 			}
 			if (attempt + 1 < READINESS_ATTEMPTS) {
 				await scheduler.wait(READINESS_INTERVAL_MS);
