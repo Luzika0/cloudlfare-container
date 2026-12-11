@@ -94,6 +94,10 @@ export class MyContainer extends DurableObject<Bindings> {
 			}
 		}
 
+		console.error(
+			`Rust VLESS readiness failed after ${READINESS_ATTEMPTS} attempts; container.running=${container.running}`,
+			lastError,
+		);
 		throw new Error("Rust VLESS listener did not become ready on port 8080", {
 			cause: lastError,
 		});
