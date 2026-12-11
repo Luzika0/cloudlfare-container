@@ -123,7 +123,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		await object.fetch(wsRequest());
 		expect(container.start).toHaveBeenCalledWith({
 			image: container.images.base,
-			instance: "lite",
+			instance: "basic",
 			enableInternet: true,
 			env: {
 				VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014",
