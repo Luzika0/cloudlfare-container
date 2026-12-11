@@ -3,7 +3,8 @@ import { Hono } from "hono";
 
 const VLESS_PORT = 8080;
 // Keep the Rust process warm briefly after the last request to reduce repeat cold starts.
-const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
+// Keep the container warm for 15 minutes to avoid cold starts during short idle gaps.
+const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
 const READINESS_ATTEMPTS = 60;
 const READINESS_INTERVAL_MS = 200;
 
