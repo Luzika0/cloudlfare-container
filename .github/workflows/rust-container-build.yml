@@ -10,7 +10,7 @@ on:
       - main
 
 concurrency:
-  group: rust-vless-${{ github.head_ref || github.ref }}
+  group: rust-vless-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
