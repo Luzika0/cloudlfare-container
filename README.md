@@ -12,6 +12,7 @@ This project runs the Rust Trojan-RS VLESS engine in a Cloudflare Durable Object
 - Worker health endpoint: `/health` (checks the edge Worker only and does not start the container).
 - TCP and UDP forwarding are provided by the pinned Trojan-RS build.
 - The container uses the `basic` instance (1/4 vCPU and 1 GiB RAM) to provide more headroom for concurrent VPN traffic, and remains warm for five minutes after its Durable Object becomes inactive to reduce repeat cold starts. This uses more provisioned resources than `lite`.
+- The Durable Object is created with Cloudflare’s `apac-se` location hint for Southeast Asia. This is best-effort; Cloudflare selects the nearest eligible location and does not relocate an already-created Durable Object.
 
 ## Public WebSocket endpoint
 

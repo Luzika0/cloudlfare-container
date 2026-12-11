@@ -11,6 +11,7 @@ This branch runs [Trojan-RS](https://github.com/willoong9559/trojan-rs), pinned 
 - The Worker checks readiness on the actual Rust listener at port 8080. A 4xx response to the non-upgrade readiness request is treated as proof that the HTTP listener is accepting connections.
 - The Worker WebSocket ingress at `/ws`.
 - Five-minute container inactivity timeout to reduce repeat cold starts while retaining automatic idle shutdown.
+- A new deterministic Durable Object name with the `apac-se` location hint to favor Southeast Asia placement on first creation. Location hints are best-effort.
 
 ## Client profile
 
