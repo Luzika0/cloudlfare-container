@@ -98,7 +98,7 @@ describe("Worker routes", () => {
 			env,
 		);
 		expect(response.status).toBe(200);
-		expect(getByName).toHaveBeenCalledWith("vless-ws");
+		expect(getByName).toHaveBeenCalledWith("vless-ws-apac-se", { locationHint: "apac-se" });
 		expect(fetch).toHaveBeenCalledOnce();
 	});
 
