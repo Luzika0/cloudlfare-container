@@ -1,8 +1,8 @@
 [server]
-max_connections = 1024
-max_tls_handshakes = 64
-max_connections_per_ip = 128
-shutdown_timeout_secs = 15
+max_connections = 780
+max_tls_handshakes = 128
+max_connections_per_ip = 512
+shutdown_timeout_secs = 10
 
 [server.outbound]
 block_private_addresses = true
