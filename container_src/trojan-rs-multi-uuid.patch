@@ -153,3 +153,30 @@ diff --git a/src/vless.rs b/src/vless.rs
  pub fn parse_uuid(value: &str) -> Result<[u8; 16]> {
      let value = value.trim();
      if value.len() != 36
+@@ -241,7 +258,25 @@
+ 
+ #[cfg(test)]
+ mod tests {
++    use super::{parse_uuid, parse_uuid_list, Command, Flow, Request, COMMAND_TCP};
++
++    #[test]
++    fn parses_multiple_vless_user_uuids() {
++        let first = "01234567-89ab-cdef-0123-456789abcdef";
++        let second = "de305d54-75b4-431b-adb2-eb6b9e546014";
++        let ids = parse_uuid_list(&format!("{first},{second}")).unwrap();
++        assert_eq!(ids.len(), 2);
++        assert!(ids.contains(&parse_uuid(first).unwrap()));
++        assert!(ids.contains(&parse_uuid(second).unwrap()));
++    }
++
++    #[test]
++    fn rejects_duplicate_or_empty_vless_user_lists() {
++        let uuid = "01234567-89ab-cdef-0123-456789abcdef";
++        assert!(parse_uuid_list(&format!("{uuid},{uuid}")).is_err());
++        assert!(parse_uuid_list("").is_err());
++        assert!(parse_uuid_list(&format!("{uuid},not-a-uuid")).is_err());
++    }
+-    use super::{parse_uuid, Command, Flow, Request, COMMAND_TCP};
+ 
+     #[test]
+     fn parses_standard_tcp_request() {
