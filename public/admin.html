@@ -70,7 +70,33 @@ td .sub{font-size:11px;margin-top:3px}td button{padding:8px 10px;font-size:11px}
 .helper-note{margin:0;color:#476c62;font-size:13px;font-weight:600}
 .create-message{min-height:20px;margin:14px 0 0;color:#08745f;font-size:14px;font-weight:700}
 @media(max-width:650px){.create-card{padding:22px 18px}.create-heading{align-items:flex-start}.create-heading h2{font-size:22px!important}.create-form{grid-template-columns:1fr;gap:17px}.uuid-field,.create-submit{grid-column:auto}.uuid-control{flex-direction:column}.generate-btn{min-height:46px}.create-submit{align-items:stretch;flex-direction:column;gap:10px}.create-btn{width:100%;min-width:0}.helper-note{font-size:12px}}
-.config-modal{position:fixed;inset:0;z-index:50;background:#101b24aa;display:flex;align-items:center;justify-content:center;padding:18px}.config-box{background:#fffcfc;color:#17252b;border-radius:18px;padding:24px;width:min(100%,460px);box-shadow:0 20px 60px #0004}.config-box h2{margin:0 0 8px}.config-qr{display:flex;justify-content:center;padding:18px;background:white;border-radius:12px;margin:16px auto;width:fit-content;min-width:220px;min-height:220px}.config-link{display:block;overflow-wrap:anywhere;background:#f2f6f5;border:1px solid #dce8e4;border-radius:9px;padding:12px;font-size:12px;color:#17252b}.config-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.config-actions button{flex:1}.config-note{font-size:12px;color:#647579;margin-top:12px}</style></head><body><main class="wrap">
+.config-modal{position:fixed;inset:0;z-index:50;background:#101b24aa;display:flex;align-items:center;justify-content:center;padding:18px}.config-box{background:#fffcfc;color:#17252b;border-radius:18px;padding:24px;width:min(100%,460px);box-shadow:0 20px 60px #0004}.config-box h2{margin:0 0 8px}.config-qr{display:flex;justify-content:center;padding:18px;background:white;border-radius:12px;margin:16px auto;width:fit-content;min-width:220px;min-height:220px}.config-link{display:block;overflow-wrap:anywhere;background:#f2f6f5;border:1px solid #dce8e4;border-radius:9px;padding:12px;font-size:12px;color:#17252b}.config-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.config-actions button{flex:1}.config-note{font-size:12px;color:#647579;margin-top:12px}
+/* Account list redesign: each record is a card, not a squeezed 7-column table. */
+.card:has(#rows) .table-wrap{overflow:visible;border:0;margin-top:18px}
+.card:has(#rows) table{display:block;min-width:0;width:100%;background:transparent}
+.card:has(#rows) thead{display:none}
+.card:has(#rows) tbody#rows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.card:has(#rows) tbody#rows tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:17px;border:1px solid #e1efeb;border-radius:15px;background:#fff;box-shadow:0 3px 12px rgba(23,75,65,.035);min-width:0}
+.card:has(#rows) tbody#rows tr:hover{background:#fbfffd;border-color:#bfe9dc}
+.card:has(#rows) tbody#rows td{display:block;min-width:0;padding:0;border:0;white-space:normal;font-size:13px}
+.card:has(#rows) tbody#rows td:nth-child(1){grid-column:1;grid-row:1}
+.card:has(#rows) tbody#rows td:nth-child(2){grid-column:1/-1;grid-row:2;padding:10px 12px;background:#f6fbf9;border:1px solid #e8f1ee;border-radius:9px}
+.card:has(#rows) tbody#rows td:nth-child(2) code{min-width:0;max-width:100%;background:transparent;padding:0;overflow-wrap:anywhere}
+.card:has(#rows) tbody#rows td:nth-child(3){grid-column:1;grid-row:3}
+.card:has(#rows) tbody#rows td:nth-child(4){grid-column:2;grid-row:3}
+.card:has(#rows) tbody#rows td:nth-child(5){grid-column:1;grid-row:4}
+.card:has(#rows) tbody#rows td:nth-child(6){grid-column:2;grid-row:4}
+.card:has(#rows) tbody#rows td:nth-child(7){grid-column:1/-1;grid-row:5;min-width:0;padding-top:12px;border-top:1px solid #edf3f1}
+.card:has(#rows) tbody#rows td:nth-child(3):before{content:"CONNECTIONS";display:block;margin-bottom:6px;font-size:10px;letter-spacing:.8px;font-weight:800;color:#82948e}
+.card:has(#rows) tbody#rows td:nth-child(4):before{content:"REGISTERED HWIDS";display:block;margin-bottom:6px;font-size:10px;letter-spacing:.8px;font-weight:800;color:#82948e}
+.card:has(#rows) tbody#rows td:nth-child(2):before{content:"VPN UUID";display:block;margin-bottom:5px;font-size:10px;letter-spacing:.8px;font-weight:800;color:#82948e}
+.card:has(#rows) tbody#rows td:nth-child(3) .metric,.card:has(#rows) tbody#rows td:nth-child(4) .metric{font:800 17px/1.3 'Manrope',sans-serif;color:#173d35}
+.card:has(#rows) tbody#rows td:nth-child(7) .actions{justify-content:flex-start;gap:7px}
+.card:has(#rows) tbody#rows td:nth-child(7) .actions button{padding:8px 10px}
+.card:has(#rows) tbody#rows tr:has(td[colspan]){display:block;grid-column:1/-1;text-align:center;padding:26px;color:#718581}
+@media(max-width:850px){.card:has(#rows) tbody#rows{grid-template-columns:1fr}}
+@media(max-width:520px){.card:has(#rows) tbody#rows tr{padding:13px;gap:10px}.card:has(#rows) tbody#rows td:nth-child(7) .actions button{flex:1 1 auto}}
+</style></head><body><main class="wrap">
 <header class="top"><div><div class="brand">PN-<span>CAM</span></div><div class="sub">VPN CONTROL PANEL</div></div><button id="logout" class="secondary hidden">Sign out</button></header>
 <section id="login" class="card login"><h2>Administrator login</h2><p class="muted">Sign in to manage VPN accounts and simultaneous device limits.</p><form id="loginForm"><label>Admin password</label><input id="password" type="password" autocomplete="current-password" required><p><button>Sign in</button></p></form><div id="loginError" class="error"></div></section>
 <section id="panel" class="hidden"><div class="grid"><div class="card"><div class="label">TOTAL ACCOUNTS</div><div class="stat" id="total">0</div></div><div class="card"><div class="label">ONLINE CONNECTIONS</div><div class="stat" id="online">0</div></div><div class="card"><div class="label">ENABLED ACCOUNTS</div><div class="stat" id="enabled">0</div></div></div>
