@@ -24,6 +24,8 @@ interface Account {
 interface Bindings {
   MY_CONTAINER: DurableObjectNamespace<MyContainer>;
   PNCAM_ADMIN_PASSWORD: string;
+  CF_ACCOUNT_ID?: string;
+  CF_API_TOKEN?: string;
   PNCAM_CONTAINER_VCPU?: string;
   PNCAM_CONTAINER_MEMORY_MIB?: string;
   PNCAM_CONTAINER_DISK_MB?: string;
@@ -66,6 +68,45 @@ async function deviceFingerprint(request: Request): Promise<string> {
 }
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+interface CloudflareWorkerDomain {
+  hostname: string;
+  service: string;
+  enabled: boolean;
+}
+async function fetchWorkerCustomDomains(env: Bindings): Promise<string[]> {
+  if (!env.CF_ACCOUNT_ID || !env.CF_API_TOKEN) {
+    throw new Error("Cloudflare domain discovery is not configured. Set CF_ACCOUNT_ID and CF_API_TOKEN secrets.");
+  }
+  const domains: string[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const endpoint = new URL(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(env.CF_ACCOUNT_ID)}/workers/domains`);
+    endpoint.searchParams.set("service", "white-violet-2541");
+    endpoint.searchParams.set("enabled", "true");
+    endpoint.searchParams.set("per_page", "100");
+    endpoint.searchParams.set("page", String(page));
+    const response = await fetch(endpoint, {
+      headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, Accept: "application/json" },
+    });
+    if (!response.ok) throw new Error(`Cloudflare domain lookup failed (HTTP ${response.status})`);
+    const payload = await response.json() as {
+      success?: boolean;
+      errors?: Array<{ message?: string }>;
+      result?: CloudflareWorkerDomain[];
+      result_info?: { total_pages?: number };
+    };
+    if (!payload.success || !Array.isArray(payload.result)) {
+      throw new Error(payload.errors?.[0]?.message || "Cloudflare domain lookup failed");
+    }
+    for (const domain of payload.result) {
+      if (domain.enabled && domain.service === "white-violet-2541" && typeof domain.hostname === "string") {
+        domains.push(domain.hostname.toLowerCase());
+      }
+    }
+    if (page >= (payload.result_info?.total_pages ?? 1)) break;
+  }
+  return Array.from(new Set(domains)).sort();
 }
 
 function containerResourceNumber(
@@ -309,16 +350,29 @@ export class MyContainer extends DurableObject<Bindings> {
       }
       return json({ error: "Unauthorized" }, 401);
     }
+    if (url.pathname === "/api/domains" && request.method === "GET") {
+      try {
+        const domains = await fetchWorkerCustomDomains(this.env);
+        return json({ domains });
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : "Unable to load Cloudflare custom domains" }, 503);
+      }
+    }
     if (url.pathname === "/api/settings" && request.method === "GET") {
       const settings = await this.ctx.storage.get<{ sniHost?: string; vpnHost?: string }>(VPN_SETTINGS_KEY);
-      return json({ addressHost: "104.18.36.89", sniHost: settings?.sniHost ?? settings?.vpnHost ?? "container.kh-host.site" });
+      return json({ addressHost: "104.18.36.89", sniHost: settings?.sniHost ?? settings?.vpnHost ?? "" });
     }
     if (url.pathname === "/api/settings" && request.method === "PATCH") {
       const body = await request.json().catch(() => ({})) as { sniHost?: string };
       const sniHost = typeof body.sniHost === "string" ? body.sniHost.trim().toLowerCase() : "";
-      const validHost = (host: string) => /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(host);
-      if (!validHost(sniHost)) {
-        return json({ error: "Enter a valid custom hostname without a scheme, port, or path" }, 400);
+      let domains: string[];
+      try {
+        domains = await fetchWorkerCustomDomains(this.env);
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : "Unable to verify custom domain" }, 503);
+      }
+      if (!domains.includes(sniHost)) {
+        return json({ error: "Select an enabled custom domain configured for this Worker" }, 400);
       }
       await this.ctx.storage.put(VPN_SETTINGS_KEY, { sniHost });
       return json({ ok: true, addressHost: "104.18.36.89", sniHost });
