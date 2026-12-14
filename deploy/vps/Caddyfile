@@ -1,4 +1,8 @@
 {$DOMAIN} {
 	encode zstd gzip
-	reverse_proxy vpn:8080
+	reverse_proxy vpn:8080 {
+		# Match the Host header used by the existing Cloudflare Worker
+		# and the Rust inbound's ws_host = "container" setting.
+		header_up Host container
+	}
 }
