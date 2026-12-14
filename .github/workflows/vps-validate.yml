@@ -59,7 +59,6 @@ jobs:
             sleep 1
           done
           if [ "$ready" -ne 1 ]; then docker logs pncam-admin-smoke; exit 1; fi
-          docker exec pncam-admin-smoke python -c "import asyncio; from websockets.asyncio.client import connect; from websockets.exceptions import ConnectionClosed; async def_dummy=0"
           docker exec -i pncam-admin-smoke python - <<'PY'
           import asyncio
           from websockets.asyncio.client import connect
