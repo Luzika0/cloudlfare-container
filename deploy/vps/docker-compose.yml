@@ -60,7 +60,7 @@ services:
     depends_on:
       - docker-proxy
     networks:
-      - private
+      - docker-control
 
   docker-proxy:
     image: tecnativa/docker-socket-proxy:latest
@@ -77,7 +77,7 @@ services:
     tmpfs:
       - /run
     networks:
-      - private
+      - docker-control
 
   caddy:
     image: caddy:2-alpine
@@ -101,9 +101,11 @@ services:
     cpus: "0.10"
     networks:
       - private
+      - docker-control
 
 networks:
   private:
+  docker-control:
 
 volumes:
   admin_data:
