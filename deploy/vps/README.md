@@ -48,12 +48,13 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-contain
 The interactive installer:
 
 1. Detects Ubuntu 22.04/24.04 or Alpine 3.25 and installs Docker/Compose using the host's package manager.
-2. Requests your Cloudflare API token without echoing it.
-3. Lists active Cloudflare zones and asks you to choose a zone and hostname.
-4. Creates or updates the DNS-only A record to the VPS public IPv4 address.
-5. Downloads the VPS deployment into `/opt/pncam-vps`.
-6. Generates a bootstrap VPN UUID and a one-time admin setup token.
-7. Builds and starts the stack using Docker Compose.
+2. Requests your Cloudflare API token without echoing it. Use a token scoped to the intended zone with Zone → Zone → Read, Zone → DNS → Read, and Zone → DNS → Edit. The token is used for setup and is not written to disk.
+3. Prints active zones as a numbered list, for example `1) kh-host.site`. Enter the number for your zone.
+4. Prompts for a hostname, for example `vpn.kh-host.site`, or `@` to use the zone apex.
+5. Creates or updates a DNS-only A record to the VPS public IPv4 address.
+6. Downloads the VPS deployment into `/opt/pncam-vps`.
+7. Generates a bootstrap VPN UUID and a one-time admin setup token.
+8. Validates the Compose configuration, then builds and starts the stack using Docker Compose.
 
 After the installer finishes, open the admin URL it prints. Enter the one-time setup token shown in the terminal and create an administrator password of at least 12 characters. Keep the token and password private. The admin password is stored as a salted PBKDF2 hash in SQLite.
 
@@ -120,7 +121,7 @@ The initial Compose limits are deliberately modest:
 - Docker API proxy: 0.10 CPU, 24 MiB memory.
 - Caddy: 0.10 CPU, 64 MiB memory.
 
-These are per-container ceilings, not reserved memory. A VPS also needs memory for the operating system, Docker Engine, image builds, and filesystem cache. The Rust builder compiles with one Cargo job to reduce peak memory, but a 512 MiB VPS may still run out of memory during the first build. A 1 GiB-or-larger VPS is recommended for installation; on a smaller host, provide temporary swap or build the VPN image on a larger machine before deploying. After installation, measure actual usage before lowering limits further.
+These are per-container ceilings, not reserved memory. A VPS also needs memory for the operating system, Docker Engine, image builds, and filesystem cache. The Rust builder compiles with one Cargo job to reduce peak memory, but a 512 MiB VPS may still run out of memory during the first build. A 1 GiB-or-larger VPS is recommended for installation. If using 512 MiB, configure temporary swap before building or build the VPN image on a larger machine and transfer it to the VPS. These memory limits are ceilings, not a guarantee that the whole installation will fit in 512 MiB. After installation, measure actual usage before lowering limits further.
 
 ## Security notes
 
