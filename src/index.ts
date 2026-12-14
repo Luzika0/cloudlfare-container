@@ -5,7 +5,7 @@ const VLESS_PORT = 8080;
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
 const READINESS_ATTEMPTS = 60;
 const READINESS_INTERVAL_MS = 200;
-const UUID_FINGERPRINT_KEY = "vless-uuid-fingerprint";
+const UUIDS_FINGERPRINT_KEY = "vless-uuids-fingerprint";
 const ACCOUNTS_KEY = "pncam-accounts";
 const ADMIN_TOKEN_PREFIX = "pncam-admin-token:";
 
@@ -18,7 +18,6 @@ interface Account {
 }
 interface Bindings {
   MY_CONTAINER: DurableObjectNamespace<MyContainer>;
-  VLESS_UUID: string;
   PNCAM_ADMIN_PASSWORD: string;
   ASSETS: Fetcher;
 }
@@ -66,8 +65,9 @@ export class MyContainer extends DurableObject<Bindings> {
     if (url.pathname !== "/ws") return new Response("Not found", { status: 404 });
     if (request.method !== "GET") return new Response("WebSocket connections require GET", { status: 405 });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade", { status: 426 });
-    if (!this.env.VLESS_UUID || !UUID_RE.test(this.env.VLESS_UUID.toLowerCase())) return new Response("VLESS runtime UUID is not configured correctly", { status: 503 });
-    this.starting ??= this.startAndWaitForPort().finally(() => { this.starting = undefined; });
+    const enabledUuids = Object.values(await this.getAccounts()).filter((account) => account.enabled).map((account) => account.uuid.toLowerCase()).sort();
+    if (enabledUuids.length === 0) return new Response("No enabled VPN accounts", { status: 503 });
+    this.starting ??= this.startAndWaitForPort(enabledUuids).finally(() => { this.starting = undefined; });
     await this.starting;
     const target = new URL(request.url);
     target.protocol = "http:";
@@ -134,13 +134,11 @@ export class MyContainer extends DurableObject<Bindings> {
         closeBoth(1013, "account unauthorized or device limit reached");
         return;
       }
-      // The Rust engine retains its existing single-user VLESS auth. The edge
-      // validates the client UUID, enforces the concurrent session limit, then
-      // rewrites only the UUID bytes to the engine's internal runtime UUID.
-      const runtimeId = uuidBytes(this.env.VLESS_UUID);
-      pending.set(runtimeId, 1);
+      // The edge enforces account status and simultaneous sessions. The exact
+      // original VLESS request (including the client's UUID) is authenticated
+      // unchanged by the Rust engine's multi-UUID allow-list.
       authenticated = true;
-      sendUpstream(new Uint8Array(pending).buffer as ArrayBuffer);
+      sendUpstream(pending.slice().buffer as ArrayBuffer);
       pending = new Uint8Array(0);
     };
     server.addEventListener("message", (event) => { void onClientMessage(event); });
@@ -212,7 +210,6 @@ export class MyContainer extends DurableObject<Bindings> {
     }
     if (url.pathname === "/api/accounts" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as { uuid?: string; name?: string; deviceLimit?: number };
-      // Account creation is independent of the Rust engine's internal VLESS_UUID.
       const requestedUuid = typeof body.uuid === "string" ? body.uuid.trim().toLowerCase() : "";
       const uuid = requestedUuid || crypto.randomUUID().toLowerCase();
       const deviceLimit = body.deviceLimit ?? 1;
@@ -280,12 +277,12 @@ export class MyContainer extends DurableObject<Bindings> {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(uuid));
     return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
-  private async startAndWaitForPort(): Promise<void> {
+  private async startAndWaitForPort(enabledUuids: string[]): Promise<void> {
     const container = this.ctx.container!;
-    const fingerprint = await this.uuidFingerprint(this.env.VLESS_UUID);
-    const previousFingerprint = await this.ctx.storage.get<string>(UUID_FINGERPRINT_KEY);
+    const fingerprint = await this.uuidFingerprint(enabledUuids.join(","));
+    const previousFingerprint = await this.ctx.storage.get<string>(UUIDS_FINGERPRINT_KEY);
     if (container.running && previousFingerprint !== fingerprint) {
-      await container.destroy("VLESS runtime UUID configuration changed");
+      await container.destroy("VLESS account UUID list changed");
       if (this.monitoring) await this.monitoring.catch(() => undefined);
       this.ready = false;
     }
@@ -294,9 +291,9 @@ export class MyContainer extends DurableObject<Bindings> {
         image: container.images.base,
         instance: { vcpu: 1, memoryMib: 1000, diskMb: 4000 },
         enableInternet: true,
-        env: { VLESS_UUID: this.env.VLESS_UUID },
+        env: { VLESS_UUIDS: enabledUuids.join(",") },
       });
-      await this.ctx.storage.put(UUID_FINGERPRINT_KEY, fingerprint);
+      await this.ctx.storage.put(UUIDS_FINGERPRINT_KEY, fingerprint);
       await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
     }
     this.observeExit();
