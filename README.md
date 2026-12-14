@@ -47,6 +47,19 @@ Set these as **Worker Variables** in Cloudflare Dashboard → Workers & Pages �
 
 For example, set `PNCAM_CONTAINER_VCPU=0.5`, `PNCAM_CONTAINER_MEMORY_MIB=2048`, and `PNCAM_CONTAINER_DISK_MB=6000`. Invalid values are rejected instead of silently being changed. New resource values take effect the next time the Durable Object starts its Container; changing Worker variables does not resize an already-running Container. Cloudflare Containers do not expose GPU allocation, so there is no GPU variable.
 
+### Rust server tuning variables
+
+| Worker variable | Rust `[server]` setting | Default |
+|---|---|---:|
+| `PNCAM_SERVER_MAX_CONNECTIONS` | `max_connections` | `512` |
+| `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `max_tls_handshakes` | `32` |
+| `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `max_connections_per_ip` | `48` |
+| `PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS` | `shutdown_timeout_secs` | `25` |
+
+All four values must be integers. Limits accept `1–65535`; shutdown timeout accepts `1–3600` seconds. Unset or blank values use defaults. Invalid values prevent container startup.
+
+The Worker fingerprints the UUID allow-list and all resource/server settings. After changing Worker Variables and deploying, the next VPN connection detects a changed configuration, stops the old container, and starts it with the new settings. Existing sessions are interrupted during that restart; running containers cannot be resized live.
+
 ## Xray-compatible client template
 
 `config.template.json` contains the VLESS-over-WebSocket client profile and local SOCKS inbound. Replace the hostname and UUID placeholders before using it.
