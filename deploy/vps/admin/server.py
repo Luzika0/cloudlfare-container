@@ -9,7 +9,8 @@ UUID_FILE = os.environ.get("VLESS_UUID_FILE", os.path.join(DATA, "vless-uuids"))
 DOMAIN = os.environ.get("DOMAIN", "")
 SETUP_TOKEN = os.environ.get("SETUP_TOKEN", "")
 DOCKER_HOST = os.environ.get("DOCKER_HOST", "docker-proxy:2375")
-LOGIN_FAILURES = {}\nUUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+LOGIN_FAILURES = {}
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 os.makedirs(DATA, exist_ok=True)
 @contextlib.contextmanager
