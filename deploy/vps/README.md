@@ -1,148 +1,129 @@
-# Build and run the Rust VLESS WebSocket server on a VPS
+# PN-CAM VPS deployment
 
-This deployment reuses the repository's existing Rust `trojan-rs` build and multi-UUID patch. It does not run Cloudflare Workers, Durable Objects, or Cloudflare Containers.
+This is a standalone VPS deployment of the Rust VLESS-over-WebSocket engine. It does not use Cloudflare Workers, Durable Objects, or Cloudflare Containers.
 
-## Requirements
+## Supported host operating systems
 
-- A Linux VPS with a public IPv4 address.
-- Docker Engine and the Docker Compose plugin.
-- A DNS name with an A record pointing to the VPS public IPv4 address.
-- TCP ports 80 and 443 open in the VPS firewall. UDP 443 is optional for HTTP/3 to Caddy; the VPN WebSocket itself uses TCP 443.
-- Outbound network access from the VPN container.
+- Ubuntu 22.04 LTS
+- Ubuntu 24.04 LTS
+- Alpine Linux 3.25 (OpenRC)
 
-## 1. Configure DNS
+The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container.
 
-Create an A record such as `vpn.example.com` pointing to the VPS public IPv4 address. If you use an AAAA record, it must point to a working IPv6 address on this VPS.
+## What Compose runs
 
-## 2. Configure the deployment
+| Service | Purpose |
+|---|---|
+| `vpn` | Rust VLESS WebSocket engine; private port 8080 |
+| `admin` | Admin API and web panel; SQLite database stored on a persistent volume |
+| `docker-proxy` | Private, restricted Docker API proxy used to restart the VPN after account changes |
+| `caddy` | Public HTTPS reverse proxy and automatic certificate renewal |
 
-From the repository root:
+Caddy routes `/admin` and `/api/*` to the admin service and `/ws` to the Rust VPN service. Port 8080 is not published publicly.
 
-```bash
-cd deploy/vps
-cp .env.example .env
+## DNS and certificates
+
+The installer uses your Cloudflare API token to list active zones and create or update an A record pointing to the VPS public IPv4 address. It explicitly sets `proxied=false` (DNS-only / grey cloud).
+
+Required Cloudflare API token permissions:
+
+- Zone → Zone → Read
+- Zone → DNS → Edit
+
+The token is used by the installer only and is not written to the deployment files.
+
+Because this deployment is DNS-only, Caddy obtains a normal publicly trusted Let's Encrypt certificate. A Cloudflare Origin CA certificate is not trusted by ordinary VPN clients when they connect directly to a DNS-only VPS; Origin CA is intended for the Cloudflare-proxy-to-origin connection.
+
+Before installation, allow inbound **TCP 80 and TCP 443** in the VPS provider firewall and host firewall. UDP 443 is optional for HTTP/3; the VLESS WebSocket connection uses TCP 443. The DNS record must resolve to this VPS.
+
+## One-command installation
+
+Run as root:
+
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/vps/deploy/vps/install.sh)"
 ```
 
-Edit `.env`:
+The interactive installer:
 
-- Set `DOMAIN` to your real DNS name.
-- Replace `VLESS_UUIDS` with one or more real UUIDs, separated by commas.
-- Adjust resource limits only after measuring real VPN traffic.
+1. Detects Ubuntu 22.04/24.04 or Alpine 3.25 and installs Docker/Compose using the host's package manager.
+2. Requests your Cloudflare API token without echoing it.
+3. Lists active Cloudflare zones and asks you to choose a zone and hostname.
+4. Creates or updates the DNS-only A record to the VPS public IPv4 address.
+5. Downloads the VPS deployment into `/opt/pncam-vps`.
+6. Generates a bootstrap VPN UUID and a one-time admin setup token.
+7. Builds and starts the stack using Docker Compose.
 
-Generate a UUID on Linux with:
+After the installer finishes, open the admin URL it prints. Enter the one-time setup token shown in the terminal and create an administrator password of at least 12 characters. Keep the token and password private. The admin password is stored as a salted PBKDF2 hash in SQLite.
 
-```bash
-cat /proc/sys/kernel/random/uuid
-```
+## Admin panel features
 
-Protect the environment file:
+- Create VPN accounts with generated or supplied UUIDs.
+- Enable or disable accounts.
+- Delete accounts.
+- Copy a VLESS-over-WebSocket share link.
 
-```bash
-chmod 600 .env
-```
+When account state changes, the admin service writes the enabled UUID allow-list to a shared persistent volume and asks the private Docker socket proxy to restart only the fixed VPN container. The Rust engine then loads the updated list.
 
-Do not commit `.env`; it contains your VPN credentials.
+**Current VPS limitations:** live-session counts, simultaneous-connection limits, HWID registration, device bans, and traffic/bandwidth accounting from the Cloudflare Worker dashboard are not implemented in this VPS panel. The panel does not display fake online counts. These need a separate VPS-side connection-tracking implementation.
 
-## 3. Build and start
-
-```bash
-docker compose up -d --build
-```
-
-Check status and logs:
-
-```bash
-docker compose ps
-docker compose logs -f vpn
-docker compose logs -f caddy
-```
-
-Caddy obtains and renews the HTTPS certificate automatically after DNS and firewall configuration are correct.
-
-## 4. VLESS client profile
-
-Use these settings in an Xray-compatible client:
+## VLESS client settings
 
 | Setting | Value |
 |---|---|
 | Protocol | VLESS |
-| Address | Your `DOMAIN` value |
-| Port | `443` |
-| UUID | One UUID from `VLESS_UUIDS` |
-| Encryption | `none` |
+| Address | The hostname selected during installation |
+| Port | 443 |
+| UUID | Copy from the admin panel |
+| Encryption | none |
 | Transport | WebSocket |
 | WebSocket path | `/ws` |
 | TLS | Enabled |
-| SNI | Same as `DOMAIN` |
-| WebSocket Host | Same as `DOMAIN` |
+| SNI | Same hostname |
+| WebSocket Host | Same hostname |
 
-The WebSocket connection terminates TLS at Caddy and is reverse-proxied to the Rust listener on the private Docker network. Do not publish port 8080 to the public internet.
-
-Example share-link (replace the hostname and UUID):
+The admin panel generates a share link in this format:
 
 ```text
-vless://YOUR-UUID@vpn.example.com:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&host=vpn.example.com&path=%2Fws#VPS-VLESS
+vless://UUID@vpn.example.com:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&host=vpn.example.com&path=%2Fws#PN-CAM-VPS
 ```
 
-## 5. Multiple UUIDs
+## Operations
 
-The patched Rust engine accepts a comma-separated UUID allow-list. Example:
+Run these commands on the VPS:
 
-```dotenv
-VLESS_UUIDS=UUID_ONE,UUID_TWO,UUID_THREE
-```
+```sh
+cd /opt/pncam-vps/deploy/vps
 
-After changing `.env`, recreate the VPN service:
+# Status
+docker compose ps
 
-```bash
-docker compose up -d --force-recreate vpn
-```
+# Logs
+docker compose logs -f
 
-All listed UUIDs have the same server-side connection policy. This simple VPS deployment does not include the Cloudflare PN-CAM dashboard, per-account limits, HWID registration, device bans, or persistent account management.
-
-## 6. Resource tuning
-
-Defaults are intentionally conservative:
-
-- VPN process CPU limit: 0.5 CPU.
-- VPN process memory limit: 256 MiB.
-- Maximum total connections: 128.
-- Maximum concurrent TLS handshakes: 8.
-- Maximum connections per source IP: 16.
-- Graceful shutdown timeout: 10 seconds.
-
-These are starting values, not guaranteed capacity figures. Clients behind the same mobile carrier or NAT can share a public IP, so a low per-IP limit may affect multiple users. Benchmark with your expected concurrent users before lowering CPU or memory. If the process is OOM-killed or connections become unstable, increase the memory/CPU limits.
-
-## 7. Update
-
-From `deploy/vps`:
-
-```bash
+# Rebuild and update from the checked-out deployment files
 docker compose up -d --build
-```
 
-## 8. Stop
-
-```bash
+# Stop containers but keep persistent data
 docker compose down
 ```
 
-Persistent Caddy certificate data remains in Docker volumes. To remove the volumes too, use `docker compose down -v`; this deletes stored certificate state.
+Persistent SQLite account data, the VLESS UUID list, and Caddy certificates are stored in named Docker volumes. **Do not run `docker compose down -v`** unless you intend to delete those volumes and all stored data.
 
-## Architecture
+## Resource defaults
 
-```text
-VLESS client
-    |
-    | WSS :443
-    v
-Caddy (automatic TLS)
-    |
-    | private Docker network, WebSocket proxy
-    v
-Rust trojan-rs :8080/ws
-    |
-    +---- outbound TCP/UDP traffic
-```
+The initial Compose limits are deliberately modest:
 
-The Rust engine and Docker build are shared with the Cloudflare deployment. The VPS-specific files in this directory replace only the Cloudflare Worker/Container hosting layer.
+- Rust VPN: 0.5 CPU, 128 MiB memory.
+- Admin + SQLite: 0.25 CPU, 64 MiB memory.
+- Docker API proxy: 0.10 CPU, 24 MiB memory.
+- Caddy: 0.10 CPU, 64 MiB memory.
+
+These are per-container ceilings, not reserved memory. A VPS also needs memory for the operating system, Docker Engine, image builds, and filesystem cache. Build the Rust image during installation, then measure actual usage before lowering limits further.
+
+## Security notes
+
+- The VPN engine is not exposed directly to the public internet.
+- The Docker API proxy is attached only to the private Compose network and is not published to a host port. It is configured for container operations and POST requests so the admin service can restart the VPN container. Access to Docker's API is highly privileged; keep the admin service and VPS patched and use a strong admin password.
+- The installer stores the generated setup token in the root-only `.env` file (mode 600) and prints it once for first-run setup.
+- Do not publish `.env`, the SQLite volume, or the one-time setup token.
