@@ -1,8 +1,8 @@
 [server]
-max_connections = 780
-max_tls_handshakes = 128
-max_connections_per_ip = 512
-shutdown_timeout_secs = 10
+max_connections = 512
+max_tls_handshakes = 32
+max_connections_per_ip = 48
+shutdown_timeout_secs = 25
 
 [server.outbound]
 block_private_addresses = true
@@ -17,5 +17,4 @@ ws_host = "container"
 ws_path = "/ws"
 
 [log]
-# Reduce per-connection logging overhead on the VPN data path.
-level = "warn"
+level = "error"

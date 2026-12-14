@@ -64,8 +64,8 @@ export class MyContainer extends DurableObject<Bindings> {
 				image: container.images.base,
 				instance: {
 					vcpu: 1,
-					memoryMib: 3584,
-					diskMb: 6000,
+					memoryMib: 1000,
+					diskMb: 4000,
 				},
 				enableInternet: true,
 				env: {
