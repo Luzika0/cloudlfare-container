@@ -89,13 +89,18 @@ async function fetchWorkerCustomDomains(env: Bindings): Promise<string[]> {
     const response = await fetch(endpoint, {
       headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, Accept: "application/json" },
     });
-    if (!response.ok) throw new Error(`Cloudflare domain lookup failed (HTTP ${response.status})`);
-    const payload = await response.json() as {
+    const payload = await response.json().catch(() => null) as {
       success?: boolean;
-      errors?: Array<{ message?: string }>;
+      errors?: Array<{ code?: number; message?: string }>;
       result?: CloudflareWorkerDomain[];
       result_info?: { total_pages?: number };
-    };
+    } | null;
+    if (!response.ok) {
+      const details = payload?.errors?.map((item) =>
+        item.code ? `${item.code}: ${item.message ?? "Unknown API error"}` : item.message ?? "Unknown API error"
+      ).filter(Boolean).join("; ");
+      throw new Error(`Cloudflare domain lookup failed (HTTP ${response.status})${details ? `: ${details}` : ""}`);
+    }
     if (!payload.success || !Array.isArray(payload.result)) {
       throw new Error(payload.errors?.[0]?.message || "Cloudflare domain lookup failed");
     }
