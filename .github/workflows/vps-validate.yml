@@ -1,0 +1,37 @@
+name: VPS deployment validation
+
+on:
+  push:
+    branches: [vps]
+    paths:
+      - "deploy/vps/**"
+      - "container_src/entrypoint-rust.sh"
+      - "Dockerfile"
+      - ".github/workflows/vps-validate.yml"
+  pull_request:
+    paths:
+      - "deploy/vps/**"
+      - "container_src/entrypoint-rust.sh"
+      - "Dockerfile"
+      - ".github/workflows/vps-validate.yml"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Python admin API
+        run: python3 -m py_compile deploy/vps/admin/server.py
+      - name: Validate POSIX installer and VPN entrypoint
+        run: |
+          sh -n deploy/vps/install.sh
+          sh -n container_src/entrypoint-rust.sh
+      - name: Validate Docker Compose
+        working-directory: deploy/vps
+        env:
+          DOMAIN: vpn.example.com
+          BOOTSTRAP_UUID: 00000000-0000-4000-8000-000000000001
+          SETUP_TOKEN: ci-only-test-token
+        run: docker compose config --quiet
+      - name: Build standalone admin image
+        run: docker build -f deploy/vps/admin/Dockerfile deploy/vps/admin
