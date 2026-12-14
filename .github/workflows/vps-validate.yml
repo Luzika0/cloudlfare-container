@@ -39,3 +39,5 @@ jobs:
         run: docker compose config --quiet
       - name: Build standalone admin image
         run: docker build -f deploy/vps/admin/Dockerfile deploy/vps/admin
+      - name: Build Rust VLESS runtime image
+        run: docker build -f Dockerfile -t pncam-vless-ci .
