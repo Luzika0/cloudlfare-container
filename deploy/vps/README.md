@@ -28,6 +28,7 @@ The installer uses your Cloudflare API token to list active zones and create or 
 Required Cloudflare API token permissions:
 
 - Zone → Zone → Read
+- Zone → DNS → Read
 - Zone → DNS → Edit
 
 The token is used by the installer only and is not written to the deployment files.
