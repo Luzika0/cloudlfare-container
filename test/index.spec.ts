@@ -145,6 +145,17 @@ describe("Worker routes", () => {
 	});
 });
 
+
+it("routes admin API requests from the Worker to the Durable Object", async () => {
+  const { env, fetch, getByName } = createEnv();
+  const response = await worker.request("https://example.com/api/settings", {
+    headers: { Authorization: "Bearer test-token" },
+  }, env);
+  expect(getByName).toHaveBeenCalledWith("vless-ws-apac-se", { locationHint: "apac-se" });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(response.status).toBe(200);
+});
+
 describe("Container lifecycle and WebSocket forwarding", () => {
 	it("starts the image with the enabled account UUID allow-list", async () => {
 		const { object, container } = createContainer();
@@ -483,4 +494,67 @@ it("rejects non-WebSocket requests before starting the container", async () => {
 		await waitUntil.mock.calls[0][0];
 		expect(logged).toHaveBeenCalledWith("Rust VLESS container exited successfully");
 	});
+
+  it("returns persisted VPN settings even when Cloudflare domain discovery is not configured", async () => {
+    const { object } = createContainer(false, false);
+    const login = await object.fetch(new Request("https://example.com/api/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "test-admin-password" }),
+    }));
+    const { token } = await login.json() as { token: string };
+    const response = await object.fetch(new Request("https://example.com/api/settings", {
+      headers: { Authorization: "Bearer " + token },
+    }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ addressHost: "104.18.36.89", sniHost: "" });
+  });
+
+  it("returns a clear 503 when custom-domain discovery is not configured", async () => {
+    const { object } = createContainer(false, false);
+    const login = await object.fetch(new Request("https://example.com/api/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "test-admin-password" }),
+    }));
+    const { token } = await login.json() as { token: string };
+    const response = await object.fetch(new Request("https://example.com/api/domains", {
+      headers: { Authorization: "Bearer " + token },
+    }));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("CF_ACCOUNT_ID") });
+  });
+
+  it("rejects unbanning a device for an account that does not exist", async () => {
+    const { object } = createContainer(false, false);
+    const login = await object.fetch(new Request("https://example.com/api/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "test-admin-password" }),
+    }));
+    const { token } = await login.json() as { token: string };
+    const response = await object.fetch(new Request("https://example.com/api/devices/unban", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({
+        uuid: "00000000-0000-4000-8000-000000000099",
+        fingerprint: "a".repeat(64),
+      }),
+    }));
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: "Account not found" });
+  });
+
+  it("returns a JSON 404 for an unknown authenticated API endpoint", async () => {
+    const { object } = createContainer(false, false);
+    const login = await object.fetch(new Request("https://example.com/api/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "test-admin-password" }),
+    }));
+    const { token } = await login.json() as { token: string };
+    const response = await object.fetch(new Request("https://example.com/api/not-a-route", {
+      headers: { Authorization: "Bearer " + token },
+    }));
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ error: "Not found" });
+  });
+
 });

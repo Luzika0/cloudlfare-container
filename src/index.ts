@@ -279,7 +279,12 @@ export class MyContainer extends DurableObject<Bindings> {
       sendUpstream(pending.slice().buffer as ArrayBuffer);
       pending = new Uint8Array(0);
     };
-    server.addEventListener("message", (event) => { void onClientMessage(event); });
+    server.addEventListener("message", (event) => {
+      void onClientMessage(event).catch((error: unknown) => {
+        console.error("VLESS client authentication failed:", error);
+        closeBoth(1011, "authentication failed");
+      });
+    });
     upstream.addEventListener("message", (event) => {
       if (!closed && server.readyState === WebSocket.OPEN) server.send(event.data);
     });
@@ -412,6 +417,8 @@ export class MyContainer extends DurableObject<Bindings> {
       const uuid = typeof body.uuid === "string" ? body.uuid.toLowerCase() : "";
       const fingerprint = typeof body.fingerprint === "string" ? body.fingerprint.toLowerCase() : "";
       if (!UUID_RE.test(uuid) || !/^[a-f0-9]{64}$/.test(fingerprint)) return json({ error: "Invalid UUID or device fingerprint" }, 400);
+      const accounts = await this.getAccounts();
+      if (!accounts[uuid]) return json({ error: "Account not found" }, 404);
       const bans = await this.getDeviceBans(uuid);
       delete bans[fingerprint];
       await this.ctx.storage.put(DEVICE_BANS_KEY_PREFIX + uuid, bans);
