@@ -42,11 +42,39 @@ td .sub{font-size:11px;margin-top:3px}td button{padding:8px 10px;font-size:11px}
 @media(max-width:760px){.wrap{padding:24px 15px 45px}.grid{gap:11px}.card{padding:19px;border-radius:16px}.stat{font-size:30px}.row{align-items:stretch}.field{min-width:calc(50% - 8px)}}
 @media(max-width:520px){.wrap{padding:19px 12px 36px}.top{margin-bottom:20px}.brand{font-size:24px}.grid{grid-template-columns:1fr;gap:10px}.grid .card{min-height:95px;padding:17px}.stat{margin-top:5px;font-size:28px}.field{min-width:100%}.login{margin:8vh auto;padding:24px}.card{padding:17px}.card h2{font-size:17px}.row>button{width:100%}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+/* High-contrast, larger account creation form */
+.create-card{padding:30px 32px 26px;border:1px solid #b9e8dc;border-top:5px solid #079e86;background:linear-gradient(135deg,#ffffff 0%,#f2fffb 100%);box-shadow:0 18px 48px rgba(7,91,75,.13);animation:rise .65s ease both}
+.create-card:hover{border-color:#91dcca;box-shadow:0 22px 54px rgba(7,91,75,.17)}
+.create-heading{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:25px}
+.create-heading h2{font-size:26px!important;font-weight:800!important;letter-spacing:-.8px!important;color:#103d35;margin:5px 0 4px!important}
+.create-heading p{margin:0;color:#55736b;font-size:15px;font-weight:500}
+.eyebrow{font-size:11px;letter-spacing:1.8px;font-weight:800;color:#07866f}
+.create-icon{display:grid;place-items:center;flex:0 0 54px;width:54px;height:54px;border-radius:17px;background:#d8fbf1;color:#087b68;font-size:32px;font-weight:500;box-shadow:inset 0 0 0 1px #a8ecdb}
+.create-form{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(180px,.7fr);gap:22px 20px;align-items:start}
+.create-form .field{min-width:0}
+.create-form label{font-size:14px;font-weight:800;color:#183f37;margin-bottom:9px}
+.create-form input{min-height:52px;padding:13px 15px;border:1.5px solid #c4ddd5;border-radius:12px;background:#fff;font-size:15px;font-weight:600;color:#173d35;box-shadow:0 2px 5px rgba(16,61,53,.035)}
+.create-form input::placeholder{font-size:14px;color:#819992;font-weight:500}
+.create-form input:focus{border-color:#078f77;box-shadow:0 0 0 4px rgba(42,232,198,.22)}
+.create-form small{display:block;margin-top:7px;color:#607b73;font-size:12px;font-weight:500}
+.uuid-field{grid-column:1/-1}
+.uuid-control{display:flex;gap:10px;align-items:stretch}
+.uuid-control input{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:14px}
+.generate-btn{flex:0 0 auto;padding:0 18px!important;min-height:52px;border:1px solid #9bdaca!important;background:#dff9f1!important;color:#075f50!important;font-size:13px!important;font-weight:800!important;box-shadow:none!important}
+.generate-btn:hover{background:#c9f5e8!important;box-shadow:0 6px 16px rgba(7,95,80,.12)!important}
+.create-submit{grid-column:1/-1;display:flex;align-items:center;gap:18px;padding-top:2px}
+.create-btn{min-height:54px;min-width:230px;padding:0 24px!important;border-radius:12px!important;background:linear-gradient(115deg,#087d69,#0aa88d)!important;color:#fff!important;font-size:15px!important;font-weight:800!important;letter-spacing:.1px;box-shadow:0 9px 22px rgba(7,125,105,.25)!important}
+.create-btn span{margin-left:12px;font-size:19px}
+.create-btn:hover{background:linear-gradient(115deg,#066b5b,#07977e)!important;box-shadow:0 12px 26px rgba(7,125,105,.32)!important}
+.helper-note{margin:0;color:#476c62;font-size:13px;font-weight:600}
+.create-message{min-height:20px;margin:14px 0 0;color:#08745f;font-size:14px;font-weight:700}
+@media(max-width:650px){.create-card{padding:22px 18px}.create-heading{align-items:flex-start}.create-heading h2{font-size:22px!important}.create-form{grid-template-columns:1fr;gap:17px}.uuid-field,.create-submit{grid-column:auto}.uuid-control{flex-direction:column}.generate-btn{min-height:46px}.create-submit{align-items:stretch;flex-direction:column;gap:10px}.create-btn{width:100%;min-width:0}.helper-note{font-size:12px}}
 </style></head><body><main class="wrap">
 <header class="top"><div><div class="brand">PN-<span>CAM</span></div><div class="sub">VPN CONTROL PANEL</div></div><button id="logout" class="secondary hidden">Sign out</button></header>
 <section id="login" class="card login"><h2>Administrator login</h2><p class="muted">Sign in to manage VPN accounts and simultaneous device limits.</p><form id="loginForm"><label>Admin password</label><input id="password" type="password" autocomplete="current-password" required><p><button>Sign in</button></p></form><div id="loginError" class="error"></div></section>
 <section id="panel" class="hidden"><div class="grid"><div class="card"><div class="label">TOTAL ACCOUNTS</div><div class="stat" id="total">0</div></div><div class="card"><div class="label">ONLINE CONNECTIONS</div><div class="stat" id="online">0</div></div><div class="card"><div class="label">ENABLED ACCOUNTS</div><div class="stat" id="enabled">0</div></div></div>
-<div class="card"><h2>Create VPN account</h2><form id="createForm" class="row"><div class="field"><label>VPN UUID</label><input id="uuid" placeholder="Generated automatically" autocomplete="off"><div class="actions" style="margin-top:6px"><button type="button" class="secondary" id="generateUuid">Generate UUID</button></div></div><div class="field"><label>Device limit</label><input id="deviceLimit" type="number" min="1" max="100" step="1" value="1" required></div><div class="field"><label>Account name</label><input id="name" placeholder="User 01"></div><button>Create account</button></form><p class="muted">Maximum simultaneous connections. A slot is released when its WebSocket session closes.</p><p id="message" class="muted"></p></div>
+<section class="card create-card"><div class="create-heading"><div><span class="eyebrow">ACCOUNT MANAGEMENT</span><h2>Create VPN account</h2><p>Set up a new VPN identity and choose how many devices may connect at once.</p></div><span class="create-icon" aria-hidden="true">＋</span></div><form id="createForm" class="create-form"><div class="field uuid-field"><label for="uuid">VPN UUID</label><div class="uuid-control"><input id="uuid" placeholder="A UUID will be generated automatically" autocomplete="off" spellcheck="false"><button type="button" class="secondary generate-btn" id="generateUuid">↻ Generate UUID</button></div><small>Unique identifier used by the VPN client.</small></div><div class="field"><label for="deviceLimit">Device limit</label><input id="deviceLimit" type="number" min="1" max="100" step="1" value="1" required><small>Maximum simultaneous connections (1–100).</small></div><div class="field"><label for="name">Account name</label><input id="name" placeholder="e.g. User 01" maxlength="64"><small>A label to help you identify this account.</small></div><div class="create-submit"><button type="submit" class="create-btn">Create VPN account <span aria-hidden="true">→</span></button><p class="helper-note">Connection slots are released when their WebSocket sessions close.</p></div></form><p id="message" class="create-message" role="status" aria-live="polite"></p></section>
 <div class="card" style="margin-top:18px"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">Accounts</h2><div class="sub">Online sessions are counted against each account's device limit.</div></div><button class="secondary" id="refresh">Refresh</button></div><div class="table-wrap"><table><thead><tr><th>Account</th><th>UUID</th><th>Device Limit</th><th>Status</th><th>Online</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div></div></section></main>
 <script>
 let token=sessionStorage.getItem("pncam-token")||"";const $=id=>document.getElementById(id);
