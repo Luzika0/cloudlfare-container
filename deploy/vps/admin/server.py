@@ -65,7 +65,7 @@ with db() as con:
     if UUID_RE.fullmatch(bootstrap) and con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is None and con.execute("SELECT 1 FROM admin WHERE id=1").fetchone() is None:
         import datetime
         con.execute("INSERT INTO accounts(uuid,name,enabled,created_at) VALUES(?,?,1,?)",
-            (bootstrap, "Primary", datetime.datetime.now(datetime.timezone.utc).isoformat()))
+            (bootstrap, "Primary", datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")))
     os.makedirs(os.path.dirname(UUID_FILE), exist_ok=True)
     if not os.path.exists(UUID_FILE):
         open(UUID_FILE, "w", encoding="utf-8").close()
@@ -187,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
                 if con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is None:
                     import uuid, datetime
                     con.execute("INSERT INTO accounts(uuid,name,enabled,created_at) VALUES(?,?,1,?)",
-                        (str(uuid.uuid4()),"Primary",datetime.datetime.now(datetime.timezone.utc).isoformat()))
+                        (str(uuid.uuid4()),"Primary",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")))
             sync_uuids()
             send_json(self, 201, {"ok":True}); return
         if path == "/api/login":
@@ -228,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as con:
                 try:
                     con.execute("INSERT INTO accounts(uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices) VALUES(?,?,1,?,?,?,0)",
-                        (requested,name.strip() or "VPN user",datetime.datetime.now(datetime.timezone.utc).isoformat(),device_limit,hwid_limit))
+                        (requested,name.strip() or "VPN user",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds"),device_limit,hwid_limit))
                 except sqlite3.IntegrityError:
                     send_json(self, 409, {"error":"UUID already exists"}); return
             try: sync_uuids(); restart_vpn()
@@ -244,7 +244,7 @@ class Handler(BaseHTTPRequestHandler):
                     send_json(self,404,{"error":"Account not found"}); return
                 if path.endswith("/ban"):
                     import datetime
-                    stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                    stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")
                     con.execute("INSERT OR REPLACE INTO device_bans(uuid,fingerprint,reason,banned_at) VALUES(?,?,?,?)",
                         (account_uuid,fingerprint,str(body.get("reason") or "Blocked by administrator")[:160],stamp))
                     con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",(account_uuid,fingerprint,stamp))
@@ -258,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
             import datetime
             with db() as con:
                 con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
-                    (account_uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat()))
+                    (account_uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")))
             send_json(self,200,{"ok":True}); return
         if path == "/api/logout":
             token = self.headers.get("Authorization","").removeprefix("Bearer ")
@@ -292,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("enabled") is False:
                 import datetime
                 con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
-                    (uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat()))
+                    (uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")))
             updated = con.execute("SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices FROM accounts WHERE uuid=?",(uuid,)).fetchone()
         if "enabled" in body:
             try: sync_uuids(); restart_vpn()
@@ -319,7 +319,7 @@ class Handler(BaseHTTPRequestHandler):
             cur = con.execute("DELETE FROM accounts WHERE uuid=?",(account_uuid,))
             if not cur.rowcount: send_json(self,404,{"error":"Account not found"}); return
             con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
-                (account_uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat()))
+                (account_uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")))
         try: sync_uuids(); restart_vpn()
         except Exception as e: send_json(self,503,{"error":str(e),"saved":True}); return
         send_json(self,200,{"ok":True})
