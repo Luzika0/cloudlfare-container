@@ -59,13 +59,18 @@ services:
       - admin_data:/data
       - vless_data:/data-vpn
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=4)"
       interval: 10s
-      timeout: 3s
+      timeout: 5s
       retries: 10
-      start_period: 5s
+      start_period: 15s
     depends_on:
-      - docker-proxy
+      docker-proxy:
+        condition: service_started
     networks:
       - private
       - docker-control
@@ -84,6 +89,7 @@ services:
     read_only: true
     tmpfs:
       - /run
+      - /tmp:size=8m,mode=1777
     cap_drop:
       - ALL
     security_opt:
@@ -96,8 +102,10 @@ services:
     container_name: pncam-vps-caddy
     restart: unless-stopped
     depends_on:
-      - vpn
-      - admin
+      vpn:
+        condition: service_started
+      admin:
+        condition: service_healthy
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
       ACME_EMAIL: ${ACME_EMAIL:-}
