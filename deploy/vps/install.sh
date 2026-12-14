@@ -179,9 +179,14 @@ else
 fi
 chmod 600 "$COMPOSE_DIR/.env"
 
-say "Starting all application services with Docker Compose..."
+say "Validating Docker Compose configuration..."
 cd "$COMPOSE_DIR"
 docker compose config -q || fail "Docker Compose configuration validation failed."
+
+say "Pulling the prebuilt Rust VPN image from GitHub Container Registry..."
+docker compose pull vpn || fail "Could not pull the prebuilt VPN image. Check that the GitHub Actions image build completed and the GHCR package is public."
+
+say "Building the small admin image and starting all services..."
 docker compose up -d --build || fail "Compose startup failed. Check: cd $COMPOSE_DIR && docker compose logs"
 
 say "Installation started."
