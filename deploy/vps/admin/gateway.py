@@ -75,15 +75,31 @@ def disconnected(session_id):
     finally:
         con.close()
 
-def has_disconnect(uuid_value, fp, connected_at):
-    con = db()
-    try:
-        row = con.execute("""SELECT 1 FROM disconnect_requests
-            WHERE uuid=? AND created_at>=? AND (fingerprint='' OR fingerprint=?) LIMIT 1""",
-            (uuid_value, connected_at, fp)).fetchone()
-        return row is not None
-    finally:
-        con.close()
+async def monitor_disconnects():
+    while True:
+        await asyncio.sleep(0.5)
+        con = db()
+        try:
+            requests = con.execute("SELECT id,uuid,fingerprint,created_at FROM disconnect_requests").fetchall()
+            for request in requests:
+                try:
+                    created = datetime.datetime.fromisoformat(request["created_at"]).timestamp()
+                except ValueError:
+                    created = 0
+                if time.time() - created < 1.5:
+                    continue
+                for session_uuid, session_fp, connected_at, client, upstream in list(sessions.values()):
+                    if (session_uuid == request["uuid"] and request["created_at"] >= connected_at
+                        and (not request["fingerprint"] or request["fingerprint"] == session_fp)):
+                        try: await client.close(code=4002, reason="Disconnected by administrator")
+                        except Exception: pass
+                        try: await upstream.close(code=4002, reason="Disconnected by administrator")
+                        except Exception: pass
+                con.execute("DELETE FROM disconnect_requests WHERE id=?", (request["id"],))
+            con.execute("DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')")
+            con.commit()
+        finally:
+            con.close()
 
 async def relay(client):
     request = client.request
@@ -99,24 +115,16 @@ async def relay(client):
     if not admitted:
         await client.close(code=1013, reason=reason)
         return
-    sessions[session_id] = (client_uuid, fp)
     upstream = None
     try:
         upstream = await connect(UPSTREAM, host="container", open_timeout=10, max_size=1048576, ping_interval=25, ping_timeout=20)
+        sessions[session_id] = (client_uuid, fp, connected_at, client, upstream)
         await upstream.send(first)
         async def forward(source, target):
             async for message in source:
                 await target.send(message)
-        async def watch_disconnect():
-            while True:
-                await asyncio.sleep(0.5)
-                if has_disconnect(client_uuid, fp, connected_at):
-                    await client.close(code=4002, reason="Disconnected by administrator")
-                    await upstream.close(code=4002, reason="Disconnected by administrator")
-                    return
         tasks = [asyncio.create_task(forward(client, upstream)),
-                 asyncio.create_task(forward(upstream, client)),
-                 asyncio.create_task(watch_disconnect())]
+                 asyncio.create_task(forward(upstream, client))]
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
             task.cancel()
@@ -144,8 +152,13 @@ async def main():
         con.commit()
     finally:
         con.close()
-    async with serve(relay, "0.0.0.0", 8082, max_size=1048576, ping_interval=25, ping_timeout=20):
-        await asyncio.Future()
+    monitor = asyncio.create_task(monitor_disconnects())
+    try:
+        async with serve(relay, "0.0.0.0", 8082, max_size=1048576, ping_interval=25, ping_timeout=20):
+            await asyncio.Future()
+    finally:
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
 
 if __name__ == "__main__":
     asyncio.run(main())
