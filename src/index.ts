@@ -6,6 +6,7 @@ const VLESS_PORT = 8080;
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
 const READINESS_ATTEMPTS = 60;
 const READINESS_INTERVAL_MS = 200;
+const UUID_FINGERPRINT_KEY = "vless-uuid-fingerprint";
 
 interface Bindings {
 	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
@@ -41,7 +42,7 @@ export class MyContainer extends DurableObject<Bindings> {
 			return new Response("VLESS UUID is not configured", { status: 503 });
 		}
 
-		// Concurrent clients share one startup/readiness operation.
+		// Concurrent clients share one startup/readiness/UUID-rotation operation.
 		this.starting ??= this.startAndWaitForPort().finally(() => {
 			this.starting = undefined;
 		});
@@ -57,8 +58,27 @@ export class MyContainer extends DurableObject<Bindings> {
 		return this.ctx.container!.getTcpPort(VLESS_PORT).fetch(forwarded);
 	}
 
+	private async uuidFingerprint(uuid: string): Promise<string> {
+		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(uuid));
+		return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+	}
+
 	private async startAndWaitForPort(): Promise<void> {
 		const container = this.ctx.container!;
+		const fingerprint = await this.uuidFingerprint(this.env.VLESS_UUID);
+		const previousFingerprint = await this.ctx.storage.get<string>(UUID_FINGERPRINT_KEY);
+
+		// The container receives its UUID only at startup. Restart it if the Worker
+		// secret changed, or if this is the first run after installing this fix.
+		// Only the SHA-256 fingerprint is persisted; the UUID itself is not stored.
+		if (container.running && previousFingerprint !== fingerprint) {
+			await container.destroy("VLESS UUID configuration changed");
+			if (this.monitoring) {
+				await this.monitoring.catch(() => undefined);
+			}
+			this.ready = false;
+		}
+
 		if (!container.running) {
 			container.start({
 				image: container.images.base,
@@ -95,6 +115,7 @@ export class MyContainer extends DurableObject<Bindings> {
 				await connection.opened;
 				connection.close();
 				this.ready = true;
+				await this.ctx.storage.put(UUID_FINGERPRINT_KEY, fingerprint);
 				console.log(`Rust VLESS TCP listener ready on port ${VLESS_PORT}`);
 				return;
 			} catch (error) {
