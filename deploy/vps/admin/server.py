@@ -148,9 +148,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.auth(): send_json(self, 401, {"error":"Unauthorized"}); return
         if path == "/api/accounts":
             with db() as con:
-                rows = con.execute("SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices FROM accounts ORDER BY created_at").fetchall()
+                rows = con.execute("SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices,(SELECT COUNT(*) FROM devices d WHERE d.uuid=accounts.uuid) AS registered_devices FROM accounts ORDER BY created_at").fetchall()
                 online = [dict(r) for r in con.execute("SELECT uuid,connected_at AS connectedAt,fingerprint FROM active_sessions")]
-            send_json(self, 200, {"accounts":[{"uuid":r["uuid"],"name":r["name"],"enabled":bool(r["enabled"]),"createdAt":r["created_at"],"deviceLimit":r["device_limit"],"hwidLimit":r["hwid_limit"],"peakDevices":r["peak_devices"]} for r in rows], "online":online})
+            send_json(self, 200, {"accounts":[{"uuid":r["uuid"],"name":r["name"],"enabled":bool(r["enabled"]),"createdAt":r["created_at"],"deviceLimit":r["device_limit"],"hwidLimit":r["hwid_limit"],"peakDevices":r["peak_devices"],"registeredDevices":r["registered_devices"]} for r in rows], "online":online})
             return
         if path == "/api/settings":
             send_json(self, 200, {"domain":DOMAIN,"vpnAddress":VPN_ADDRESS,"addressHost":VPN_ADDRESS or DOMAIN,"sniHost":DOMAIN,"wsHost":DOMAIN,"port":443,"transport":"ws","path":"/ws"}); return
