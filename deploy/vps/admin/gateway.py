@@ -102,7 +102,7 @@ async def relay(client):
     sessions[session_id] = (client_uuid, fp)
     upstream = None
     try:
-        upstream = await connect(UPSTREAM, open_timeout=10, max_size=None, ping_interval=25, ping_timeout=20)
+        upstream = await connect(UPSTREAM, host="container", open_timeout=10, max_size=1048576, ping_interval=25, ping_timeout=20)
         await upstream.send(first)
         async def forward(source, target):
             async for message in source:
