@@ -66,6 +66,7 @@ function createContainer(running = false) {
 	};
 	const waitUntil = vi.fn();
 	const object: MyContainer = Object.create(MyContainer.prototype);
+	Object.defineProperty(object, "sessions", { value: new Map(), configurable: true });
 	Object.defineProperty(object, "ctx", {
 		value: { container, storage, waitUntil, id: { toString: () => "test-instance" } },
 	});
