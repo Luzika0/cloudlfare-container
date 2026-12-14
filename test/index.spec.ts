@@ -26,8 +26,8 @@ function createContainer(running = false, seedAccount = true) {
 		}),
 		close: vi.fn(),
 	}));
-	let resolveExit: () => void;
-	let rejectExit: (error: Error) => void;
+	let resolveExit: (() => void) | undefined;
+	let rejectExit: ((error: Error) => void) | undefined;
 	const container = {
 		running,
 		images: { base: "registry.cloudflare.com/example/image@sha256:abc" },
@@ -87,11 +87,11 @@ function createContainer(running = false, seedAccount = true) {
 		waitUntil,
 		exit: () => {
 			container.running = false;
-			resolveExit();
+			resolveExit?.();
 		},
 		fail: () => {
 			container.running = false;
-			rejectExit(new Error("exit code 1"));
+			rejectExit?.(new Error("exit code 1"));
 		},
 	};
 }
@@ -163,6 +163,31 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		});
 		expect(container.setInactivityTimeout).toHaveBeenCalledWith(900_000);
 		expect(container.getTcpPort).toHaveBeenCalledWith(8080);
+	});
+
+
+	it("restarts Rust with the complete enabled UUID list after account creation", async () => {
+		const { object, container } = createContainer();
+		await object.fetch(wsRequest());
+		const login = await object.fetch(new Request("https://example.com/api/login", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ password: "test-admin-password" }),
+		}));
+		const { token } = await login.json() as { token: string };
+		const addedUuid = "00000000-0000-4000-8000-000000000001";
+		const created = await object.fetch(new Request("https://example.com/api/accounts", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+			body: JSON.stringify({ uuid: addedUuid, name: "Second account" }),
+		}));
+		expect(created.status).toBe(201);
+		await object.fetch(wsRequest("https://example.com/ws?after-create=1"));
+		expect(container.destroy).toHaveBeenCalledOnce();
+		expect(container.start).toHaveBeenCalledTimes(2);
+		expect(container.start).toHaveBeenLastCalledWith(expect.objectContaining({
+			env: { VLESS_UUIDS: `${addedUuid},de305d54-75b4-431b-adb2-eb6b9e546014` },
+		}));
 	});
 
 	it("reuses the successful listener readiness check for later sessions", async () => {
