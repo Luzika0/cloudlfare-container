@@ -74,19 +74,30 @@ def call(method,path,payload=None):
         raise RuntimeError("Cloudflare API error: "+json.dumps(result.get("errors",[])))
     return result
 try:
+    # The script is embedded in a shell heredoc, so Python stdin is not the
+    # terminal. Read interactive answers from /dev/tty instead.
+    try:
+        tty=open("/dev/tty","r+")
+    except OSError:
+        raise RuntimeError("Interactive terminal unavailable. Run the installer from an SSH terminal, not a pipe or background job.")
+    def ask(prompt):
+        tty.write(prompt)
+        tty.flush()
+        value=tty.readline()
+        if value == "":
+            raise RuntimeError("No input received from terminal.")
+        return value.strip()
     zones=call("GET","/zones?per_page=50&status=active")["result"]
     if not zones: raise RuntimeError("No active Cloudflare zones found for this API token.")
     print("\nAvailable Cloudflare zones:",file=sys.stderr)
     for i,z in enumerate(zones,1): print("%d) %s"%(i,z["name"]),file=sys.stderr)
     while True:
-        print("Choose zone number: ",end="",file=sys.stderr,flush=True)
-        choice=input().strip()
+        choice=ask("Choose zone number: ")
         if choice.isdigit() and 1<=int(choice)<=len(zones): break
         print("Enter one of the listed numbers.",file=sys.stderr)
     zone=zones[int(choice)-1]
     suffix=zone["name"]
-    print("VPN hostname (e.g. vpn.%s, or @ for root): "%suffix,end="",file=sys.stderr,flush=True)
-    host=input().strip().lower().rstrip(".")
+    host=ask("VPN hostname (e.g. vpn.%s, or @ for root): "%suffix).lower().rstrip(".")
     if host=="@": host=suffix
     elif "." not in host: host=host+"."+suffix
     if host!=suffix and not host.endswith("."+suffix):
