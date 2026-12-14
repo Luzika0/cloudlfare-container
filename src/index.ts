@@ -134,7 +134,7 @@ export class MyContainer extends DurableObject<Bindings> {
       const runtimeId = uuidBytes(this.env.VLESS_UUID);
       pending.set(runtimeId, 1);
       authenticated = true;
-      sendUpstream(new Uint8Array(pending).buffer);
+      sendUpstream(new Uint8Array(pending).buffer as ArrayBuffer);
       pending = new Uint8Array(0);
     };
     server.addEventListener("message", (event) => { void onClientMessage(event); });
@@ -186,7 +186,7 @@ export class MyContainer extends DurableObject<Bindings> {
       if (!UUID_RE.test(uuid) || !hwid || hwid.length > 128) return json({ error: "Provide a valid UUID and HWID (1-128 characters)" }, 400);
       const accounts = await this.getAccounts();
       if (accounts[uuid]) return json({ error: "UUID already exists" }, 409);
-      accounts[uuid] = { uuid, hwid, name: (body.name?.trim() || "VPN user").slice(0, 64), enabled: true, createdAt: new Date().toISOString() };
+      accounts[uuid] = { uuid, hwid, name: (typeof body.name === "string" ? body.name.trim() : "") .slice(0, 64) || "VPN user", enabled: true, createdAt: new Date().toISOString() };
       await this.saveAccounts(accounts);
       return json({ account: accounts[uuid] }, 201);
     }
@@ -207,7 +207,7 @@ export class MyContainer extends DurableObject<Bindings> {
         if (body.enabled !== undefined) account.enabled = Boolean(body.enabled);
         accounts[uuid] = account;
         await this.saveAccounts(accounts);
-        if (!account.enabled) this.disconnect(uuid);
+        if (!account.enabled || hwidChanged) this.disconnect(uuid);
         return json({ account });
       }
       if (request.method === "DELETE") {
