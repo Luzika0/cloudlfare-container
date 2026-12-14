@@ -9,7 +9,7 @@ UUID_FILE = os.environ.get("VLESS_UUID_FILE", os.path.join(DATA, "vless-uuids"))
 DOMAIN = os.environ.get("DOMAIN", "")
 VPN_ADDRESS = os.environ.get("VPN_ADDRESS") or "104.18.36.89"
 SETUP_TOKEN = os.environ.get("SETUP_TOKEN", "")
-MAX_CONNECTION_LIMIT = max(1, int(os.environ.get("PNCAM_SERVER_MAX_CONNECTIONS", "3200")))
+MAX_CONNECTION_LIMIT = max(1, int(os.environ.get("PNCAM_SERVER_MAX_CONNECTIONS", "512")))
 DOCKER_HOST = os.environ.get("DOCKER_HOST", "docker-proxy:2375")
 LOGIN_FAILURES = {}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -154,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
             send_json(self, 200, {"accounts":[{"uuid":r["uuid"],"name":r["name"],"enabled":bool(r["enabled"]),"createdAt":r["created_at"],"deviceLimit":r["device_limit"],"hwidLimit":r["hwid_limit"],"peakDevices":r["peak_devices"],"registeredDevices":r["registered_devices"]} for r in rows], "online":online})
             return
         if path == "/api/settings":
-            send_json(self, 200, {"domain":DOMAIN,"vpnAddress":VPN_ADDRESS,"addressHost":VPN_ADDRESS or DOMAIN,"sniHost":DOMAIN,"wsHost":DOMAIN,"port":443,"transport":"ws","path":"/ws"}); return
+            send_json(self, 200, {"domain":DOMAIN,"vpnAddress":VPN_ADDRESS,"addressHost":VPN_ADDRESS or DOMAIN,"sniHost":DOMAIN,"wsHost":DOMAIN,"port":443,"transport":"ws","path":"/ws","maxConnections":MAX_CONNECTION_LIMIT}); return
         if path == "/api/devices":
             account_uuid = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("uuid", [""])[0].lower()
             if not UUID_RE.fullmatch(account_uuid):
