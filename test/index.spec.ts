@@ -12,7 +12,7 @@ function createEnv(uuid = "de305d54-75b4-431b-adb2-eb6b9e546014") {
 }
 
 function wsRequest(url = "https://example.com/ws") {
-	return new Request(url, { headers: { Upgrade: "websocket" } });
+	return new Request(url, { headers: { Upgrade: "websocket", "X-HWID": "test-device" } });
 }
 
 function createContainer(running = false) {
