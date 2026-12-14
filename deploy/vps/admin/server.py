@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Small standalone VPS control API. Uses only Python's standard library + SQLite."""
-import hashlib, hmac, http.client, json, os, re, secrets, sqlite3, time, urllib.parse
+import contextlib, hashlib, hmac, http.client, json, os, re, secrets, sqlite3, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATA = os.environ.get("DATA_DIR", "/data")
@@ -11,10 +11,14 @@ DOCKER_HOST = os.environ.get("DOCKER_HOST", "docker-proxy:2375")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 os.makedirs(DATA, exist_ok=True)
+@contextlib.contextmanager
 def db():
     con = sqlite3.connect(DB, timeout=10)
     con.row_factory = sqlite3.Row
-    return con
+    try:
+        yield con
+    finally:
+        con.close()
 
 with db() as con:
     con.executescript("""
@@ -23,6 +27,12 @@ with db() as con:
       CREATE TABLE IF NOT EXISTS accounts(uuid TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
     """)
+    bootstrap = os.environ.get("BOOTSTRAP_UUID", "").lower()
+    if UUID_RE.fullmatch(bootstrap) and con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is None:
+        import datetime
+        con.execute("INSERT INTO accounts(uuid,name,enabled,created_at) VALUES(?,?,1,?)",
+            (bootstrap, "Primary", datetime.datetime.now(datetime.timezone.utc).isoformat()))
+    os.makedirs(os.path.dirname(UUID_FILE), exist_ok=True)
     if not os.path.exists(UUID_FILE):
         open(UUID_FILE, "w", encoding="utf-8").close()
 
@@ -38,20 +48,20 @@ def sync_uuids():
     os.replace(tmp, UUID_FILE)
     return uuids
 
+sync_uuids()
+
 def restart_vpn():
-    # Docker socket access is required only to restart the fixed VPN container after
-    # its shared UUID allow-list changes. No arbitrary command is accepted from API input.
-    request = b"POST /containers/pncam-vless/restart?t=10 HTTP/1.1\r\nHost: docker\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(8)
+    # The socket proxy exposes container restart only to this private service.
+    host, port = DOCKER_HOST.removeprefix("tcp://").split(":", 1)
+    conn = http.client.HTTPConnection(host, int(port), timeout=8)
     try:
-        s.connect(DOCKER_SOCKET)
-        s.sendall(request)
-        response = s.recv(4096)
-        if b" 204 " not in response.split(b"\r\n", 1)[0] and b" 304 " not in response.split(b"\r\n", 1)[0]:
-            raise RuntimeError("Docker could not restart the VPN service: " + response[:300].decode("utf-8", "replace"))
+        conn.request("POST", "/containers/pncam-vless/restart?t=10")
+        response = conn.getresponse()
+        detail = response.read(1024).decode("utf-8", "replace")
+        if response.status not in (204, 304):
+            raise RuntimeError("Docker could not restart the VPN service (HTTP %s): %s" % (response.status, detail))
     finally:
-        s.close()
+        conn.close()
 
 def send_json(handler, status, data):
     raw = json.dumps(data, separators=(",", ":")).encode()
@@ -98,10 +108,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/health":
             send_json(self, 200, {"status":"ok","service":"pncam-vps-admin"}); return
-        if not self.auth(): send_json(self, 401, {"error":"Unauthorized"}); return
         if path == "/api/setup/status":
             with db() as con: configured = con.execute("SELECT 1 FROM admin WHERE id=1").fetchone() is not None
             send_json(self, 200, {"configured":configured,"domain":DOMAIN}); return
+        if not self.auth(): send_json(self, 401, {"error":"Unauthorized"}); return
         if path == "/api/accounts":
             with db() as con:
                 rows = con.execute("SELECT uuid,name,enabled,created_at FROM accounts ORDER BY created_at").fetchall()
