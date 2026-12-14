@@ -2,75 +2,34 @@
 
 This repository supports two deployment targets:
 
-- **Cloudflare Containers** — the Worker, Durable Object Container, and PN-CAM account dashboard.
-- **Linux VPS** — a simpler Docker Compose deployment using the same Rust VLESS WebSocket engine, with Caddy providing automatic HTTPS.
+- **Cloudflare Containers** — Worker, Durable Object Container, and PN-CAM dashboard.
+- **Linux VPS** — Docker Compose stack with the Rust VLESS engine, standalone admin panel, SQLite persistence, and Caddy HTTPS.
 
-Choose the deployment guide that matches your server.
+## Quick start: VPS
 
-## Quick start: Linux VPS
+Supported hosts:
 
-The VPS deployment is maintained in [`deploy/vps/`](deploy/vps/README.md). It runs the Rust VLESS server behind Caddy and does not require Cloudflare Workers or Durable Objects.
+- Ubuntu 22.04 LTS
+- Ubuntu 24.04 LTS
+- Alpine Linux 3.25 (OpenRC)
 
-### Requirements
+Run the installer as root:
 
-- Linux VPS with a public IP address.
-- Docker Engine and the Docker Compose plugin.
-- A DNS A record pointing your VPN hostname to the VPS.
-- TCP ports 80 and 443 open in the VPS firewall. UDP 443 is optional for HTTP/3.
-
-### Install
-
-Clone the VPS branch:
-
-```bash
-git clone -b vps --single-branch https://github.com/Luzika0/cloudlfare-container.git
-cd cloudlfare-container/deploy/vps
-cp .env.example .env
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/vps/deploy/vps/install.sh)"
 ```
 
-Edit `.env` and set your domain and one or more VLESS UUIDs:
+The installer installs Docker/Compose, asks for a Cloudflare API token, lists your active zones, and creates or updates a DNS-only (grey-cloud) A record for the VPS. It then downloads the deployment and starts all application services with Docker Compose.
 
-```dotenv
-DOMAIN=vpn.example.com
-VLESS_UUIDS=YOUR-UUID
-VPN_CPUS=0.5
-VPN_MEMORY_LIMIT=256m
-```
+Use a Cloudflare API token with **Zone:Read** and **DNS:Edit** permissions. The token is used for DNS setup only and is not saved. Allow inbound TCP ports 80 and 443 in your VPS firewall.
 
-Generate a UUID on Linux with:
+After installation, open the admin URL printed by the installer. Enter the one-time setup token shown in the terminal, then create your administrator password (at least 12 characters). The panel lets you create, enable, disable, and delete VLESS accounts and copy VLESS share links.
 
-```bash
-cat /proc/sys/kernel/random/uuid
-```
+For DNS-only operation, Caddy obtains a publicly trusted Let's Encrypt certificate. Cloudflare Origin CA certificates are not trusted by ordinary VPN clients connecting directly to a DNS-only VPS.
 
-Protect the file and build/start the services:
+**Current VPS panel scope:** account management and persistent SQLite storage are implemented in the VPS service. Live-session counts, per-account simultaneous connection limits, HWID registration, device bans, and bandwidth accounting from the Worker dashboard are not yet implemented on VPS.
 
-```bash
-chmod 600 .env
-docker compose up -d --build
-docker compose ps
-docker compose logs -f vpn
-```
-
-Once DNS and firewall settings are correct, Caddy automatically obtains and renews the TLS certificate.
-
-### VPS client settings
-
-| Setting | Value |
-|---|---|
-| Protocol | VLESS |
-| Address | Your `DOMAIN` |
-| Port | `443` |
-| UUID | One UUID from `VLESS_UUIDS` |
-| Encryption | `none` |
-| Transport | WebSocket |
-| WebSocket path | `/ws` |
-| TLS | Enabled |
-| SNI and WebSocket Host | Same as `DOMAIN` |
-
-The VPS deployment supports a comma-separated UUID allow-list. It is intentionally a simple server deployment: it does not include the PN-CAM dashboard, per-account connection limits, HWID registration, device bans, or persistent account management.
-
-For full setup, updating, troubleshooting, and resource-tuning instructions, see the [VPS deployment README](deploy/vps/README.md).
+See the [VPS deployment guide](deploy/vps/README.md) for architecture, service operations, security notes, and troubleshooting.
 
 ---
 
