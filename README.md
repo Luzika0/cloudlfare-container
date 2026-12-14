@@ -1,6 +1,82 @@
-# Rust VLESS over WebSocket on Cloudflare Containers
+# Rust VLESS over WebSocket
 
-This project runs the Rust Trojan-RS VLESS engine in a Cloudflare Durable Object Container.
+This repository supports two deployment targets:
+
+- **Cloudflare Containers** — the Worker, Durable Object Container, and PN-CAM account dashboard.
+- **Linux VPS** — a simpler Docker Compose deployment using the same Rust VLESS WebSocket engine, with Caddy providing automatic HTTPS.
+
+Choose the deployment guide that matches your server.
+
+## Quick start: Linux VPS
+
+The VPS deployment is maintained in [`deploy/vps/`](deploy/vps/README.md). It runs the Rust VLESS server behind Caddy and does not require Cloudflare Workers or Durable Objects.
+
+### Requirements
+
+- Linux VPS with a public IP address.
+- Docker Engine and the Docker Compose plugin.
+- A DNS A record pointing your VPN hostname to the VPS.
+- TCP ports 80 and 443 open in the VPS firewall. UDP 443 is optional for HTTP/3.
+
+### Install
+
+Clone the VPS branch:
+
+```bash
+git clone -b vps --single-branch https://github.com/Luzika0/cloudlfare-container.git
+cd cloudlfare-container/deploy/vps
+cp .env.example .env
+```
+
+Edit `.env` and set your domain and one or more VLESS UUIDs:
+
+```dotenv
+DOMAIN=vpn.example.com
+VLESS_UUIDS=YOUR-UUID
+VPN_CPUS=0.5
+VPN_MEMORY_LIMIT=256m
+```
+
+Generate a UUID on Linux with:
+
+```bash
+cat /proc/sys/kernel/random/uuid
+```
+
+Protect the file and build/start the services:
+
+```bash
+chmod 600 .env
+docker compose up -d --build
+docker compose ps
+docker compose logs -f vpn
+```
+
+Once DNS and firewall settings are correct, Caddy automatically obtains and renews the TLS certificate.
+
+### VPS client settings
+
+| Setting | Value |
+|---|---|
+| Protocol | VLESS |
+| Address | Your `DOMAIN` |
+| Port | `443` |
+| UUID | One UUID from `VLESS_UUIDS` |
+| Encryption | `none` |
+| Transport | WebSocket |
+| WebSocket path | `/ws` |
+| TLS | Enabled |
+| SNI and WebSocket Host | Same as `DOMAIN` |
+
+The VPS deployment supports a comma-separated UUID allow-list. It is intentionally a simple server deployment: it does not include the PN-CAM dashboard, per-account connection limits, HWID registration, device bans, or persistent account management.
+
+For full setup, updating, troubleshooting, and resource-tuning instructions, see the [VPS deployment README](deploy/vps/README.md).
+
+---
+
+# Cloudflare Containers deployment
+
+This project can also run the Rust Trojan-RS VLESS engine in a Cloudflare Durable Object Container.
 
 ## Runtime
 
@@ -33,7 +109,6 @@ Create a VPN account at `/admin` and use its generated UUID in the client profil
 ```powershell
 npx wrangler secret put PNCAM_ADMIN_PASSWORD
 ```
-
 
 ### Container resource variables
 
@@ -98,8 +173,7 @@ Measure cold and warm connection times separately. For each run, record client c
 - Do not expose container listener ports directly.
 - Keep the Trojan-RS upstream commit pinned and retain its license.
 
-
-## PN-CAM account dashboard (feature branch)
+## PN-CAM account dashboard
 
 The PN-CAM dashboard is available at `/admin`. Configure the Worker secret before using it:
 
@@ -108,6 +182,7 @@ npx wrangler secret put PNCAM_ADMIN_PASSWORD
 ```
 
 The dashboard administrator login and account creation use only `PNCAM_ADMIN_PASSWORD`. No `VLESS_UUID` secret or shared runtime UUID is used. Each account has two independent limits:
+
 - **Connection limit** (default 1, range 1–100): simultaneous WebSocket sessions. A slot is released when the session closes.
 - **Registered HWID limit** (default 0, range 0–1000): persistent device fingerprints. **0 means unlimited.** This is separate from the connection limit.
 
