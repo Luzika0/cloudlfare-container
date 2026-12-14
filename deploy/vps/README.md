@@ -119,7 +119,7 @@ The initial Compose limits are deliberately modest:
 - Docker API proxy: 0.10 CPU, 24 MiB memory.
 - Caddy: 0.10 CPU, 64 MiB memory.
 
-These are per-container ceilings, not reserved memory. A VPS also needs memory for the operating system, Docker Engine, image builds, and filesystem cache. Build the Rust image during installation, then measure actual usage before lowering limits further.
+These are per-container ceilings, not reserved memory. A VPS also needs memory for the operating system, Docker Engine, image builds, and filesystem cache. The Rust builder compiles with one Cargo job to reduce peak memory, but a 512 MiB VPS may still run out of memory during the first build. A 1 GiB-or-larger VPS is recommended for installation; on a smaller host, provide temporary swap or build the VPN image on a larger machine before deploying. After installation, measure actual usage before lowering limits further.
 
 ## Security notes
 
