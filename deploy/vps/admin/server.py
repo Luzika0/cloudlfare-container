@@ -9,7 +9,7 @@ UUID_FILE = os.environ.get("VLESS_UUID_FILE", os.path.join(DATA, "vless-uuids"))
 DOMAIN = os.environ.get("DOMAIN", "")
 SETUP_TOKEN = os.environ.get("SETUP_TOKEN", "")
 DOCKER_HOST = os.environ.get("DOCKER_HOST", "docker-proxy:2375")
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+LOGIN_FAILURES = {}\nUUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 os.makedirs(DATA, exist_ok=True)
 @contextlib.contextmanager
@@ -149,11 +149,24 @@ class Handler(BaseHTTPRequestHandler):
             sync_uuids()
             send_json(self, 201, {"ok":True}); return
         if path == "/api/login":
+            ip = self.client_address[0]
+            now = int(time.time())
+            attempt = LOGIN_FAILURES.get(ip)
+            if attempt and attempt.get("blocked_until", 0) > now:
+                send_json(self, 429, {"error":"Too many failed logins. Wait five minutes and try again."}); return
+            if attempt and now - attempt.get("window_start", now) > 900:
+                LOGIN_FAILURES.pop(ip, None)
+                attempt = None
             password = body.get("password","")
             with db() as con: row = con.execute("SELECT salt,password_hash FROM admin WHERE id=1").fetchone()
             if not row: send_json(self, 409, {"error":"Create the admin password first."}); return
             if not isinstance(password,str) or not hmac.compare_digest(password_hash(password,row["salt"]),row["password_hash"]):
+                attempt = attempt or {"count":0,"window_start":now,"blocked_until":0}
+                attempt["count"] += 1
+                if attempt["count"] >= 5: attempt["blocked_until"] = now + 300
+                LOGIN_FAILURES[ip] = attempt
                 send_json(self, 401, {"error":"Invalid password"}); return
+            LOGIN_FAILURES.pop(ip, None)
             token = secrets.token_urlsafe(32)
             with db() as con:
                 con.execute("INSERT INTO sessions(token_hash,expires_at) VALUES(?,?)",
