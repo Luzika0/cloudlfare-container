@@ -51,7 +51,7 @@ services:
     expose:
       - "8081"
       - "8082"
-    mem_limit: 64m
+    mem_limit: 96m
     cpus: "0.25"
     pids_limit: 32
     read_only: true
