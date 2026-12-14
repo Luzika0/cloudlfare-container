@@ -19,6 +19,9 @@ interface Account {
 interface Bindings {
   MY_CONTAINER: DurableObjectNamespace<MyContainer>;
   PNCAM_ADMIN_PASSWORD: string;
+  PNCAM_CONTAINER_VCPU?: string;
+  PNCAM_CONTAINER_MEMORY_MIB?: string;
+  PNCAM_CONTAINER_DISK_MB?: string;
   ASSETS: Fetcher;
 }
 interface LiveSession {
@@ -35,6 +38,41 @@ function bytesUuid(value: Uint8Array): string {
 }
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+function containerResourceNumber(
+  name: string,
+  value: string | undefined,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+  integerOnly = false,
+): number {
+  if (value === undefined || value.trim() === "") return fallback;
+  const parsed = Number(value);
+  if (
+    !Number.isFinite(parsed) ||
+    parsed < minimum ||
+    parsed > maximum ||
+    (integerOnly && !Number.isInteger(parsed))
+  ) {
+    throw new Error(
+      `${name} must be ${integerOnly ? "an integer" : "a number"} between ${minimum} and ${maximum}`,
+    );
+  }
+  return parsed;
+}
+
+function containerInstanceFromEnv(env: Bindings): {
+  vcpu: number;
+  memoryMib: number;
+  diskMb: number;
+} {
+  return {
+    vcpu: containerResourceNumber("PNCAM_CONTAINER_VCPU", env.PNCAM_CONTAINER_VCPU, 1, 0.0625, 4),
+    memoryMib: containerResourceNumber("PNCAM_CONTAINER_MEMORY_MIB", env.PNCAM_CONTAINER_MEMORY_MIB, 1000, 256, 12288, true),
+    diskMb: containerResourceNumber("PNCAM_CONTAINER_DISK_MB", env.PNCAM_CONTAINER_DISK_MB, 4000, 2000, 20000, true),
+  };
 }
 
 export class MyContainer extends DurableObject<Bindings> {
@@ -302,7 +340,7 @@ export class MyContainer extends DurableObject<Bindings> {
     if (!container.running) {
       container.start({
         image: container.images.base,
-        instance: { vcpu: 1, memoryMib: 1000, diskMb: 4000 },
+        instance: containerInstanceFromEnv(this.env),
         enableInternet: true,
         env: { VLESS_UUIDS: enabledUuids.join(",") },
       });
