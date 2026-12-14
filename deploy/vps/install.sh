@@ -33,7 +33,7 @@ case "${ID:-}" in
       *) fail "Supported Alpine version is 3.25. Found $(cat /etc/alpine-release)." ;;
     esac
     say "Installing Docker and Compose for Alpine 3.25..."
-    apk add --no-cache ca-certificates curl tar python3 docker docker-cli-compose
+    apk add --no-cache ca-certificates curl tar python3 docker docker-openrc docker-cli-compose
     rc-update add docker default
     rc-service docker start || rc-service docker status
     ;;
