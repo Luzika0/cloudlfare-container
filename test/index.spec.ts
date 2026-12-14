@@ -228,7 +228,13 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(container.destroy).toHaveBeenCalledOnce();
 		expect(container.start).toHaveBeenCalledTimes(2);
 		expect(container.start).toHaveBeenLastCalledWith(expect.objectContaining({
-			env: { VLESS_UUIDS: `${addedUuid},de305d54-75b4-431b-adb2-eb6b9e546014` },
+			env: {
+            VLESS_UUIDS: `${addedUuid},de305d54-75b4-431b-adb2-eb6b9e546014`,
+            PNCAM_SERVER_MAX_CONNECTIONS: "512",
+            PNCAM_SERVER_MAX_TLS_HANDSHAKES: "32",
+            PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: "48",
+            PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "25",
+          },
 		}));
 	});
 
