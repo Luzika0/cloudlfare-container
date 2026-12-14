@@ -57,14 +57,12 @@ function createContainer(running = false) {
 			};
 		}),
 	};
-	let storedFingerprint: string | undefined = running
-		? "6650ecac9fc1d561b52aab17a099489c9a696f264cefcc8e7e32410aadb97258"
-		: undefined;
+	const storedValues = new Map<string, unknown>();
+	if (running) storedValues.set("vless-uuid-fingerprint", "6650ecac9fc1d561b52aab17a099489c9a696f264cefcc8e7e32410aadb97258");
 	const storage = {
-		get: vi.fn(async () => storedFingerprint),
-		put: vi.fn(async (_key: string, value: string) => {
-			storedFingerprint = value;
-		}),
+		get: vi.fn(async <T>(key: string) => storedValues.get(key) as T | undefined),
+		put: vi.fn(async (key: string, value: unknown) => { storedValues.set(key, value); }),
+		delete: vi.fn(async (key: string) => storedValues.delete(key)),
 	};
 	const waitUntil = vi.fn();
 	const object: MyContainer = Object.create(MyContainer.prototype);
