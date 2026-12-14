@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate Python admin API
-        run: python3 -m py_compile deploy/vps/admin/server.py
+        run: python3 -m py_compile deploy/vps/admin/server.py deploy/vps/admin/gateway.py
       - name: Validate POSIX installer and VPN entrypoint
         run: |
           sh -n deploy/vps/install.sh
