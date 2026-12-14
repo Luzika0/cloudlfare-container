@@ -58,7 +58,7 @@ printf '\n'
 export CF_API_TOKEN
 
 ZONE_DATA="$(python3 - <<'PY'
-import json, os, sys, urllib.request, urllib.error
+import json, os, sys, urllib.request
 req=urllib.request.Request("https://api.cloudflare.com/client/v4/zones?per_page=50&status=active",
     headers={"Authorization":"Bearer "+os.environ["CF_API_TOKEN"],"Accept":"application/json"})
 try:
@@ -66,27 +66,27 @@ try:
     if not data.get("success"): raise RuntimeError(json.dumps(data.get("errors",[])))
     zones=data.get("result",[])
     if not zones: raise RuntimeError("No active Cloudflare zones found for this API token.")
-    for z in zones: print(z["id"]+"\\t"+z["name"])
+    for z in zones: print(z["id"]+"|"+z["name"])
 except Exception as e:
     print("Cloudflare zone lookup failed: "+str(e),file=sys.stderr)
     sys.exit(1)
 PY
 )" || fail "Could not retrieve Cloudflare zones. Check token permissions."
 
-printf '\\nAvailable Cloudflare zones:\\n'
-printf '%s\\n' "$ZONE_DATA" | awk -F '\\t' '{ print NR ") " $2 }'
+printf '\nAvailable Cloudflare zones:\n'
+printf '%s\n' "$ZONE_DATA" | awk -F '|' '{ print NR ") " $2 }'
 printf 'Choose zone number: '
 IFS= read -r ZONE_CHOICE
 case "$ZONE_CHOICE" in ''|*[!0-9]*) fail "Enter a valid zone number." ;; esac
-ZONE_ID="$(printf '%s\\n' "$ZONE_DATA" | sed -n "${ZONE_CHOICE}p" | cut -f1)"
-ZONE_NAME="$(printf '%s\\n' "$ZONE_DATA" | sed -n "${ZONE_CHOICE}p" | cut -f2)"
+SELECTED_ZONE="$(printf '%s\n' "$ZONE_DATA" | sed -n "${ZONE_CHOICE}p")"
+ZONE_ID="${SELECTED_ZONE%%|*}"
+ZONE_NAME="${SELECTED_ZONE#*|}"
 [ -n "$ZONE_ID" ] && [ -n "$ZONE_NAME" ] || fail "Invalid zone selection."
 
 printf 'VPN hostname (e.g. vpn.%s, or @ for root): ' "$ZONE_NAME"
 IFS= read -r VPN_HOST
 [ -n "$VPN_HOST" ] || fail "VPN hostname is required."
 export CF_ZONE_ID="$ZONE_ID" CF_ZONE_NAME="$ZONE_NAME" CF_VPN_HOST="$VPN_HOST"
-
 DNS_RESULT="$(python3 - <<'PY'
 import json, os, re, sys, urllib.request, urllib.error, urllib.parse, ipaddress
 token=os.environ["CF_API_TOKEN"]
