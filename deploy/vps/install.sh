@@ -47,7 +47,7 @@ docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is unavail
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for the Cloudflare DNS setup step."
 
 say "Cloudflare DNS setup (DNS-only / grey cloud)."
-printf 'Create an API token with Zone:Read and DNS:Edit permissions.\n'
+printf 'Create an API token with Zone:Read, DNS:Read, and DNS:Edit permissions.\n'
 printf 'The token is used only now and is not written to disk.\n'
 printf 'Cloudflare API token: '
 stty -echo
