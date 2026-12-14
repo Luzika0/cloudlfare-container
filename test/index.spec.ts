@@ -73,7 +73,7 @@ function createContainer(running = false) {
 	});
 	Object.defineProperty(object, "env", {
 		configurable: true,
-		value: { VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014" },
+		value: { VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014", PNCAM_ADMIN_PASSWORD: "test-admin-password" },
 	});
 	return {
 		object,
@@ -171,7 +171,36 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(container.setInactivityTimeout).toHaveBeenCalledOnce();
 	});
 
-	it("rejects WebSocket requests without an HWID before starting the container", async () => {
+	it("keeps admin sessions in Durable Object storage and revokes them on logout", async () => {
+    const { object } = createContainer();
+    const login = await object.fetch(new Request("https://example.com/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "test-admin-password" }),
+    }));
+    expect(login.status).toBe(200);
+    const { token } = await login.json() as { token: string };
+    expect(token).toBeTruthy();
+
+    const accounts = await object.fetch(new Request("https://example.com/api/accounts", {
+      headers: { Authorization: `Bearer ${token}` },
+    }));
+    expect(accounts.status).toBe(200);
+    expect(await accounts.json()).toMatchObject({ accounts: [], online: [] });
+
+    const logout = await object.fetch(new Request("https://example.com/api/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    }));
+    expect(logout.status).toBe(200);
+
+    const rejected = await object.fetch(new Request("https://example.com/api/accounts", {
+      headers: { Authorization: `Bearer ${token}` },
+    }));
+    expect(rejected.status).toBe(401);
+  });
+
+  it("rejects WebSocket requests without an HWID before starting the container", async () => {
 		const { object, container } = createContainer();
 		const response = await object.fetch(new Request("https://example.com/ws", { headers: { Upgrade: "websocket" } }));
 		expect(response.status).toBe(401);
