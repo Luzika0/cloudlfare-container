@@ -54,10 +54,18 @@ function createContainer(running = false) {
 			};
 		}),
 	};
+	const storage = {
+		get: vi.fn(async () =>
+			running
+				? "6650ecac9fc1d561b52aab17a099489c9a696f264cefcc8e7e32410aadb97258"
+				: undefined,
+		),
+		put: vi.fn(async () => undefined),
+	};
 	const waitUntil = vi.fn();
 	const object: MyContainer = Object.create(MyContainer.prototype);
 	Object.defineProperty(object, "ctx", {
-		value: { container, waitUntil, id: { toString: () => "test-instance" } },
+		value: { container, storage, waitUntil, id: { toString: () => "test-instance" } },
 	});
 	Object.defineProperty(object, "env", {
 		configurable: true,
@@ -134,8 +142,8 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 			image: container.images.base,
 			instance: {
 				vcpu: 1,
-				memoryMib: 1024,
-				diskMb: 5000,
+				memoryMib: 1000,
+				diskMb: 4000,
 			},
 			enableInternet: true,
 			env: {
