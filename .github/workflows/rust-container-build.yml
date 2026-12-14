@@ -6,6 +6,7 @@ on:
       - main
       - rust-only-grpc-next
       - feature/pn-cam-dashboard
+      - fix/hwid-registration
   pull_request:
     branches:
       - main
