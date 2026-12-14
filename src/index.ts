@@ -102,7 +102,7 @@ async function fetchWorkerCustomDomains(env: Bindings): Promise<string[]> {
       throw new Error(`Cloudflare domain lookup failed (HTTP ${response.status})${details ? `: ${details}` : ""}`);
     }
     if (!payload || !payload.success || !Array.isArray(payload.result)) {
-      throw new Error(payload.errors?.[0]?.message || "Cloudflare domain lookup failed");
+      throw new Error(payload?.errors?.[0]?.message || "Cloudflare domain lookup failed");
     }
     for (const domain of payload.result) {
       if (domain.enabled && domain.service === "white-violet-2541" && typeof domain.hostname === "string") {
