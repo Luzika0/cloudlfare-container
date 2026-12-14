@@ -7,6 +7,7 @@ const READINESS_ATTEMPTS = 60;
 const READINESS_INTERVAL_MS = 200;
 const UUIDS_FINGERPRINT_KEY = "vless-uuids-fingerprint";
 const ACCOUNTS_KEY = "pncam-accounts";
+const VPN_SETTINGS_KEY = "pncam-vpn-settings";
 const DEVICES_KEY_PREFIX = "pncam-devices:";
 const DEVICE_BANS_KEY_PREFIX = "pncam-device-bans:";
 const ADMIN_TOKEN_PREFIX = "pncam-admin-token:";
@@ -307,6 +308,19 @@ export class MyContainer extends DurableObject<Bindings> {
         await this.ctx.storage.delete(`${ADMIN_TOKEN_PREFIX}${token}`);
       }
       return json({ error: "Unauthorized" }, 401);
+    }
+    if (url.pathname === "/api/settings" && request.method === "GET") {
+      const settings = await this.ctx.storage.get<{ vpnHost?: string }>(VPN_SETTINGS_KEY);
+      return json({ vpnHost: settings?.vpnHost ?? "container.kh-host.site" });
+    }
+    if (url.pathname === "/api/settings" && request.method === "PATCH") {
+      const body = await request.json().catch(() => ({})) as { vpnHost?: string };
+      const vpnHost = typeof body.vpnHost === "string" ? body.vpnHost.trim().toLowerCase() : "";
+      if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(vpnHost)) {
+        return json({ error: "Enter a valid hostname without a scheme, port, or path" }, 400);
+      }
+      await this.ctx.storage.put(VPN_SETTINGS_KEY, { vpnHost });
+      return json({ ok: true, vpnHost });
     }
     if (url.pathname === "/api/accounts" && request.method === "GET") {
       const accounts = await this.getAccounts();
