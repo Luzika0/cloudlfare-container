@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - rust-only-grpc-next
+      - feature/pn-cam-dashboard
   pull_request:
     branches:
       - main
