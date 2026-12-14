@@ -198,6 +198,33 @@ describe("Container lifecycle and WebSocket forwarding", () => {
     expect(rejected.status).toBe(401);
   });
 
+  it("creates VPN accounts with generated UUID and HWID without the runtime VLESS_UUID", async () => {
+    const { object, container } = createContainer();
+    Object.defineProperty(object, "env", {
+      configurable: true,
+      value: { PNCAM_ADMIN_PASSWORD: "test-admin-password" },
+    });
+    const login = await object.fetch(new Request("https://example.com/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "test-admin-password" }),
+    }));
+    expect(login.status).toBe(200);
+    const { token } = await login.json() as { token: string };
+
+    const created = await object.fetch(new Request("https://example.com/api/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ name: "Generated user" }),
+    }));
+    expect(created.status).toBe(201);
+    const { account } = await created.json() as { account: { uuid: string; hwid: string; name: string } };
+    expect(account.uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(account.hwid).toMatch(/^[0-9a-f]{64}$/);
+    expect(account.name).toBe("Generated user");
+    expect(container.start).not.toHaveBeenCalled();
+  });
+
   it("rejects WebSocket requests without an HWID before starting the container", async () => {
 		const { object, container } = createContainer();
 		const response = await object.fetch(new Request("https://example.com/ws", { headers: { Upgrade: "websocket" } }));
