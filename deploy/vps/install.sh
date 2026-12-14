@@ -58,7 +58,7 @@ printf '\n'
 export CF_API_TOKEN
 
 DNS_RESULT="$(python3 - <<'PY'
-import json, os, sys, urllib.request, urllib.error
+import json, os, re, sys, urllib.request, urllib.error, urllib.parse
 token=os.environ["CF_API_TOKEN"]
 base="https://api.cloudflare.com/client/v4"
 def call(method,path,payload=None):
@@ -91,15 +91,20 @@ try:
     elif "." not in host: host=host+"."+suffix
     if host!=suffix and not host.endswith("."+suffix):
         raise RuntimeError("Hostname must be inside the selected Cloudflare zone "+suffix)
-    if len(host)>253 or any(not p or len(p)>63 or p.startswith("-") or p.endswith("-") for p in host.split(".")):
+    if len(host)>253 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", p) for p in host.split(".")):
         raise RuntimeError("Invalid DNS hostname.")
     with urllib.request.urlopen("https://api.ipify.org",timeout=15) as r: ip=r.read().decode().strip()
     import ipaddress
     ipaddress.IPv4Address(ip)
-    records=call("GET","/zones/%s/dns_records?type=A&name=%s&per_page=100"%(zone["id"],host))["result"]
+    query=urllib.parse.urlencode({"name":host,"per_page":100})
+    records=call("GET","/zones/%s/dns_records?%s"%(zone["id"],query))["result"]
+    if any(item.get("type")=="CNAME" for item in records):
+        raise RuntimeError("A CNAME record already exists for this hostname. Remove it or choose another hostname.")
+    a_records=[item for item in records if item.get("type")=="A"]
     body={"type":"A","name":host,"content":ip,"ttl":1,"proxied":False}
-    if records:
-        rec=call("PUT","/zones/%s/dns_records/%s"%(zone["id"],records[0]["id"]),body)["result"]
+    if a_records:
+        for existing in a_records:
+            rec=call("PUT","/zones/%s/dns_records/%s"%(zone["id"],existing["id"]),body)["result"]
         action="updated"
     else:
         rec=call("POST","/zones/%s/dns_records"%zone["id"],body)["result"]
