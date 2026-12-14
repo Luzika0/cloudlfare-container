@@ -217,12 +217,43 @@ docker compose pull vpn || fail "Could not pull the prebuilt VPN image. Check th
 say "Building the small admin image and starting all services..."
 docker compose up -d --build || fail "Compose startup failed. Check: cd $COMPOSE_DIR && docker compose logs"
 
-say "Installation started."
+say "Waiting for the admin health check, VPN container, and Caddy to become ready..."
+READY=0
+ATTEMPT=1
+while [ "$ATTEMPT" -le 60 ]; do
+  ADMIN_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-admin 2>/dev/null || true)"
+  VPN_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vless 2>/dev/null || true)"
+  CADDY_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vps-caddy 2>/dev/null || true)"
+  if [ "$ADMIN_STATE" = "healthy" ] && [ "$VPN_STATE" = "running" ] && [ "$CADDY_STATE" = "running" ]; then
+    READY=1
+    break
+  fi
+  say "Waiting ($ATTEMPT/60): admin=$ADMIN_STATE vpn=$VPN_STATE caddy=$CADDY_STATE"
+  sleep 3
+  ATTEMPT=$((ATTEMPT + 1))
+done
+
+if [ "$READY" -ne 1 ]; then
+  docker compose ps || true
+  docker compose logs --tail=80 admin vpn docker-proxy caddy || true
+  fail "Services did not become ready within 180 seconds. Review the logs above, fix the reported issue, then run: docker compose up -d --build"
+fi
+
+ADMIN_CONFIGURED="$(docker compose exec -T admin python -c 'import sqlite3; c=sqlite3.connect("/data/pncam.sqlite3"); print("yes" if c.execute("SELECT 1 FROM admin WHERE id=1").fetchone() else "no")' 2>/dev/null)" || fail "Could not verify first-run administrator setup state."
+
+say "Installation successful. All Compose services are running."
 printf '\nDomain:       https://%s\n' "$DOMAIN"
 printf 'Admin panel:  https://%s/admin\n' "$DOMAIN"
-printf 'VLESS path:   /ws over TLS on TCP 443\n'
-printf '\nNext: open the admin panel and create your first administrator password.\n'
-printf 'One-time setup token: %s\n' "$(sed -n 's/^SETUP_TOKEN=//p' "$COMPOSE_DIR/.env")"
-printf "%s\n" "Caddy will obtain a public Let's Encrypt certificate after DNS has propagated and TCP ports 80/443 are reachable."
+printf 'Setup page:   https://%s/admin\n' "$DOMAIN"
+printf 'VLESS:        %s:443 (TLS + WebSocket /ws)\n' "$DOMAIN"
+if [ "$ADMIN_CONFIGURED" = "no" ]; then
+  printf '\nFIRST-RUN ADMIN SETUP\n'
+  printf 'Open the setup page above, paste this one-time setup token, then create an admin password (minimum 12 characters).\n'
+  printf 'One-time setup token: %s\n' "$(sed -n 's/^SETUP_TOKEN=//p' "$COMPOSE_DIR/.env")"
+else
+  printf '\nAdministrator is already configured. Open the admin panel and sign in with your existing password.\n'
+  printf 'The first-run setup token is not displayed again.\n'
+fi
+printf "\nCaddy will finish obtaining/renewing the public Let's Encrypt certificate automatically. If HTTPS is not ready immediately, wait for DNS propagation and check: docker compose logs -f caddy\n"
 printf 'Compose directory: %s\n' "$COMPOSE_DIR"
 printf '\nUseful commands:\n  cd %s\n  docker compose ps\n  docker compose logs -f\n' "$COMPOSE_DIR"
