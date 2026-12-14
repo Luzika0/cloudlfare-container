@@ -11,7 +11,7 @@ const ADMIN_TOKEN_PREFIX = "pncam-admin-token:";
 
 interface Account {
   uuid: string;
-  hwid: string;
+  deviceLimit: number;
   name: string;
   enabled: boolean;
   createdAt: string;
@@ -25,8 +25,8 @@ interface Bindings {
 interface LiveSession {
   client: WebSocket;
   upstream: WebSocket;
+  id: string;
   uuid: string;
-  hwid: string;
   connectedAt: string;
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -67,9 +67,6 @@ export class MyContainer extends DurableObject<Bindings> {
     if (request.method !== "GET") return new Response("WebSocket connections require GET", { status: 405 });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade", { status: 426 });
     if (!this.env.VLESS_UUID || !UUID_RE.test(this.env.VLESS_UUID.toLowerCase())) return new Response("VLESS runtime UUID is not configured correctly", { status: 503 });
-    const hwid = request.headers.get("X-HWID")?.trim() ?? "";
-    if (!hwid || hwid.length > 128) return new Response("A valid X-HWID header is required", { status: 401 });
-
     this.starting ??= this.startAndWaitForPort().finally(() => { this.starting = undefined; });
     await this.starting;
     const target = new URL(request.url);
@@ -115,17 +112,23 @@ export class MyContainer extends DurableObject<Bindings> {
       const uuid = bytesUuid(pending.slice(1, 17));
       const accounts = await this.getAccounts();
       const account = accounts[uuid];
-      if (!account || !account.enabled || account.hwid !== hwid) {
-        closeBoth(1008, "UUID or HWID not authorized");
+      if (!account || !account.enabled) {
+        closeBoth(1008, "UUID not authorized");
         return;
       }
-      const previous = this.sessions.get(uuid);
-      if (previous) {
-        try { previous.client.close(4001, "replaced by a newer connection"); } catch {}
-        try { previous.upstream.close(4001, "replaced by a newer connection"); } catch {}
+      const activeCount = Array.from(this.sessions.values()).filter((session) => session.uuid === uuid).length;
+      if (activeCount >= account.deviceLimit) {
+        closeBoth(1013, "device limit reached");
+        return;
       }
-      const session: LiveSession = { client: server, upstream, uuid, hwid, connectedAt: new Date().toISOString() };
-      this.sessions.set(uuid, session);
+      const session: LiveSession = {
+        client: server,
+        upstream,
+        id: crypto.randomUUID(),
+        uuid,
+        connectedAt: new Date().toISOString(),
+      };
+      this.sessions.set(session.id, session);
       this.sessionsBySocket.set(server, session);
       this.sessionsBySocket.set(upstream, session);
       // The Rust engine retains its existing single-user VLESS auth. The edge
@@ -150,7 +153,7 @@ export class MyContainer extends DurableObject<Bindings> {
 
   private removeSession(socket: WebSocket): void {
     const session = this.sessionsBySocket.get(socket);
-    if (session && this.sessions.get(session.uuid) === session) this.sessions.delete(session.uuid);
+    if (session && this.sessions.get(session.id) === session) this.sessions.delete(session.id);
   }
 
   private async getAccounts(): Promise<Record<string, Account>> {
@@ -182,7 +185,7 @@ export class MyContainer extends DurableObject<Bindings> {
     }
     if (url.pathname === "/api/accounts" && request.method === "GET") {
       const accounts = await this.getAccounts();
-      return json({ accounts: Object.values(accounts), online: Array.from(this.sessions.values()).map((s) => ({ uuid: s.uuid, hwid: s.hwid, connectedAt: s.connectedAt })) });
+      return json({ accounts: Object.values(accounts), online: Array.from(this.sessions.values()).map((s) => ({ uuid: s.uuid, connectedAt: s.connectedAt })) });
     }
     if (url.pathname === "/api/disconnect" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as { uuid?: string };
@@ -191,20 +194,18 @@ export class MyContainer extends DurableObject<Bindings> {
       return json({ ok: true });
     }
     if (url.pathname === "/api/accounts" && request.method === "POST") {
-      const body = (await request.json().catch(() => ({}))) as { uuid?: string; hwid?: string; name?: string };
+      const body = (await request.json().catch(() => ({}))) as { uuid?: string; name?: string; deviceLimit?: number };
       // Account creation is independent of the Rust engine's internal VLESS_UUID.
-      // Generate a client UUID and per-device bearer key when the admin leaves
-      // either field blank. The HWID key is a client-supplied identifier, not
-      // hardware attestation.
       const requestedUuid = typeof body.uuid === "string" ? body.uuid.trim().toLowerCase() : "";
       const uuid = requestedUuid || crypto.randomUUID().toLowerCase();
-      const requestedHwid = typeof body.hwid === "string" ? body.hwid.trim() : "";
-      const hwid = requestedHwid || Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
-      if (!UUID_RE.test(uuid) || hwid.length > 128) return json({ error: "Provide a valid UUID and an HWID key up to 128 characters" }, 400);
+      const deviceLimit = body.deviceLimit ?? 1;
+      if (!UUID_RE.test(uuid) || !Number.isInteger(deviceLimit) || deviceLimit < 1 || deviceLimit > 100) {
+        return json({ error: "Provide a valid UUID and a device limit from 1 to 100" }, 400);
+      }
       const accounts = await this.getAccounts();
       if (accounts[uuid]) return json({ error: "UUID already exists" }, 409);
       const name = typeof body.name === "string" ? body.name.trim().slice(0, 64) : "";
-      accounts[uuid] = { uuid, hwid, name: name || "VPN user", enabled: true, createdAt: new Date().toISOString() };
+      accounts[uuid] = { uuid, deviceLimit, name: name || "VPN user", enabled: true, createdAt: new Date().toISOString() };
       await this.saveAccounts(accounts);
       return json({ account: accounts[uuid] }, 201);
     }
@@ -215,14 +216,12 @@ export class MyContainer extends DurableObject<Bindings> {
       const account = accounts[uuid];
       if (!account) return json({ error: "Account not found" }, 404);
       if (request.method === "PATCH") {
-        const body = (await request.json().catch(() => ({}))) as { hwid?: string; name?: string; enabled?: boolean };
-        let hwidChanged = false;
-        if (body.hwid !== undefined) {
-          if (typeof body.hwid !== "string") return json({ error: "Invalid HWID" }, 400);
-          const hwid = body.hwid.trim();
-          if (!hwid || hwid.length > 128) return json({ error: "Invalid HWID" }, 400);
-          hwidChanged = account.hwid !== hwid;
-          account.hwid = hwid;
+        const body = (await request.json().catch(() => ({}))) as { deviceLimit?: number; name?: string; enabled?: boolean };
+        if (body.deviceLimit !== undefined) {
+          if (!Number.isInteger(body.deviceLimit) || body.deviceLimit < 1 || body.deviceLimit > 100) {
+            return json({ error: "Device limit must be an integer from 1 to 100" }, 400);
+          }
+          account.deviceLimit = body.deviceLimit;
         }
         if (body.name !== undefined) {
           if (typeof body.name !== "string") return json({ error: "Invalid account name" }, 400);
@@ -234,7 +233,7 @@ export class MyContainer extends DurableObject<Bindings> {
         }
         accounts[uuid] = account;
         await this.saveAccounts(accounts);
-        if (!account.enabled || hwidChanged) this.disconnect(uuid);
+        if (!account.enabled) this.disconnect(uuid);
         return json({ account });
       }
       if (request.method === "DELETE") {
@@ -252,11 +251,12 @@ export class MyContainer extends DurableObject<Bindings> {
   }
 
   private disconnect(uuid: string): void {
-    const session = this.sessions.get(uuid);
-    if (!session) return;
-    this.sessions.delete(uuid);
-    try { session.client.close(4002, "disconnected by administrator"); } catch {}
-    try { session.upstream.close(4002, "disconnected by administrator"); } catch {}
+    for (const session of this.sessions.values()) {
+      if (session.uuid !== uuid) continue;
+      this.sessions.delete(session.id);
+      try { session.client.close(4002, "disconnected by administrator"); } catch {}
+      try { session.upstream.close(4002, "disconnected by administrator"); } catch {}
+    }
   }
 
   private async uuidFingerprint(uuid: string): Promise<string> {
