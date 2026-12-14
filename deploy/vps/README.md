@@ -60,14 +60,17 @@ After the installer finishes, open the admin URL it prints. Enter the one-time s
 
 ## Admin panel features
 
-- Create VPN accounts with generated or supplied UUIDs.
-- Enable or disable accounts.
-- Delete accounts.
-- Copy a VLESS-over-WebSocket share link.
+- Create accounts with generated or supplied VLESS UUIDs.
+- Set simultaneous connection limits (1–100) and registered HWID limits (0 = unlimited).
+- Enable, disable, rename, and delete accounts.
+- View current WebSocket sessions and disconnect all sessions for an account.
+- Register device fingerprints when the client sends an `X-HWID`, `X-Device-Fingerprint`, or `X-Device-ID` WebSocket handshake header.
+- Inspect device metadata, ban/unban fingerprints, and clear registrations while retaining bans.
+- Generate VLESS links and QR codes.
 
-When account state changes, the admin service writes the enabled UUID allow-list to a shared persistent volume and asks the private Docker socket proxy to restart only the fixed VPN container. The Rust engine then loads the updated list.
+The VPS admin container runs a small WebSocket admission gateway in front of the Rust engine. It validates the UUID from the initial VLESS request, enforces account status and simultaneous-session limits, and records device metadata when a client supplies a fingerprint header. SQLite stores account limits, device registrations, bans, and active-session rows. Account UUID changes are synchronized to the Rust engine's allow-list; account creation, enable/disable, and deletion restart the VPN container so its UUID allow-list is refreshed.
 
-**Current VPS limitations:** live-session counts, simultaneous-connection limits, HWID registration, device bans, and traffic/bandwidth accounting from the Cloudflare Worker dashboard are not implemented in this VPS panel. The panel does not display fake online counts. These need a separate VPS-side connection-tracking implementation.
+**Client compatibility note:** standard VLESS clients do not all send device fingerprint headers. Simultaneous connection limits and online-session counts work without those headers; HWID registration and HWID-limit enforcement require a client that sends one of the supported headers. This VPS build does not include traffic/bandwidth accounting.
 
 ## VLESS client settings
 
@@ -84,7 +87,7 @@ When account state changes, the admin service writes the enabled UUID allow-list
 | SNI | The hostname selected during installation |
 | WebSocket Host | The hostname selected during installation |
 
-The admin panel generates a share link using the VPS public IP as the connection address and the installed hostname for TLS SNI and WebSocket Host:
+The admin panel generates a share link using the fixed VPN address `104.18.36.89` as the connection address and the installed hostname for TLS SNI and WebSocket Host:
 
 ```text
 vless://UUID@104.18.36.89:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&host=vpn.example.com&path=%2Fws#PN-CAM-VPS
