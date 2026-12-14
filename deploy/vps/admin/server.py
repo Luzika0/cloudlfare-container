@@ -7,6 +7,7 @@ DATA = os.environ.get("DATA_DIR", "/data")
 DB = os.path.join(DATA, "pncam.sqlite3")
 UUID_FILE = os.environ.get("VLESS_UUID_FILE", os.path.join(DATA, "vless-uuids"))
 DOMAIN = os.environ.get("DOMAIN", "")
+SETUP_TOKEN = os.environ.get("SETUP_TOKEN", "")
 DOCKER_HOST = os.environ.get("DOCKER_HOST", "docker-proxy:2375")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
@@ -130,6 +131,9 @@ class Handler(BaseHTTPRequestHandler):
         try: body = self.body()
         except Exception as e: send_json(self, 400, {"error":str(e)}); return
         if path == "/api/setup":
+            supplied_token = body.get("setupToken", "")
+            if not SETUP_TOKEN or not isinstance(supplied_token, str) or not hmac.compare_digest(supplied_token, SETUP_TOKEN):
+                send_json(self, 403, {"error":"Invalid first-run setup token."}); return
             password = body.get("password","")
             if not isinstance(password,str) or len(password) < 12 or len(password) > 256:
                 send_json(self, 400, {"error":"Use an admin password with at least 12 characters."}); return
