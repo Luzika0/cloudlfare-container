@@ -38,6 +38,44 @@ jobs:
           SETUP_TOKEN: ci-only-test-token
         run: docker compose config --quiet
       - name: Build standalone admin image
-        run: docker build -f deploy/vps/admin/Dockerfile deploy/vps/admin
+        run: docker build -f deploy/vps/admin/Dockerfile -t pncam-admin-ci deploy/vps/admin
+      - name: Smoke-test admin API and WebSocket gateway
+        run: |
+          docker run -d --name pncam-admin-smoke \
+            -e DOMAIN=vpn.example.com \
+            -e BOOTSTRAP_UUID=00000000-0000-4000-8000-000000000001 \
+            -e SETUP_TOKEN=ci-only-test-token \
+            -e DATA_DIR=/data \
+            -e VLESS_UUID_FILE=/data-vpn/vless-uuids \
+            pncam-admin-ci
+          cleanup() { docker rm -f pncam-admin-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          ready=0
+          for attempt in $(seq 1 30); do
+            if docker exec pncam-admin-smoke python -c "import socket,urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health',timeout=2); socket.create_connection(('127.0.0.1',8082),timeout=2).close()"; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then docker logs pncam-admin-smoke; exit 1; fi
+          docker exec pncam-admin-smoke python -c "import asyncio; from websockets.asyncio.client import connect; from websockets.exceptions import ConnectionClosed; async def_dummy=0"
+          docker exec -i pncam-admin-smoke python - <<'PY'
+          import asyncio
+          from websockets.asyncio.client import connect
+          from websockets.exceptions import ConnectionClosed
+
+          async def main():
+              try:
+                  async with connect("ws://127.0.0.1:8082/ws", open_timeout=3) as ws:
+                      await ws.send(b"\\x00" + bytes(16))
+                      await ws.recv()
+              except ConnectionClosed as exc:
+                  assert exc.code == 1013, f"unexpected close code: {exc.code}"
+              else:
+                  raise AssertionError("unknown UUID was not rejected")
+
+          asyncio.run(main())
+          PY
       - name: Build Rust VLESS runtime image
         run: docker build -f Dockerfile -t pncam-vless-ci .
