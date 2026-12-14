@@ -11,7 +11,7 @@ This project runs the Rust Trojan-RS VLESS engine in a Cloudflare Durable Object
 - The container has only one long-running process: Trojan-RS. The Worker checks readiness against the actual VLESS listener on port 8080; there is no separate BusyBox health server.
 - Worker health endpoint: `/health` (checks the edge Worker only and does not start the container).
 - TCP and UDP forwarding are provided by the pinned Trojan-RS build.
-- The container uses the `basic` instance (1/4 vCPU and 1 GiB RAM) to provide more headroom for concurrent VPN traffic, and remains warm for 15 minutes after its Durable Object becomes inactive to reduce repeat cold starts. This uses more provisioned resources than `lite`.
+- Container CPU, memory, and disk are configured at runtime from optional Worker variables: `PNCAM_CONTAINER_VCPU`, `PNCAM_CONTAINER_MEMORY_MIB`, and `PNCAM_CONTAINER_DISK_MB`. Defaults preserve the current allocation: 1 vCPU, 1000 MiB RAM, and 4000 MB disk. Supported ranges are 0.0625–4 vCPU, 256–12288 MiB memory, and 2000–20000 MB disk.
 - The Durable Object is created with Cloudflare’s `apac-se` location hint for Southeast Asia. This is best-effort; Cloudflare selects the nearest eligible location and does not relocate an already-created Durable Object.
 
 ## Public WebSocket endpoint
@@ -33,6 +33,19 @@ Create a VPN account at `/admin` and use its generated UUID in the client profil
 ```powershell
 npx wrangler secret put PNCAM_ADMIN_PASSWORD
 ```
+
+
+### Container resource variables
+
+Set these as **Worker Variables** in Cloudflare Dashboard → Workers & Pages → your Worker → Settings → Variables and Secrets. They are non-secret numeric settings:
+
+| Variable | Unit | Default | Allowed range |
+|---|---:|---:|---:|
+| `PNCAM_CONTAINER_VCPU` | vCPU | `1` | `0.0625`–`4` |
+| `PNCAM_CONTAINER_MEMORY_MIB` | MiB | `1000` | `256`–`12288` |
+| `PNCAM_CONTAINER_DISK_MB` | MB | `4000` | `2000`–`20000` |
+
+For example, set `PNCAM_CONTAINER_VCPU=0.5`, `PNCAM_CONTAINER_MEMORY_MIB=2048`, and `PNCAM_CONTAINER_DISK_MB=6000`. Invalid values are rejected instead of silently being changed. New resource values take effect the next time the Durable Object starts its Container; changing Worker variables does not resize an already-running Container. Cloudflare Containers do not expose GPU allocation, so there is no GPU variable.
 
 ## Xray-compatible client template
 
@@ -85,6 +98,6 @@ The dashboard administrator login and account creation use only `PNCAM_ADMIN_PAS
 
 The Rust engine receives the enabled UUID allow-list at startup. When the enabled account UUID set changes, the next incoming VPN connection triggers an engine restart so the new allow-list is applied; this will disconnect existing VPN sessions at that moment. Name and Device Limit edits do not require an engine restart. Disabling or deleting an account immediately blocks new sessions at the edge and disconnects its active sessions.
 
-This implementation preserves the Rust container, VLESS WebSocket endpoint, TCP/UDP protocol handling, 1 vCPU, 1000 MiB RAM, 4000 MB disk, and 15-minute inactivity timeout.
+This implementation preserves the Rust container, VLESS WebSocket endpoint, TCP/UDP protocol handling, and 15-minute inactivity timeout. CPU, memory, and disk are read from the optional Cloudflare Worker variables below; omitted values use 1 vCPU, 1000 MiB RAM, and 4000 MB disk.
 
 **Session counting note:** Device Limit counts concurrent WebSocket sessions, not permanently registered devices. A slot is released when the WebSocket closes. The feature branch must pass CI/build and live VLESS client tests before production deployment.
