@@ -129,7 +129,7 @@ async def relay(client):
         return
     upstream = None
     try:
-        upstream = await connect(UPSTREAM, additional_headers={"Host":"container"}, open_timeout=10, max_size=1048576, ping_interval=25, ping_timeout=20)
+        upstream = await connect(UPSTREAM, additional_headers={"Host":"container"}, open_timeout=10, max_size=1048576, compression=None, write_limit=65536, ping_interval=30, ping_timeout=30)
         sessions[session_id] = (client_uuid, fp, connected_at, client, upstream)
         await upstream.send(first)
         async def forward(source, target):
@@ -166,7 +166,7 @@ async def main():
         con.close()
     monitor = asyncio.create_task(monitor_disconnects())
     try:
-        async with serve(relay, "0.0.0.0", 8082, max_size=1048576, ping_interval=25, ping_timeout=20):
+        async with serve(relay, "0.0.0.0", 8082, max_size=1048576, compression=None, write_limit=65536, ping_interval=30, ping_timeout=30):
             await asyncio.Future()
     finally:
         monitor.cancel()
