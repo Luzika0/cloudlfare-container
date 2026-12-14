@@ -19,7 +19,9 @@ Run the installer as root:
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/vps/deploy/vps/install.sh)"
 ```
 
-The installer installs Docker/Compose, asks for a Cloudflare API token, lists your active zones, and creates or updates a DNS-only (grey-cloud) A record for the VPS. It then downloads the deployment and starts all application services with Docker Compose.
+The installer installs Docker/Compose, securely prompts for a Cloudflare API token, prints the active zones as a numbered list (for example, `1) kh-host.site`), and asks you to select a zone and enter a hostname such as `vpn.kh-host.site`. It creates or updates a DNS-only (grey-cloud) A record pointing to the VPS public IPv4 address, then downloads the deployment and starts all application services with Docker Compose.
+
+Before running it, allow inbound **TCP 80 and TCP 443** in both your VPS provider firewall and Ubuntu firewall. The first Rust image build can use substantial RAM; **512 MiB VPS plans may run out of memory during compilation**. A 1 GiB or larger VPS is recommended, or build the image elsewhere / configure temporary swap before installation.
 
 Use a Cloudflare API token with **Zone:Read**, **DNS:Read**, and **DNS:Edit** permissions. The token is used for DNS setup only and is not saved. Allow inbound TCP ports 80 and 443 in your VPS firewall.
 
