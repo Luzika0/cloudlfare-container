@@ -1,2 +1,9 @@
 # Copy this file to .dev.vars and set a strong, private dashboard password.
 PNCAM_ADMIN_PASSWORD=replace-with-a-long-random-password
+# Optional Cloudflare Container resources (also set these as Worker variables in Cloudflare).
+# CPU in vCPU: 0.0625 to 4. Default: 1.
+PNCAM_CONTAINER_VCPU=1
+# Memory in MiB: 256 to 12288. Default: 1000.
+PNCAM_CONTAINER_MEMORY_MIB=1000
+# Disk in MB: 2000 to 20000. Default: 4000.
+PNCAM_CONTAINER_DISK_MB=4000
