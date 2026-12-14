@@ -15,9 +15,7 @@
 
 	@websocket path /ws
 	handle @websocket {
-		reverse_proxy vpn:8080 {
-			header_up Host container
-		}
+		reverse_proxy admin:8082
 	}
 
 	handle {
