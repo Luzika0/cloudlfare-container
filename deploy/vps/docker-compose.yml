@@ -1,0 +1,52 @@
+services:
+  vpn:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: pncam-vless:local
+    container_name: pncam-vless
+    restart: unless-stopped
+    env_file:
+      - .env
+    expose:
+      - "8080"
+    cpus: "${VPN_CPUS:-0.5}"
+    mem_limit: "${VPN_MEMORY_LIMIT:-256m}"
+    pids_limit: 128
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - vpn-internal
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: pncam-vless-caddy
+    restart: unless-stopped
+    depends_on:
+      - vpn
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in deploy/vps/.env}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - vpn-internal
+
+networks:
+  vpn-internal:
+
+volumes:
+  caddy_data:
+  caddy_config:
