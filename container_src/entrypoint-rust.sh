@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
 
-: "${VLESS_UUIDS:?VLESS_UUIDS account allow-list is required}"
+: "${VLESS_UUIDS:=}"
+if [ -n "${VLESS_UUIDS_FILE:-}" ] && [ -s "$VLESS_UUIDS_FILE" ]; then
+  VLESS_UUIDS="$(cat "$VLESS_UUIDS_FILE")"
+fi
+: "${VLESS_UUIDS:?No enabled VLESS accounts exist yet}"
 : "${PNCAM_SERVER_MAX_CONNECTIONS:=512}"
 : "${PNCAM_SERVER_MAX_TLS_HANDSHAKES:=32}"
 : "${PNCAM_SERVER_MAX_CONNECTIONS_PER_IP:=48}"
