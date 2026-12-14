@@ -2,195 +2,306 @@ import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
 
 const VLESS_PORT = 8080;
-// Keep the Rust process warm briefly after the last request to reduce repeat cold starts.
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
 const READINESS_ATTEMPTS = 60;
 const READINESS_INTERVAL_MS = 200;
-const UUID_FINGERPRINT_KEY = "vless-uuid-fingerprint";
+const UUID_FINGERPRINT_KEY = "vless-runtime-uuid-fingerprint";
+const ACCOUNTS_KEY = "pncam-accounts";
 
+interface Account {
+  uuid: string;
+  hwid: string;
+  name: string;
+  enabled: boolean;
+  createdAt: string;
+}
 interface Bindings {
-	MY_CONTAINER: DurableObjectNamespace<MyContainer>;
-	VLESS_UUID: string;
+  MY_CONTAINER: DurableObjectNamespace<MyContainer>;
+  VLESS_UUID: string;
+  PNCAM_ADMIN_PASSWORD: string;
+  ASSETS: Fetcher;
+}
+interface LiveSession {
+  client: WebSocket;
+  upstream: WebSocket;
+  uuid: string;
+  hwid: string;
+  connectedAt: string;
+}
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function uuidBytes(value: string): Uint8Array {
+  return new Uint8Array(value.replace(/-/g, "").match(/.{2}/g)!.map((x) => parseInt(x, 16)));
+}
+function bytesUuid(value: Uint8Array): string {
+  const h = Array.from(value, (b) => b.toString(16).padStart(2, "0")).join("");
+  return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
+}
+function json(data: unknown, status = 200): Response {
+  return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 export class MyContainer extends DurableObject<Bindings> {
-	private starting: Promise<void> | undefined;
-	private monitoring: Promise<void> | undefined;
-	private ready = false;
+  private starting: Promise<void> | undefined;
+  private monitoring: Promise<void> | undefined;
+  private ready = false;
+  private sessions = new Map<string, LiveSession>();
+  private sessionsBySocket = new WeakMap<WebSocket, LiveSession>();
+  private adminTokens = new Map<string, number>();
 
-	constructor(ctx: DurableObjectState, env: Bindings) {
-		super(ctx, env);
-		const container = ctx.container;
-		if (container?.running) {
-			// A Durable Object can restart while its container is still running.
-			// Restore the timeout once when this DO instance is rehydrated.
-			void ctx.blockConcurrencyWhile(() =>
-				container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS),
-			);
-			this.observeExit();
-		}
-	}
+  constructor(ctx: DurableObjectState, env: Bindings) {
+    super(ctx, env);
+    const container = ctx.container;
+    if (container?.running) {
+      void ctx.blockConcurrencyWhile(() => container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS));
+      this.observeExit();
+    }
+  }
 
-	async fetch(request: Request): Promise<Response> {
-		if (request.method !== "GET") {
-			return new Response("WebSocket connections require GET", { status: 405 });
-		}
-		if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-			return new Response("Expected a WebSocket upgrade", { status: 426 });
-		}
-		if (!this.env.VLESS_UUID) {
-			return new Response("VLESS UUID is not configured", { status: 503 });
-		}
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/admin" || url.pathname === "/admin/") {
+      return this.env.ASSETS.fetch(new Request(new URL("/admin.html", url.origin)));
+    }
+    if (url.pathname.startsWith("/api/")) return this.handleAdminApi(request);
+    if (url.pathname !== "/ws") return new Response("Not found", { status: 404 });
+    if (request.method !== "GET") return new Response("WebSocket connections require GET", { status: 405 });
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket upgrade", { status: 426 });
+    if (!this.env.VLESS_UUID || !UUID_RE.test(this.env.VLESS_UUID.toLowerCase())) return new Response("VLESS runtime UUID is not configured correctly", { status: 503 });
+    const hwid = request.headers.get("X-HWID")?.trim() ?? "";
+    if (!hwid || hwid.length > 128) return new Response("A valid X-HWID header is required", { status: 401 });
 
-		// Concurrent clients share one startup/readiness/UUID-rotation operation.
-		this.starting ??= this.startAndWaitForPort().finally(() => {
-			this.starting = undefined;
-		});
-		await this.starting;
+    this.starting ??= this.startAndWaitForPort().finally(() => { this.starting = undefined; });
+    await this.starting;
+    const target = new URL(request.url);
+    target.protocol = "http:";
+    target.host = "container";
+    const forwarded = new Request(target, request);
+    forwarded.headers.delete("host");
+    const upstreamResponse = await this.ctx.container!.getTcpPort(VLESS_PORT).fetch(forwarded);
+    const upstream = upstreamResponse.webSocket;
+    if (!upstream || upstreamResponse.status !== 101) return upstreamResponse;
 
-		const url = new URL(request.url);
-		url.protocol = "http:";
-		url.host = "container";
-		const forwarded = new Request(url, request);
-		forwarded.headers.delete("host");
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    this.ctx.acceptWebSocket(server);
+    upstream.accept();
+    let pending = new Uint8Array(0);
+    let authenticated = false;
+    let closed = false;
+    const sendUpstream = (data: ArrayBuffer | string) => {
+      if (!closed && upstream.readyState === WebSocket.OPEN) upstream.send(data);
+    };
+    const closeBoth = (code = 1000, reason = "session closed") => {
+      if (closed) return;
+      closed = true;
+      try { server.close(code, reason); } catch {}
+      try { upstream.close(code, reason); } catch {}
+    };
+    const onClientMessage = async (event: MessageEvent) => {
+      if (closed) return;
+      if (authenticated) {
+        sendUpstream(event.data);
+        return;
+      }
+      if (typeof event.data === "string") { closeBoth(1008, "binary VLESS data required"); return; }
+      const chunk = new Uint8Array(event.data as ArrayBuffer);
+      const combined = new Uint8Array(pending.length + chunk.length);
+      combined.set(pending);
+      combined.set(chunk, pending.length);
+      pending = combined;
+      if (pending.length < 17) return;
+      if (pending[0] !== 0) { closeBoth(1008, "invalid VLESS request"); return; }
+      const uuid = bytesUuid(pending.slice(1, 17));
+      const accounts = await this.getAccounts();
+      const account = accounts[uuid];
+      if (!account || !account.enabled || account.hwid !== hwid) {
+        closeBoth(1008, "UUID or HWID not authorized");
+        return;
+      }
+      const previous = this.sessions.get(uuid);
+      if (previous) {
+        try { previous.client.close(4001, "replaced by a newer connection"); } catch {}
+        try { previous.upstream.close(4001, "replaced by a newer connection"); } catch {}
+      }
+      const session: LiveSession = { client: server, upstream, uuid, hwid, connectedAt: new Date().toISOString() };
+      this.sessions.set(uuid, session);
+      this.sessionsBySocket.set(server, session);
+      this.sessionsBySocket.set(upstream, session);
+      // The Rust engine retains its existing single-user VLESS auth. The edge
+      // validates the real account UUID/HWID, then rewrites only the UUID bytes
+      // in the first VLESS request to the engine's configured runtime UUID.
+      const runtimeId = uuidBytes(this.env.VLESS_UUID);
+      pending.set(runtimeId, 1);
+      authenticated = true;
+      sendUpstream(pending.buffer.slice(pending.byteOffset, pending.byteOffset + pending.byteLength));
+      pending = new Uint8Array(0);
+    };
+    server.addEventListener("message", (event) => { void onClientMessage(event); });
+    upstream.addEventListener("message", (event) => {
+      if (!closed && server.readyState === WebSocket.OPEN) server.send(event.data);
+    });
+    server.addEventListener("close", () => { this.removeSession(server); closeBoth(); });
+    server.addEventListener("error", () => { this.removeSession(server); closeBoth(1011, "proxy error"); });
+    upstream.addEventListener("close", () => { this.removeSession(server); closeBoth(); });
+    upstream.addEventListener("error", () => { this.removeSession(server); closeBoth(1011, "upstream error"); });
+    return new Response(null, { status: 101, webSocket: client });
+  }
 
-		// Do not buffer or retry the upgraded request: preserve the live WebSocket.
-		return this.ctx.container!.getTcpPort(VLESS_PORT).fetch(forwarded);
-	}
+  private removeSession(socket: WebSocket): void {
+    const session = this.sessionsBySocket.get(socket);
+    if (session && this.sessions.get(session.uuid) === session) this.sessions.delete(session.uuid);
+  }
 
-	private async uuidFingerprint(uuid: string): Promise<string> {
-		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(uuid));
-		return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-	}
+  private async getAccounts(): Promise<Record<string, Account>> {
+    return (await this.ctx.storage.get<Record<string, Account>>(ACCOUNTS_KEY)) ?? {};
+  }
+  private async saveAccounts(accounts: Record<string, Account>): Promise<void> {
+    await this.ctx.storage.put(ACCOUNTS_KEY, accounts);
+  }
+  private async handleAdminApi(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/login" && request.method === "POST") {
+      if (!this.env.PNCAM_ADMIN_PASSWORD) return json({ error: "PNCAM_ADMIN_PASSWORD secret is not configured" }, 503);
+      const body = await request.json<{ password?: string }>().catch(() => ({}));
+      if (body.password !== this.env.PNCAM_ADMIN_PASSWORD) return json({ error: "Invalid password" }, 401);
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+      this.adminTokens.set(token, Date.now() + 8 * 60 * 60 * 1000);
+      return json({ token, expiresIn: 28800 });
+    }
+    const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+    const expiry = this.adminTokens.get(token);
+    if (!token || !expiry || expiry < Date.now()) {
+      if (token) this.adminTokens.delete(token);
+      return json({ error: "Unauthorized" }, 401);
+    }
+    if (url.pathname === "/api/accounts" && request.method === "GET") {
+      const accounts = await this.getAccounts();
+      return json({ accounts: Object.values(accounts), online: Array.from(this.sessions.values()).map((s) => ({ uuid: s.uuid, hwid: s.hwid, connectedAt: s.connectedAt })) });
+    }
+    if (url.pathname === "/api/accounts" && request.method === "POST") {
+      const body = await request.json<{ uuid?: string; hwid?: string; name?: string }>().catch(() => ({}));
+      const uuid = body.uuid?.trim().toLowerCase() ?? "";
+      const hwid = body.hwid?.trim() ?? "";
+      if (!UUID_RE.test(uuid) || !hwid || hwid.length > 128) return json({ error: "Provide a valid UUID and HWID (1-128 characters)" }, 400);
+      const accounts = await this.getAccounts();
+      if (accounts[uuid]) return json({ error: "UUID already exists" }, 409);
+      accounts[uuid] = { uuid, hwid, name: (body.name?.trim() || "VPN user").slice(0, 64), enabled: true, createdAt: new Date().toISOString() };
+      await this.saveAccounts(accounts);
+      return json({ account: accounts[uuid] }, 201);
+    }
+    const match = url.pathname.match(/^\/api\/accounts\/([0-9a-f-]+)$/i);
+    if (match) {
+      const uuid = match[1].toLowerCase();
+      const accounts = await this.getAccounts();
+      const account = accounts[uuid];
+      if (!account) return json({ error: "Account not found" }, 404);
+      if (request.method === "PATCH") {
+        const body = await request.json<{ hwid?: string; name?: string; enabled?: boolean }>().catch(() => ({}));
+        if (body.hwid !== undefined) {
+          const hwid = body.hwid.trim();
+          if (!hwid || hwid.length > 128) return json({ error: "Invalid HWID" }, 400);
+          account.hwid = hwid;
+        }
+        if (body.name !== undefined) account.name = body.name.trim().slice(0, 64);
+        if (body.enabled !== undefined) account.enabled = Boolean(body.enabled);
+        accounts[uuid] = account;
+        await this.saveAccounts(accounts);
+        if (!account.enabled) this.disconnect(uuid);
+        return json({ account });
+      }
+      if (request.method === "DELETE") {
+        delete accounts[uuid];
+        await this.saveAccounts(accounts);
+        this.disconnect(uuid);
+        return json({ ok: true });
+      }
+    }
+    if (url.pathname === "/api/logout" && request.method === "POST") {
+      this.adminTokens.delete(token);
+      return json({ ok: true });
+    }
+    return json({ error: "Not found" }, 404);
+  }
 
-	private async startAndWaitForPort(): Promise<void> {
-		const container = this.ctx.container!;
-		const fingerprint = await this.uuidFingerprint(this.env.VLESS_UUID);
-		const previousFingerprint = await this.ctx.storage.get<string>(UUID_FINGERPRINT_KEY);
+  private disconnect(uuid: string): void {
+    const session = this.sessions.get(uuid);
+    if (!session) return;
+    this.sessions.delete(uuid);
+    try { session.client.close(4002, "disconnected by administrator"); } catch {}
+    try { session.upstream.close(4002, "disconnected by administrator"); } catch {}
+  }
 
-		// The container receives its UUID only at startup. Restart it if the Worker
-		// secret changed, or if this is the first run after installing this fix.
-		// Only the SHA-256 fingerprint is persisted; the UUID itself is not stored.
-		if (container.running && previousFingerprint !== fingerprint) {
-			await container.destroy("VLESS UUID configuration changed");
-			if (this.monitoring) {
-				await this.monitoring.catch(() => undefined);
-			}
-			this.ready = false;
-		}
-
-		if (!container.running) {
-			container.start({
-				image: container.images.base,
-				instance: {
-					vcpu: 1,
-					memoryMib: 1000,
-					diskMb: 4000,
-				},
-				enableInternet: true,
-				env: {
-					VLESS_UUID: this.env.VLESS_UUID,
-				},
-			});
-			// Record which UUID was supplied at startup, even if readiness needs
-			// another request to recover. Persist only its fingerprint, never the UUID.
-			await this.ctx.storage.put(UUID_FINGERPRINT_KEY, fingerprint);
-			// Set the idle timeout when starting a new container. Subsequent
-			// requests renew activity without another control-plane call.
-			await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
-		}
-		this.observeExit();
-
-		// Once this DO has verified the listener, avoid another TCP handshake for
-		// every new client session. A container exit clears this cached state.
-		if (this.ready && container.running) return;
-
-		// Probe TCP directly. The VLESS WebSocket endpoint is not a health
-		// endpoint: a plain HTTP GET can be closed by the protocol server without
-		// an HTTP response, even though the TCP listener is healthy.
-		// Cloudflare's container port connector targets the container at
-		// 10.0.0.1:<port>.
-		const port = container.getTcpPort(VLESS_PORT);
-		let lastError: unknown;
-		for (let attempt = 0; attempt < READINESS_ATTEMPTS; attempt++) {
-			const connection = port.connect(`10.0.0.1:${VLESS_PORT}`);
-			try {
-				await connection.opened;
-				connection.close();
-				this.ready = true;
-				console.log(`Rust VLESS TCP listener ready on port ${VLESS_PORT}`);
-				return;
-			} catch (error) {
-				lastError = error;
-				connection.close();
-			}
-			if (attempt + 1 < READINESS_ATTEMPTS) {
-				await this.waitForReadinessRetry();
-			}
-		}
-
-		console.error(
-			`Rust VLESS readiness failed after ${READINESS_ATTEMPTS} attempts; container.running=${container.running}`,
-			lastError,
-		);
-		throw new Error("Rust VLESS listener did not become ready on port 8080", {
-			cause: lastError,
-		});
-	}
-
-	private waitForReadinessRetry(): Promise<void> {
-		return scheduler.wait(READINESS_INTERVAL_MS);
-	}
-
-	private observeExit(): void {
-		if (this.monitoring) return;
-		this.monitoring = this.ctx
-			.container!.monitor()
-			.then(() => {
-				this.ready = false;
-				console.log("Rust VLESS container exited successfully");
-			})
-			.catch((error: unknown) => {
-				this.ready = false;
-				console.error("Rust VLESS container failed:", error);
-			})
-			.finally(() => {
-				this.monitoring = undefined;
-			});
-		this.ctx.waitUntil(this.monitoring);
-	}
+  private async uuidFingerprint(uuid: string): Promise<string> {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(uuid));
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+  private async startAndWaitForPort(): Promise<void> {
+    const container = this.ctx.container!;
+    const fingerprint = await this.uuidFingerprint(this.env.VLESS_UUID);
+    const previousFingerprint = await this.ctx.storage.get<string>(UUID_FINGERPRINT_KEY);
+    if (container.running && previousFingerprint !== fingerprint) {
+      await container.destroy("VLESS runtime UUID configuration changed");
+      if (this.monitoring) await this.monitoring.catch(() => undefined);
+      this.ready = false;
+    }
+    if (!container.running) {
+      container.start({
+        image: container.images.base,
+        instance: { vcpu: 1, memoryMib: 1000, diskMb: 4000 },
+        enableInternet: true,
+        env: { VLESS_UUID: this.env.VLESS_UUID },
+      });
+      await this.ctx.storage.put(UUID_FINGERPRINT_KEY, fingerprint);
+      await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+    }
+    this.observeExit();
+    if (this.ready && container.running) return;
+    const port = container.getTcpPort(VLESS_PORT);
+    let lastError: unknown;
+    for (let attempt = 0; attempt < READINESS_ATTEMPTS; attempt++) {
+      const connection = port.connect(`10.0.0.1:${VLESS_PORT}`);
+      try {
+        await connection.opened;
+        connection.close();
+        this.ready = true;
+        console.log(`Rust VLESS TCP listener ready on port ${VLESS_PORT}`);
+        return;
+      } catch (error) {
+        lastError = error;
+        connection.close();
+      }
+      if (attempt + 1 < READINESS_ATTEMPTS) await scheduler.wait(READINESS_INTERVAL_MS);
+    }
+    console.error("Rust VLESS readiness failed", lastError);
+    throw new Error("Rust VLESS listener did not become ready on port 8080", { cause: lastError });
+  }
+  private observeExit(): void {
+    if (this.monitoring) return;
+    this.monitoring = this.ctx.container!.monitor().then(() => {
+      this.ready = false;
+      console.log("Rust VLESS container exited successfully");
+    }).catch((error: unknown) => {
+      this.ready = false;
+      console.error("Rust VLESS container failed:", error);
+    }).finally(() => { this.monitoring = undefined; });
+    this.ctx.waitUntil(this.monitoring);
+  }
 }
 
 const app = new Hono<{ Bindings: Bindings }>();
-
-app.get("/", (c) =>
-	c.text(
-		"VLESS over WebSocket is running.\n" +
-			"WebSocket endpoint: /ws\n" +
-			"Engine: Trojan-RS (Rust)\n" +
-			"Authentication: standard VLESS UUID (no PQC)\n" +
-			"Network: TCP and UDP",
-	),
-);
-
-// This endpoint checks the edge Worker only; it does not start the VPN container.
-app.get("/health", (c) =>
-	c.json({ status: "ok", component: "worker", service: "rust-vless-ws" }),
-);
-
+app.get("/", (c) => c.text("PN-CAM VLESS over WebSocket is running.\nEndpoint: /ws\nDashboard: /admin\nEngine: Trojan-RS (Rust)\nNetwork: TCP and UDP"));
+app.get("/health", (c) => c.json({ status: "ok", component: "worker", service: "pn-cam-vless-ws" }));
+app.get("/admin", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw));
+app.get("/admin/", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw));
+app.all("/api/*", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw));
 app.get("/ws", (c) => {
-	if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
-		return c.text("Expected Upgrade: websocket", 426);
-	}
-	// This is a new deterministic DO name so its first creation can use the Southeast Asia hint.
-	return c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw);
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.text("Expected Upgrade: websocket", 426);
+  return c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw);
 });
-
-app.notFound((c) => c.text("Not found. Connect to /ws.", 404));
-
+app.notFound((c) => c.text("Not found. Use /ws or /admin.", 404));
 app.onError((error, c) => {
-	console.error("VLESS request failed:", error);
-	return c.text("VLESS proxy unavailable. Check Worker and Rust container logs.", 502);
+  console.error("PN-CAM request failed:", error);
+  return c.text("PN-CAM service unavailable. Check Worker and Rust container logs.", 502);
 });
-
 export default app;
