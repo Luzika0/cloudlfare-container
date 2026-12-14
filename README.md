@@ -71,3 +71,18 @@ Measure cold and warm connection times separately. For each run, record client c
 - Use a strong, unique UUID and rotate it if exposed.
 - Do not expose container listener ports directly.
 - Keep the Trojan-RS upstream commit pinned and retain its license.
+
+
+## PN-CAM account dashboard (feature branch)
+
+The PN-CAM dashboard is available at `/admin`. Configure the Worker secret before using it:
+
+```powershell
+npx wrangler secret put PNCAM_ADMIN_PASSWORD
+```
+
+Keep the existing `VLESS_UUID` Worker secret: it remains the internal VLESS identity used by the Rust engine. Create user UUIDs and assign one HWID per account in the dashboard. Clients must send the assigned value in the WebSocket handshake header `X-HWID`; the edge validates the account UUID from the first VLESS request and validates that header before rewriting the request UUID to the internal runtime UUID.
+
+This implementation preserves the Rust container, VLESS WebSocket endpoint, TCP/UDP protocol handling, 1 vCPU, 1000 MiB RAM, 4000 MB disk, and 15-minute inactivity timeout.
+
+**HWID note:** `X-HWID` is a client-supplied identifier, not hardware-backed attestation. A user who can modify their client can copy or spoof it. Use a client that protects its per-device identifier if you need stronger device binding. The dashboard is not production-ready until the branch's CI/build and live connection tests pass.
