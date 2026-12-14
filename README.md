@@ -107,10 +107,49 @@ The PN-CAM dashboard is available at `/admin`. Configure the Worker secret befor
 npx wrangler secret put PNCAM_ADMIN_PASSWORD
 ```
 
-The dashboard administrator login and account creation use only `PNCAM_ADMIN_PASSWORD`. No `VLESS_UUID` secret or shared runtime UUID is used. Each account receives a client UUID and a numeric simultaneous Device Limit (default 1, configurable from 1 to 100). The Worker checks that the UUID belongs to an enabled account and enforces the simultaneous session limit; the original VLESS request, including the exact client UUID, is forwarded unchanged. The patched Rust engine authenticates the client's UUID directly against the enabled account UUID allow-list. No UUID rewriting, assigned HWID key, or `X-HWID` header is used.
+The dashboard administrator login and account creation use only `PNCAM_ADMIN_PASSWORD`. No `VLESS_UUID` secret or shared runtime UUID is used. Each account has two independent limits:
+- **Connection limit** (default 1, range 1–100): simultaneous WebSocket sessions. A slot is released when the session closes.
+- **Registered HWID limit** (default 0, range 0–1000): persistent device fingerprints. **0 means unlimited.** This is separate from the connection limit.
 
-The Rust engine receives the enabled UUID allow-list at startup. When the enabled account UUID set changes, the next incoming VPN connection triggers an engine restart so the new allow-list is applied; this will disconnect existing VPN sessions at that moment. Name and Device Limit edits do not require an engine restart. Disabling or deleting an account immediately blocks new sessions at the edge and disconnects its active sessions.
+### Production VLESS WebSocket + TLS client template
 
-This implementation preserves the Rust container, VLESS WebSocket endpoint, TCP/UDP protocol handling, and 15-minute inactivity timeout. CPU, memory, and disk are read from the optional Cloudflare Worker variables below; omitted values use 1 vCPU, 1000 MiB RAM, and 4000 MB disk.
+Use the Cloudflare custom domain that you control for the address, TLS SNI, and WebSocket Host. Do not substitute an unrelated third-party domain.
 
-**Session counting note:** Device Limit counts concurrent WebSocket sessions, not permanently registered devices. A slot is released when the WebSocket closes. The feature branch must pass CI/build and live VLESS client tests before production deployment.
+| Setting | Value |
+|---|---|
+| Address / server | `container.kh-host.site` |
+| Port | `443` |
+| UUID | The UUID created in the PN-CAM dashboard |
+| Encryption | `none` |
+| Transport | `WebSocket` |
+| TLS | Enabled |
+| SNI / Server Name | `container.kh-host.site` |
+| WebSocket Host | `container.kh-host.site` |
+| WebSocket path | `/ws` |
+
+VLESS share-link template (replace `YOUR-UUID` with an enabled account UUID):
+
+```text
+vless://YOUR-UUID@container.kh-host.site:443?encryption=none&security=tls&sni=container.kh-host.site&type=ws&host=container.kh-host.site&path=%2Fws#PN-CAM-Production
+```
+
+The client must connect to the custom domain covered by your Cloudflare TLS certificate. The address, SNI, and Host above intentionally match. Optional HWID metadata headers are client-specific; use them only in clients that support custom WebSocket handshake headers.
+
+### Client-independent device metadata protocol
+
+The Worker accepts these optional WebSocket handshake headers from any VLESS-over-WebSocket client that supports custom headers:
+
+| Header | Meaning |
+|---|---|
+| `X-HWID`, `X-Device-Fingerprint`, or `X-Device-ID` | Stable, random per-installation device identifier (at least 8 characters) |
+| `X-Device-Model` or `X-Device-Name` | Device model/name |
+| `X-Device-OS` or `X-OS` | Operating system and version |
+| `X-Client-Name` or `X-Client-Version` | VPN client name/version |
+
+The Worker hashes the supplied stable identifier with SHA-256 before storing it. It records first seen, last seen, model, OS, client, and the connecting IP. Reconnecting with the same identifier updates last seen rather than creating another device. Device bans are checked before admitting the VLESS session, immediately disconnect matching active sessions, and are stored separately from the registered-device list. Clearing the device list does **not** clear bans. Peak registered-device count is retained as a high-water mark.
+
+**Compatibility and honest identification:** Standard VLESS does not define a hardware-ID or device-metadata field. Clients that cannot send custom WebSocket headers still connect normally and remain subject to the simultaneous connection limit, but are not individually registered, HWID-limited, or individually bannable. The Worker does not fabricate a hardware ID from an IP address or User-Agent. A client must send a stable random installation ID to participate in persistent device tracking. These headers are client-provided identifiers, not cryptographically verified hardware identities; a modified client can spoof them.
+
+The dashboard provides per-account HWID limits and a device registry where administrators can inspect devices, ban/unban fingerprints, and clear registrations while preserving bans. The authenticated API also exposes `GET /api/devices?uuid=<UUID>`, `POST /api/devices/ban`, `POST /api/devices/unban`, and `DELETE /api/devices?uuid=<UUID>`.
+
+The Rust engine, VLESS UUID authentication, WebSocket endpoint, TCP/UDP handling, resource settings, and 15-minute inactivity timeout remain unchanged. The Worker continues forwarding the original VLESS request unchanged. This feature branch must pass CI/build and live tests with representative clients before production deployment.
