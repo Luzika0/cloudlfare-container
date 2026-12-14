@@ -51,6 +51,15 @@ diff --git a/src/main.rs b/src/main.rs
          log_incorrect_credential(server.protocol, server.transport_mode, &peer_addr);
          return Err(anyhow!("Incorrect VLESS UUID"));
      }
+@@ -692,7 +694,7 @@
+             return Err(anyhow!("VLESS Vision does not support native UDP"));
+         }
+         stream.write_all(&request.response_header()).await?;
++        let mut stream = vision::VisionStream::new(stream, request.user_id, request.payload);
+-        let mut stream = vision::VisionStream::new(stream, user_id, request.payload);
+         return match request.command {
+             vless::Command::Tcp if is_packetaddr(&request.addr, packetaddr::STREAM_MAGIC) => {
+                 packetaddr::handle_stream(stream, Bytes::new(), peer_addr).await
 @@ -833,10 +835,11 @@
          Ok(request) => request,
          Err(error) => return finish_grpc_stream(&mut stream, Err(error), &peer_addr).await,
