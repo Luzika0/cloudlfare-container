@@ -64,7 +64,7 @@ After the installer finishes, open the admin URL it prints. Enter the one-time s
 - Set simultaneous connection limits (1–100) and registered HWID limits (0 = unlimited).
 - Enable, disable, rename, and delete accounts.
 - View current WebSocket sessions and disconnect all sessions for an account.
-- Register device fingerprints when the client sends an `X-HWID`, `X-Device-Fingerprint`, or `X-Device-ID` WebSocket handshake header.
+- Register device fingerprints when the client sends an `X-HWID`, `X-Device-Fingerprint`, or `X-Device-ID` WebSocket handshake header (with optional `X-Device-Model`/`X-Device-Name`, `X-Device-OS`/`X-OS`, and client-name/version metadata).
 - Inspect device metadata, ban/unban fingerprints, and clear registrations while retaining bans.
 - Generate VLESS links and QR codes.
 
