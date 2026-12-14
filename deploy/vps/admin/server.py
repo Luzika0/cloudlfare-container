@@ -31,9 +31,36 @@ with db() as con:
     con.executescript("""
       PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS admin(id INTEGER PRIMARY KEY CHECK(id=1), salt TEXT NOT NULL, password_hash TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS accounts(uuid TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS accounts(
+        uuid TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL, device_limit INTEGER NOT NULL DEFAULT 1,
+        hwid_limit INTEGER NOT NULL DEFAULT 0, peak_devices INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS devices(
+        uuid TEXT NOT NULL, fingerprint TEXT NOT NULL, model TEXT NOT NULL, os TEXT NOT NULL,
+        client TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, last_ip TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(uuid,fingerprint)
+      );
+      CREATE TABLE IF NOT EXISTS device_bans(
+        uuid TEXT NOT NULL, fingerprint TEXT NOT NULL, reason TEXT NOT NULL, banned_at TEXT NOT NULL,
+        PRIMARY KEY(uuid,fingerprint)
+      );
+      CREATE TABLE IF NOT EXISTS active_sessions(
+        session_id TEXT PRIMARY KEY, uuid TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', connected_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS disconnect_requests(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
     """)
+    account_columns = {row[1] for row in con.execute("PRAGMA table_info(accounts)")}
+    for column, definition in (
+        ("device_limit", "INTEGER NOT NULL DEFAULT 1"),
+        ("hwid_limit", "INTEGER NOT NULL DEFAULT 0"),
+        ("peak_devices", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if column not in account_columns:
+            con.execute("ALTER TABLE accounts ADD COLUMN %s %s" % (column, definition))
     bootstrap = os.environ.get("BOOTSTRAP_UUID", "").lower()
     if UUID_RE.fullmatch(bootstrap) and con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is None and con.execute("SELECT 1 FROM admin WHERE id=1").fetchone() is None:
         import datetime
@@ -121,11 +148,24 @@ class Handler(BaseHTTPRequestHandler):
         if not self.auth(): send_json(self, 401, {"error":"Unauthorized"}); return
         if path == "/api/accounts":
             with db() as con:
-                rows = con.execute("SELECT uuid,name,enabled,created_at FROM accounts ORDER BY created_at").fetchall()
-            send_json(self, 200, {"accounts":[{"uuid":r["uuid"],"name":r["name"],"enabled":bool(r["enabled"]),"createdAt":r["created_at"]} for r in rows], "online":None})
+                rows = con.execute("SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices FROM accounts ORDER BY created_at").fetchall()
+                online = [dict(r) for r in con.execute("SELECT uuid,connected_at AS connectedAt,fingerprint FROM active_sessions")]
+            send_json(self, 200, {"accounts":[{"uuid":r["uuid"],"name":r["name"],"enabled":bool(r["enabled"]),"createdAt":r["created_at"],"deviceLimit":r["device_limit"],"hwidLimit":r["hwid_limit"],"peakDevices":r["peak_devices"]} for r in rows], "online":online})
             return
         if path == "/api/settings":
             send_json(self, 200, {"domain":DOMAIN,"vpnAddress":VPN_ADDRESS,"addressHost":VPN_ADDRESS or DOMAIN,"sniHost":DOMAIN,"wsHost":DOMAIN,"port":443,"transport":"ws","path":"/ws"}); return
+        if path == "/api/devices":
+            account_uuid = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("uuid", [""])[0].lower()
+            if not UUID_RE.fullmatch(account_uuid):
+                send_json(self,400,{"error":"Invalid UUID"}); return
+            with db() as con:
+                account = con.execute("SELECT hwid_limit,peak_devices FROM accounts WHERE uuid=?",(account_uuid,)).fetchone()
+                if not account: send_json(self,404,{"error":"Account not found"}); return
+                devices = [dict(r) for r in con.execute("SELECT fingerprint,model,os,client,first_seen AS firstSeen,last_seen AS lastSeen,last_ip AS lastIp FROM devices WHERE uuid=? ORDER BY last_seen DESC",(account_uuid,))]
+                bans = [dict(r) for r in con.execute("SELECT fingerprint,reason,banned_at AS bannedAt FROM device_bans WHERE uuid=?",(account_uuid,))]
+                online = {r["fingerprint"] for r in con.execute("SELECT fingerprint FROM active_sessions WHERE uuid=?",(account_uuid,))}
+            for device in devices: device["online"] = device["fingerprint"] in online
+            send_json(self,200,{"devices":devices,"bans":bans,"peakDevices":account["peak_devices"],"hwidLimit":account["hwid_limit"]}); return
         send_json(self, 404, {"error":"Not found"})
 
     def do_POST(self):
@@ -179,17 +219,47 @@ class Handler(BaseHTTPRequestHandler):
             import uuid, datetime
             name = body.get("name","VPN user")
             requested = str(body.get("uuid") or uuid.uuid4()).lower()
-            if not UUID_RE.fullmatch(requested) or not isinstance(name,str) or len(name.strip()) > 64:
-                send_json(self, 400, {"error":"Invalid UUID or account name"}); return
+            device_limit = body.get("deviceLimit", 1)
+            hwid_limit = body.get("hwidLimit", 0)
+            if (not UUID_RE.fullmatch(requested) or not isinstance(name,str) or len(name.strip()) > 64
+                or not isinstance(device_limit,int) or isinstance(device_limit,bool) or not 1 <= device_limit <= 100
+                or not isinstance(hwid_limit,int) or isinstance(hwid_limit,bool) or not 0 <= hwid_limit <= 1000):
+                send_json(self, 400, {"error":"Invalid UUID/name or limits (connections 1–100; HWID 0–1000)"}); return
             with db() as con:
                 try:
-                    con.execute("INSERT INTO accounts(uuid,name,enabled,created_at) VALUES(?,?,1,?)",
-                        (requested,name.strip() or "VPN user",datetime.datetime.now(datetime.timezone.utc).isoformat()))
+                    con.execute("INSERT INTO accounts(uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices) VALUES(?,?,1,?,?,?,0)",
+                        (requested,name.strip() or "VPN user",datetime.datetime.now(datetime.timezone.utc).isoformat(),device_limit,hwid_limit))
                 except sqlite3.IntegrityError:
                     send_json(self, 409, {"error":"UUID already exists"}); return
             try: sync_uuids(); restart_vpn()
             except Exception as e: send_json(self, 503, {"error":str(e),"saved":True}); return
-            send_json(self, 201, {"account":{"uuid":requested,"name":name.strip() or "VPN user","enabled":True}}); return
+            send_json(self, 201, {"account":{"uuid":requested,"name":name.strip() or "VPN user","enabled":True,"deviceLimit":device_limit,"hwidLimit":hwid_limit,"peakDevices":0}}); return
+        if path == "/api/devices/ban" or path == "/api/devices/unban":
+            account_uuid = str(body.get("uuid","")).lower()
+            fingerprint = str(body.get("fingerprint","")).lower()
+            if not UUID_RE.fullmatch(account_uuid) or not re.fullmatch(r"[a-f0-9]{64}",fingerprint):
+                send_json(self,400,{"error":"Invalid UUID or device fingerprint"}); return
+            with db() as con:
+                if not con.execute("SELECT 1 FROM accounts WHERE uuid=?",(account_uuid,)).fetchone():
+                    send_json(self,404,{"error":"Account not found"}); return
+                if path.endswith("/ban"):
+                    import datetime
+                    stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                    con.execute("INSERT OR REPLACE INTO device_bans(uuid,fingerprint,reason,banned_at) VALUES(?,?,?,?)",
+                        (account_uuid,fingerprint,str(body.get("reason") or "Blocked by administrator")[:160],stamp))
+                    con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",(account_uuid,fingerprint,stamp))
+                else:
+                    con.execute("DELETE FROM device_bans WHERE uuid=? AND fingerprint=?",(account_uuid,fingerprint))
+            send_json(self,200,{"ok":True}); return
+        if path == "/api/disconnect":
+            account_uuid = str(body.get("uuid","")).lower()
+            if not UUID_RE.fullmatch(account_uuid):
+                send_json(self,400,{"error":"Invalid UUID"}); return
+            import datetime
+            with db() as con:
+                con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
+                    (account_uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat()))
+            send_json(self,200,{"ok":True}); return
         if path == "/api/logout":
             token = self.headers.get("Authorization","").removeprefix("Bearer ")
             with db() as con: con.execute("DELETE FROM sessions WHERE token_hash=?",(hashlib.sha256(token.encode()).hexdigest(),))
@@ -211,23 +281,40 @@ class Handler(BaseHTTPRequestHandler):
                 send_json(self,400,{"error":"enabled must be boolean"}); return
             if "name" in body and (not isinstance(body["name"],str) or len(body["name"].strip())>64):
                 send_json(self,400,{"error":"Invalid account name"}); return
+            if "deviceLimit" in body and (not isinstance(body["deviceLimit"],int) or isinstance(body["deviceLimit"],bool) or not 1<=body["deviceLimit"]<=100):
+                send_json(self,400,{"error":"Connection limit must be an integer from 1 to 100"}); return
+            if "hwidLimit" in body and (not isinstance(body["hwidLimit"],int) or isinstance(body["hwidLimit"],bool) or not 0<=body["hwidLimit"]<=1000):
+                send_json(self,400,{"error":"HWID limit must be an integer from 0 to 1000"}); return
             if "enabled" in body: con.execute("UPDATE accounts SET enabled=? WHERE uuid=?",(int(body["enabled"]),uuid))
             if "name" in body: con.execute("UPDATE accounts SET name=? WHERE uuid=?",(body["name"].strip(),uuid))
-            updated = con.execute("SELECT uuid,name,enabled,created_at FROM accounts WHERE uuid=?",(uuid,)).fetchone()
+            if "deviceLimit" in body: con.execute("UPDATE accounts SET device_limit=? WHERE uuid=?",(body["deviceLimit"],uuid))
+            if "hwidLimit" in body: con.execute("UPDATE accounts SET hwid_limit=? WHERE uuid=?",(body["hwidLimit"],uuid))
+            if body.get("enabled") is False:
+                import datetime
+                con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
+                    (uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat()))
+            updated = con.execute("SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices FROM accounts WHERE uuid=?",(uuid,)).fetchone()
         try: sync_uuids(); restart_vpn()
         except Exception as e: send_json(self,503,{"error":str(e),"saved":True}); return
-        send_json(self,200,{"account":{"uuid":updated["uuid"],"name":updated["name"],"enabled":bool(updated["enabled"]),"createdAt":updated["created_at"]}})
+        send_json(self,200,{"account":{"uuid":updated["uuid"],"name":updated["name"],"enabled":bool(updated["enabled"]),"createdAt":updated["created_at"],"deviceLimit":updated["device_limit"],"hwidLimit":updated["hwid_limit"],"peakDevices":updated["peak_devices"]}})
 
     def do_DELETE(self):
         path = urllib.parse.urlsplit(self.path).path
         if not self.auth(): send_json(self,401,{"error":"Unauthorized"}); return
         match = re.fullmatch(r"/api/accounts/([0-9a-f-]+)",path,re.I)
         if not match: send_json(self,404,{"error":"Not found"}); return
+        import datetime
         with db() as con:
-            cur = con.execute("DELETE FROM accounts WHERE uuid=?",(match.group(1).lower(),))
+            account_uuid = match.group(1).lower()
+            cur = con.execute("DELETE FROM accounts WHERE uuid=?",(account_uuid,))
             if not cur.rowcount: send_json(self,404,{"error":"Account not found"}); return
+            con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
+                (account_uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat()))
         try: sync_uuids(); restart_vpn()
         except Exception as e: send_json(self,503,{"error":str(e),"saved":True}); return
         send_json(self,200,{"ok":True})
 
-ThreadingHTTPServer(("0.0.0.0",8081),Handler).serve_forever()
+if __name__ == "__main__":
+    import subprocess
+    subprocess.Popen(["python", "/app/gateway.py"])
+    ThreadingHTTPServer(("0.0.0.0",8081),Handler).serve_forever()
