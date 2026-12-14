@@ -179,14 +179,21 @@ export class MyContainer extends DurableObject<Bindings> {
       const accounts = await this.getAccounts();
       return json({ accounts: Object.values(accounts), online: Array.from(this.sessions.values()).map((s) => ({ uuid: s.uuid, hwid: s.hwid, connectedAt: s.connectedAt })) });
     }
-    if (url.pathname === "/api/disconnect" && request.method === "POST") {\n      const body = (await request.json().catch(() => ({}))) as { uuid?: string };\n      if (!body.uuid || !UUID_RE.test(body.uuid)) return json({ error: "Invalid UUID" }, 400);\n      this.disconnect(body.uuid.toLowerCase());\n      return json({ ok: true });\n    }\n    if (url.pathname === "/api/accounts" && request.method === "POST") {
+    if (url.pathname === "/api/disconnect" && request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as { uuid?: string };
+      if (typeof body.uuid !== "string" || !UUID_RE.test(body.uuid)) return json({ error: "Invalid UUID" }, 400);
+      this.disconnect(body.uuid.toLowerCase());
+      return json({ ok: true });
+    }
+    if (url.pathname === "/api/accounts" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as { uuid?: string; hwid?: string; name?: string };
-      const uuid = body.uuid?.trim().toLowerCase() ?? "";
-      const hwid = body.hwid?.trim() ?? "";
+      const uuid = typeof body.uuid === "string" ? body.uuid.trim().toLowerCase() : "";
+      const hwid = typeof body.hwid === "string" ? body.hwid.trim() : "";
       if (!UUID_RE.test(uuid) || !hwid || hwid.length > 128) return json({ error: "Provide a valid UUID and HWID (1-128 characters)" }, 400);
       const accounts = await this.getAccounts();
       if (accounts[uuid]) return json({ error: "UUID already exists" }, 409);
-      accounts[uuid] = { uuid, hwid, name: (typeof body.name === "string" ? body.name.trim() : "") .slice(0, 64) || "VPN user", enabled: true, createdAt: new Date().toISOString() };
+      const name = typeof body.name === "string" ? body.name.trim().slice(0, 64) : "";
+      accounts[uuid] = { uuid, hwid, name: name || "VPN user", enabled: true, createdAt: new Date().toISOString() };
       await this.saveAccounts(accounts);
       return json({ account: accounts[uuid] }, 201);
     }
@@ -198,13 +205,22 @@ export class MyContainer extends DurableObject<Bindings> {
       if (!account) return json({ error: "Account not found" }, 404);
       if (request.method === "PATCH") {
         const body = (await request.json().catch(() => ({}))) as { hwid?: string; name?: string; enabled?: boolean };
+        let hwidChanged = false;
         if (body.hwid !== undefined) {
+          if (typeof body.hwid !== "string") return json({ error: "Invalid HWID" }, 400);
           const hwid = body.hwid.trim();
           if (!hwid || hwid.length > 128) return json({ error: "Invalid HWID" }, 400);
+          hwidChanged = account.hwid !== hwid;
           account.hwid = hwid;
         }
-        if (body.name !== undefined) account.name = body.name.trim().slice(0, 64);
-        if (body.enabled !== undefined) account.enabled = Boolean(body.enabled);
+        if (body.name !== undefined) {
+          if (typeof body.name !== "string") return json({ error: "Invalid account name" }, 400);
+          account.name = body.name.trim().slice(0, 64);
+        }
+        if (body.enabled !== undefined) {
+          if (typeof body.enabled !== "boolean") return json({ error: "enabled must be boolean" }, 400);
+          account.enabled = body.enabled;
+        }
         accounts[uuid] = account;
         await this.saveAccounts(accounts);
         if (!account.enabled || hwidChanged) this.disconnect(uuid);
