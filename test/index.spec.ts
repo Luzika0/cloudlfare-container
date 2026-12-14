@@ -159,31 +159,53 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 			enableInternet: true,
 			env: {
 				VLESS_UUIDS: "de305d54-75b4-431b-adb2-eb6b9e546014",
+        PNCAM_SERVER_MAX_CONNECTIONS: "512",
+        PNCAM_SERVER_MAX_TLS_HANDSHAKES: "32",
+        PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: "48",
+        PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "25",
 			},
 		});
 		expect(container.setInactivityTimeout).toHaveBeenCalledWith(900_000);
 		expect(container.getTcpPort).toHaveBeenCalledWith(8080);
 	});
 
-	it("uses custom Cloudflare Worker resource variables for the next container start", async () => {
+	it("uses custom Cloudflare Worker resource and Rust server variables for the next container start", async () => {
 		const { object, container } = createContainer(false, true, {
 			PNCAM_CONTAINER_VCPU: "0.5",
 			PNCAM_CONTAINER_MEMORY_MIB: "2048",
 			PNCAM_CONTAINER_DISK_MB: "6000",
+      PNCAM_SERVER_MAX_CONNECTIONS: "1024",
+      PNCAM_SERVER_MAX_TLS_HANDSHAKES: "64",
+      PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: "80",
+      PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "30",
 		});
 		await object.fetch(wsRequest());
 		expect(container.start).toHaveBeenCalledWith(expect.objectContaining({
 			instance: { vcpu: 0.5, memoryMib: 2048, diskMb: 6000 },
+      env: {
+        VLESS_UUIDS: "de305d54-75b4-431b-adb2-eb6b9e546014",
+        PNCAM_SERVER_MAX_CONNECTIONS: "1024",
+        PNCAM_SERVER_MAX_TLS_HANDSHAKES: "64",
+        PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: "80",
+        PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "30",
+      },
 		}));
 	});
 
-	it("rejects out-of-range Cloudflare Worker resource variables", async () => {
+	it("rejects out-of-range Cloudflare Worker resource and server variables", async () => {
 		const { object, container } = createContainer(false, true, {
 			PNCAM_CONTAINER_MEMORY_MIB: "128",
 		});
 		await expect(object.fetch(wsRequest())).rejects.toThrow("PNCAM_CONTAINER_MEMORY_MIB");
 		expect(container.start).not.toHaveBeenCalled();
 	});
+
+
+  it("rejects invalid Rust server tuning variables", async () => {
+    const { object, container } = createContainer(false, true, { PNCAM_SERVER_MAX_CONNECTIONS: "0" });
+    await expect(object.fetch(wsRequest())).rejects.toThrow("PNCAM_SERVER_MAX_CONNECTIONS");
+    expect(container.start).not.toHaveBeenCalled();
+  });
 
 
 	it("restarts Rust with the complete enabled UUID list after account creation", async () => {
