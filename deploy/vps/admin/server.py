@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATA = os.environ.get("DATA_DIR", "/data")
 DB = os.path.join(DATA, "pncam.sqlite3")
-UUID_FILE = os.path.join(DATA, "vless-uuids")
+UUID_FILE = os.environ.get("VLESS_UUID_FILE", os.path.join(DATA, "vless-uuids"))
 DOMAIN = os.environ.get("DOMAIN", "")
 DOCKER_HOST = os.environ.get("DOCKER_HOST", "docker-proxy:2375")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
