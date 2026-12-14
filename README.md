@@ -81,7 +81,7 @@ The PN-CAM dashboard is available at `/admin`. Configure the Worker secret befor
 npx wrangler secret put PNCAM_ADMIN_PASSWORD
 ```
 
-Keep the existing `VLESS_UUID` Worker secret: it remains the internal VLESS identity used by the Rust engine. Create user UUIDs and assign one HWID per account in the dashboard. Clients must send the assigned value in the WebSocket handshake header `X-HWID`; the edge validates the account UUID from the first VLESS request and validates that header before rewriting the request UUID to the internal runtime UUID.
+The dashboard administrator login and account creation use only `PNCAM_ADMIN_PASSWORD`; they do not require `VLESS_UUID`. The dashboard generates a separate client UUID and a cryptographically random 256-bit HWID key for each new account, or accepts manually supplied values. Clients must send the assigned HWID key in the WebSocket handshake header `X-HWID`; the edge validates the account UUID from the first VLESS request and validates that header before rewriting the request UUID to the internal runtime UUID. The `VLESS_UUID` Worker secret is still required only when a real VPN WebSocket connection starts the Rust engine, because it remains the engine's internal VLESS identity.
 
 This implementation preserves the Rust container, VLESS WebSocket endpoint, TCP/UDP protocol handling, 1 vCPU, 1000 MiB RAM, 4000 MB disk, and 15-minute inactivity timeout.
 
