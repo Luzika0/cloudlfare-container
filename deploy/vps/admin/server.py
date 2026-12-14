@@ -61,7 +61,7 @@ def restart_vpn():
     host, port = DOCKER_HOST.removeprefix("tcp://").split(":", 1)
     conn = http.client.HTTPConnection(host, int(port), timeout=8)
     try:
-        conn.request("POST", "/v1.41/containers/pncam-vless/restart?t=10")
+        conn.request("POST", "/v1.44/containers/pncam-vless/restart?t=10")
         response = conn.getresponse()
         detail = response.read(1024).decode("utf-8", "replace")
         if response.status not in (204, 304):
@@ -150,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
             sync_uuids()
             send_json(self, 201, {"ok":True}); return
         if path == "/api/login":
-            ip = self.client_address[0]
+            ip = self.headers.get("X-Forwarded-For", "").split(",", 1)[0].strip() or self.client_address[0]
             now = int(time.time())
             attempt = LOGIN_FAILURES.get(ip)
             if attempt and attempt.get("blocked_until", 0) > now:
