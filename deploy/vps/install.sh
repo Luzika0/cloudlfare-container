@@ -73,9 +73,10 @@ except Exception as e:
 PY
 )" || fail "Could not retrieve Cloudflare zones. Check token permissions."
 
-printf '\nAvailable Cloudflare zones:\n'
-printf '%s\n' "$ZONE_DATA" | awk -F '|' '{ print NR ") " $2 }'
-printf 'Choose zone number: '
+printf '\n'
+printf '%s\n' 'Available Cloudflare zones:'
+printf '%s\n' "$ZONE_DATA" | awk -F '|' '{ printf "%d) %s\n", NR, $2 }'
+printf '%s' 'Choose zone number: '
 IFS= read -r ZONE_CHOICE
 case "$ZONE_CHOICE" in ''|*[!0-9]*) fail "Enter a valid zone number." ;; esac
 SELECTED_ZONE="$(printf '%s\n' "$ZONE_DATA" | sed -n "${ZONE_CHOICE}p")"
@@ -83,6 +84,7 @@ ZONE_ID="${SELECTED_ZONE%%|*}"
 ZONE_NAME="${SELECTED_ZONE#*|}"
 [ -n "$ZONE_ID" ] && [ -n "$ZONE_NAME" ] || fail "Invalid zone selection."
 
+printf '\n'
 printf 'VPN hostname (e.g. vpn.%s, or @ for root): ' "$ZONE_NAME"
 IFS= read -r VPN_HOST
 [ -n "$VPN_HOST" ] || fail "VPN hostname is required."
