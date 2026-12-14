@@ -4,7 +4,7 @@ WORKDIR /app
 COPY server.py index.html ./
 RUN addgroup -S app && adduser -S -G app app \
     && mkdir -p /data /data-vpn \
-    && chown -R app:app /app /data
+    && chown -R app:app /app /data /data-vpn
 USER app
 EXPOSE 8081
 CMD ["python", "/app/server.py"]
