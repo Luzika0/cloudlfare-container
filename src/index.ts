@@ -192,9 +192,15 @@ export class MyContainer extends DurableObject<Bindings> {
     }
     if (url.pathname === "/api/accounts" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as { uuid?: string; hwid?: string; name?: string };
-      const uuid = typeof body.uuid === "string" ? body.uuid.trim().toLowerCase() : "";
-      const hwid = typeof body.hwid === "string" ? body.hwid.trim() : "";
-      if (!UUID_RE.test(uuid) || !hwid || hwid.length > 128) return json({ error: "Provide a valid UUID and HWID (1-128 characters)" }, 400);
+      // Account creation is independent of the Rust engine's internal VLESS_UUID.
+      // Generate a client UUID and per-device bearer key when the admin leaves
+      // either field blank. The HWID key is a client-supplied identifier, not
+      // hardware attestation.
+      const requestedUuid = typeof body.uuid === "string" ? body.uuid.trim().toLowerCase() : "";
+      const uuid = requestedUuid || crypto.randomUUID().toLowerCase();
+      const requestedHwid = typeof body.hwid === "string" ? body.hwid.trim() : "";
+      const hwid = requestedHwid || Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+      if (!UUID_RE.test(uuid) || hwid.length > 128) return json({ error: "Provide a valid UUID and an HWID key up to 128 characters" }, 400);
       const accounts = await this.getAccounts();
       if (accounts[uuid]) return json({ error: "UUID already exists" }, 409);
       const name = typeof body.name === "string" ? body.name.trim().slice(0, 64) : "";
