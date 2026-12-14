@@ -57,9 +57,48 @@ printf '\n'
 [ -n "$CF_API_TOKEN" ] || fail "Cloudflare API token is required."
 export CF_API_TOKEN
 
+ZONE_DATA="$(python3 - <<'PY'
+import json, os, sys, urllib.request, urllib.error
+req=urllib.request.Request("https://api.cloudflare.com/client/v4/zones?per_page=50&status=active",
+    headers={"Authorization":"Bearer "+os.environ["CF_API_TOKEN"],"Accept":"application/json"})
+try:
+    with urllib.request.urlopen(req,timeout=25) as r: data=json.loads(r.read())
+    if not data.get("success"): raise RuntimeError(json.dumps(data.get("errors",[])))
+    zones=data.get("result",[])
+    if not zones: raise RuntimeError("No active Cloudflare zones found for this API token.")
+    for z in zones: print(z["id"]+"\\t"+z["name"])
+except Exception as e:
+    print("Cloudflare zone lookup failed: "+str(e),file=sys.stderr)
+    sys.exit(1)
+PY
+)" || fail "Could not retrieve Cloudflare zones. Check token permissions."
+
+printf '\\nAvailable Cloudflare zones:\\n'
+printf '%s\\n' "$ZONE_DATA" | awk -F '\\t' '{ print NR ") " $2 }'
+printf 'Choose zone number: '
+IFS= read -r ZONE_CHOICE
+case "$ZONE_CHOICE" in ''|*[!0-9]*) fail "Enter a valid zone number." ;; esac
+ZONE_ID="$(printf '%s\\n' "$ZONE_DATA" | sed -n "${ZONE_CHOICE}p" | cut -f1)"
+ZONE_NAME="$(printf '%s\\n' "$ZONE_DATA" | sed -n "${ZONE_CHOICE}p" | cut -f2)"
+[ -n "$ZONE_ID" ] && [ -n "$ZONE_NAME" ] || fail "Invalid zone selection."
+
+printf 'VPN hostname (e.g. vpn.%s, or @ for root): ' "$ZONE_NAME"
+IFS= read -r VPN_HOST
+[ -n "$VPN_HOST" ] || fail "VPN hostname is required."
+export CF_ZONE_ID="$ZONE_ID" CF_ZONE_NAME="$ZONE_NAME" CF_VPN_HOST="$VPN_HOST"
+
 DNS_RESULT="$(python3 - <<'PY'
-import json, os, re, sys, urllib.request, urllib.error, urllib.parse
+import json, os, re, sys, urllib.request, urllib.error, urllib.parse, ipaddress
 token=os.environ["CF_API_TOKEN"]
+zone_id=os.environ["CF_ZONE_ID"]
+suffix=os.environ["CF_ZONE_NAME"]
+host=os.environ["CF_VPN_HOST"].strip().lower().rstrip(".")
+if host=="@": host=suffix
+elif "." not in host: host=host+"."+suffix
+if host!=suffix and not host.endswith("."+suffix):
+    raise SystemExit("Hostname must be inside the selected Cloudflare zone "+suffix)
+if len(host)>253 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", p) for p in host.split(".")):
+    raise SystemExit("Invalid DNS hostname.")
 base="https://api.cloudflare.com/client/v4"
 def call(method,path,payload=None):
     data=None if payload is None else json.dumps(payload).encode()
@@ -68,65 +107,33 @@ def call(method,path,payload=None):
     try:
         with urllib.request.urlopen(req,timeout=25) as r: result=json.loads(r.read())
     except urllib.error.HTTPError as e:
-        detail=e.read().decode("utf-8","replace")
-        raise RuntimeError("Cloudflare API HTTP %s: %s"%(e.code,detail[:500]))
-    if not result.get("success"):
-        raise RuntimeError("Cloudflare API error: "+json.dumps(result.get("errors",[])))
+        raise RuntimeError("Cloudflare API HTTP %s: %s"%(e.code,e.read().decode("utf-8","replace")[:500]))
+    if not result.get("success"): raise RuntimeError("Cloudflare API error: "+json.dumps(result.get("errors",[])))
     return result
 try:
-    # The script is embedded in a shell heredoc, so Python stdin is not the
-    # terminal. Read interactive answers from /dev/tty instead.
-    try:
-        tty=open("/dev/tty","r+")
-    except OSError:
-        raise RuntimeError("Interactive terminal unavailable. Run the installer from an SSH terminal, not a pipe or background job.")
-    def ask(prompt):
-        tty.write(prompt)
-        tty.flush()
-        value=tty.readline()
-        if value == "":
-            raise RuntimeError("No input received from terminal.")
-        return value.strip()
-    zones=call("GET","/zones?per_page=50&status=active")["result"]
-    if not zones: raise RuntimeError("No active Cloudflare zones found for this API token.")
-    print("\nAvailable Cloudflare zones:",file=sys.stderr)
-    for i,z in enumerate(zones,1): print("%d) %s"%(i,z["name"]),file=sys.stderr)
-    while True:
-        choice=ask("Choose zone number: ")
-        if choice.isdigit() and 1<=int(choice)<=len(zones): break
-        print("Enter one of the listed numbers.",file=sys.stderr)
-    zone=zones[int(choice)-1]
-    suffix=zone["name"]
-    host=ask("VPN hostname (e.g. vpn.%s, or @ for root): "%suffix).lower().rstrip(".")
-    if host=="@": host=suffix
-    elif "." not in host: host=host+"."+suffix
-    if host!=suffix and not host.endswith("."+suffix):
-        raise RuntimeError("Hostname must be inside the selected Cloudflare zone "+suffix)
-    if len(host)>253 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", p) for p in host.split(".")):
-        raise RuntimeError("Invalid DNS hostname.")
     with urllib.request.urlopen("https://api.ipify.org",timeout=15) as r: ip=r.read().decode().strip()
-    import ipaddress
     ipaddress.IPv4Address(ip)
     query=urllib.parse.urlencode({"name":host,"per_page":100})
-    records=call("GET","/zones/%s/dns_records?%s"%(zone["id"],query))["result"]
+    records=call("GET","/zones/%s/dns_records?%s"%(zone_id,query))["result"]
     if any(item.get("type")=="CNAME" for item in records):
         raise RuntimeError("A CNAME record already exists for this hostname. Remove it or choose another hostname.")
     a_records=[item for item in records if item.get("type")=="A"]
     body={"type":"A","name":host,"content":ip,"ttl":1,"proxied":False}
     if a_records:
         for existing in a_records:
-            rec=call("PUT","/zones/%s/dns_records/%s"%(zone["id"],existing["id"]),body)["result"]
+            rec=call("PUT","/zones/%s/dns_records/%s"%(zone_id,existing["id"]),body)["result"]
         action="updated"
     else:
-        rec=call("POST","/zones/%s/dns_records"%zone["id"],body)["result"]
+        rec=call("POST","/zones/%s/dns_records"%zone_id,body)["result"]
         action="created"
     if rec.get("proxied") is not False: raise RuntimeError("Cloudflare did not confirm DNS-only mode.")
     print("%s|%s|%s"%(host,ip,action))
 except Exception as e:
-    print("Cloudflare setup failed: "+str(e),file=sys.stderr)
+    print("Cloudflare DNS update failed: "+str(e),file=sys.stderr)
     sys.exit(1)
 PY
-)" || fail "Cloudflare DNS configuration failed. Verify token permissions and try again."
+)" || fail "Cloudflare DNS configuration failed. Verify token permissions and hostname."
+unset CF_API_TOKEN CF_ZONE_ID CF_ZONE_NAME CF_VPN_HOST
 unset CF_API_TOKEN
 DOMAIN="$(printf '%s' "$DNS_RESULT" | cut -d'|' -f1)"
 VPS_IP="$(printf '%s' "$DNS_RESULT" | cut -d'|' -f2)"
