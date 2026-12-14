@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 
-: "${VLESS_UUID:?VLESS_UUID Worker secret is required}"
+: "${VLESS_UUIDS:?VLESS_UUIDS account allow-list is required}"
 
 umask 077
-sed "s|VLESS_UUID_PLACEHOLDER|${VLESS_UUID}|g" \
+sed "s|VLESS_UUIDS_PLACEHOLDER|${VLESS_UUIDS}|g" \
   /etc/trojan-rs/server.toml.template \
   > /tmp/trojan-rs.toml
 
