@@ -22,16 +22,16 @@ Use a standard VLESS profile:
 
 - Address: your Worker hostname
 - Port: `443`
-- UUID: the value stored in the `VLESS_UUID` Worker secret
+- UUID: an account UUID created in the PN-CAM dashboard
 - Encryption: `none`
 - Network: WebSocket
 - Path: `/ws`
 - TLS: enabled
 
-Set the UUID as a Worker secret:
+Create a VPN account at `/admin` and use its generated UUID in the client profile. The only required Worker secret is `PNCAM_ADMIN_PASSWORD`:
 
 ```powershell
-npx wrangler secret put VLESS_UUID
+npx wrangler secret put PNCAM_ADMIN_PASSWORD
 ```
 
 ## Xray-compatible client template
@@ -67,8 +67,8 @@ Measure cold and warm connection times separately. For each run, record client c
 
 ## Security
 
-- Keep `VLESS_UUID` in Worker secrets; never commit it.
-- Use a strong, unique UUID and rotate it if exposed.
+- Keep `PNCAM_ADMIN_PASSWORD` in Worker secrets; never commit it.
+- Use one dashboard-generated UUID per client/account and delete or disable it if exposed.
 - Do not expose container listener ports directly.
 - Keep the Trojan-RS upstream commit pinned and retain its license.
 
@@ -81,8 +81,10 @@ The PN-CAM dashboard is available at `/admin`. Configure the Worker secret befor
 npx wrangler secret put PNCAM_ADMIN_PASSWORD
 ```
 
-The dashboard administrator login and account creation use only `PNCAM_ADMIN_PASSWORD`; they do not require `VLESS_UUID`. Each account receives a client UUID and a numeric simultaneous Device Limit (default 1, configurable from 1 to 100). Every active WebSocket session consumes one slot. When a session closes, its slot is released; when the limit is reached, additional sessions for that UUID are rejected until a slot becomes free. The edge validates the account UUID from the first VLESS request before rewriting it to the internal runtime UUID. No assigned HWID key or `X-HWID` header is required. The `VLESS_UUID` Worker secret is still required only when a real VPN WebSocket connection starts the Rust engine, because it remains the engine's internal VLESS identity.
+The dashboard administrator login and account creation use only `PNCAM_ADMIN_PASSWORD`. No `VLESS_UUID` secret or shared runtime UUID is used. Each account receives a client UUID and a numeric simultaneous Device Limit (default 1, configurable from 1 to 100). The Worker checks that the UUID belongs to an enabled account and enforces the simultaneous session limit; the original VLESS request, including the exact client UUID, is forwarded unchanged. The patched Rust engine authenticates the client's UUID directly against the enabled account UUID allow-list. No UUID rewriting, assigned HWID key, or `X-HWID` header is used.
+
+The Rust engine receives the enabled UUID allow-list at startup. When the enabled account UUID set changes, the next incoming VPN connection triggers an engine restart so the new allow-list is applied; this will disconnect existing VPN sessions at that moment. Name and Device Limit edits do not require an engine restart. Disabling or deleting an account immediately blocks new sessions at the edge and disconnects its active sessions.
 
 This implementation preserves the Rust container, VLESS WebSocket endpoint, TCP/UDP protocol handling, 1 vCPU, 1000 MiB RAM, 4000 MB disk, and 15-minute inactivity timeout.
 
-**Session counting note:** Device Limit counts concurrent WebSocket sessions, not permanently registered devices. A slot is released when the WebSocket closes. The dashboard is not production-ready until the branch's CI/build and live connection tests pass.
+**Session counting note:** Device Limit counts concurrent WebSocket sessions, not permanently registered devices. A slot is released when the WebSocket closes. The feature branch must pass CI/build and live VLESS client tests before production deployment.
