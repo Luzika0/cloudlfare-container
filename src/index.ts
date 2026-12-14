@@ -7,6 +7,7 @@ const READINESS_ATTEMPTS = 60;
 const READINESS_INTERVAL_MS = 200;
 const UUID_FINGERPRINT_KEY = "vless-uuid-fingerprint";
 const ACCOUNTS_KEY = "pncam-accounts";
+const ADMIN_TOKEN_PREFIX = "pncam-admin-token:";
 
 interface Account {
   uuid: string;
@@ -46,7 +47,6 @@ export class MyContainer extends DurableObject<Bindings> {
   private ready = false;
   private sessions = new Map<string, LiveSession>();
   private sessionsBySocket = new WeakMap<WebSocket, LiveSession>();
-  private adminTokens = new Map<string, number>();
 
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
@@ -166,13 +166,18 @@ export class MyContainer extends DurableObject<Bindings> {
       const body = (await request.json().catch(() => ({}))) as { password?: string };
       if (body.password !== this.env.PNCAM_ADMIN_PASSWORD) return json({ error: "Invalid password" }, 401);
       const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
-      this.adminTokens.set(token, Date.now() + 8 * 60 * 60 * 1000);
+      const expiresAt = Date.now() + 8 * 60 * 60 * 1000;
+      await this.ctx.storage.put(`${ADMIN_TOKEN_PREFIX}${token}`, expiresAt);
       return json({ token, expiresIn: 28800 });
     }
     const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-    const expiry = this.adminTokens.get(token);
-    if (!token || !expiry || expiry < Date.now()) {
-      if (token) this.adminTokens.delete(token);
+    const expiry = token
+      ? await this.ctx.storage.get<number>(`${ADMIN_TOKEN_PREFIX}${token}`)
+      : undefined;
+    if (!token || typeof expiry !== "number" || expiry <= Date.now()) {
+      if (token && typeof expiry === "number") {
+        await this.ctx.storage.delete(`${ADMIN_TOKEN_PREFIX}${token}`);
+      }
       return json({ error: "Unauthorized" }, 401);
     }
     if (url.pathname === "/api/accounts" && request.method === "GET") {
@@ -234,7 +239,7 @@ export class MyContainer extends DurableObject<Bindings> {
       }
     }
     if (url.pathname === "/api/logout" && request.method === "POST") {
-      this.adminTokens.delete(token);
+      await this.ctx.storage.delete(`${ADMIN_TOKEN_PREFIX}${token}`);
       return json({ ok: true });
     }
     return json({ error: "Not found" }, 404);
