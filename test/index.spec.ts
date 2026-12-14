@@ -171,6 +171,13 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(container.setInactivityTimeout).toHaveBeenCalledOnce();
 	});
 
+	it("rejects WebSocket requests without an HWID before starting the container", async () => {
+		const { object, container } = createContainer();
+		const response = await object.fetch(new Request("https://example.com/ws", { headers: { Upgrade: "websocket" } }));
+		expect(response.status).toBe(401);
+		expect(container.start).not.toHaveBeenCalled();
+	});
+
 	it("rejects non-WebSocket requests before starting the container", async () => {
 		const { object, container } = createContainer();
 		const response = await object.fetch(new Request("https://example.com/ws"));
