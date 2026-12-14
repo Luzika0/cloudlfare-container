@@ -105,7 +105,18 @@ async def relay(client):
     request = client.request
     headers = request.headers
     first = await client.recv()
-    if not isinstance(first, bytes) or len(first) < 17 or first[0] != 0:
+    if not isinstance(first, bytes):
+        await client.close(code=1008, reason="Binary VLESS data required")
+        return
+    pending = bytearray(first)
+    while len(pending) < 17:
+        chunk = await client.recv()
+        if not isinstance(chunk, bytes):
+            await client.close(code=1008, reason="Invalid VLESS request")
+            return
+        pending.extend(chunk)
+    first = bytes(pending)
+    if first[0] != 0:
         await client.close(code=1008, reason="Invalid VLESS request")
         return
     client_uuid = str(uuid.UUID(bytes=first[1:17]))
