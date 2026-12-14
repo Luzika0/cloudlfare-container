@@ -21,7 +21,7 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-contain
 
 The installer installs Docker/Compose, asks for a Cloudflare API token, lists your active zones, and creates or updates a DNS-only (grey-cloud) A record for the VPS. It then downloads the deployment and starts all application services with Docker Compose.
 
-Use a Cloudflare API token with **Zone:Read** and **DNS:Edit** permissions. The token is used for DNS setup only and is not saved. Allow inbound TCP ports 80 and 443 in your VPS firewall.
+Use a Cloudflare API token with **Zone:Read**, **DNS:Read**, and **DNS:Edit** permissions. The token is used for DNS setup only and is not saved. Allow inbound TCP ports 80 and 443 in your VPS firewall.
 
 After installation, open the admin URL printed by the installer. Enter the one-time setup token shown in the terminal, then create your administrator password (at least 12 characters). The panel lets you create, enable, disable, and delete VLESS accounts and copy VLESS share links.
 
