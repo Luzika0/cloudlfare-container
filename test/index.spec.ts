@@ -215,7 +215,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 	});
 
 	it("retries connection failures and server errors but accepts an HTTP 4xx listener response", async () => {
-		vi.stubGlobal("scheduler", { wait: vi.fn().mockResolvedValue(undefined) });
+		vi.spyOn(MyContainer.prototype as any, "waitForReadinessRetry").mockResolvedValue(undefined);
 		const { object, readiness, forward } = createContainer();
 		readiness
 			.mockRejectedValueOnce(new Error("not listening"))
@@ -227,7 +227,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 	});
 
 	it("bounds readiness retries and lets a later request recover", async () => {
-		vi.stubGlobal("scheduler", { wait: vi.fn().mockResolvedValue(undefined) });
+		vi.spyOn(MyContainer.prototype as any, "waitForReadinessRetry").mockResolvedValue(undefined);
 		const { object, container, readiness, forward } = createContainer();
 		readiness.mockResolvedValue(new Response(null, { status: 503 }));
 		await expect(object.fetch(wsRequest())).rejects.toThrow("did not become ready");
@@ -237,7 +237,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		await object.fetch(wsRequest());
 		expect(container.start).toHaveBeenCalledOnce();
 		expect(forward).toHaveBeenCalledOnce();
-	}, 60_000);
+	});
 
 	it("preserves the WebSocket upgrade, path, query, and response", async () => {
 		const { object, forward } = createContainer(true);
