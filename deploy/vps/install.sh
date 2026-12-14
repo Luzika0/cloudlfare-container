@@ -141,6 +141,11 @@ if [ ! -f "$COMPOSE_DIR/.env" ]; then
 else
   if ! grep -q '^DOMAIN=' "$COMPOSE_DIR/.env"; then printf '\nDOMAIN=%s\n' "$DOMAIN" >> "$COMPOSE_DIR/.env"; fi
   sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN/" "$COMPOSE_DIR/.env"
+  if ! grep -q '^BOOTSTRAP_UUID=' "$COMPOSE_DIR/.env" || [ -z "$(sed -n 's/^BOOTSTRAP_UUID=//p' "$COMPOSE_DIR/.env")" ]; then
+    BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+    sed -i '/^BOOTSTRAP_UUID=/d' "$COMPOSE_DIR/.env"
+    printf 'BOOTSTRAP_UUID=%s\n' "$BOOTSTRAP_UUID" >> "$COMPOSE_DIR/.env"
+  fi
   if ! grep -q '^SETUP_TOKEN=' "$COMPOSE_DIR/.env" || [ -z "$(sed -n 's/^SETUP_TOKEN=//p' "$COMPOSE_DIR/.env")" ]; then
     SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
     sed -i '/^SETUP_TOKEN=/d' "$COMPOSE_DIR/.env"
