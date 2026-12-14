@@ -45,6 +45,9 @@ function createContainer(running = false) {
 					rejectExit = reject;
 				}),
 		),
+		destroy: vi.fn(async () => {
+			container.running = false;
+		}),
 		getTcpPort: vi.fn((port: number) => {
 			expect(port).toBe(8080);
 			return {
@@ -54,13 +57,14 @@ function createContainer(running = false) {
 			};
 		}),
 	};
+	let storedFingerprint: string | undefined = running
+		? "6650ecac9fc1d561b52aab17a099489c9a696f264cefcc8e7e32410aadb97258"
+		: undefined;
 	const storage = {
-		get: vi.fn(async () =>
-			running
-				? "6650ecac9fc1d561b52aab17a099489c9a696f264cefcc8e7e32410aadb97258"
-				: undefined,
-		),
-		put: vi.fn(async () => undefined),
+		get: vi.fn(async () => storedFingerprint),
+		put: vi.fn(async (_key: string, value: string) => {
+			storedFingerprint = value;
+		}),
 	};
 	const waitUntil = vi.fn();
 	const object: MyContainer = Object.create(MyContainer.prototype);
