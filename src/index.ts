@@ -268,6 +268,14 @@ export class MyContainer extends DurableObject<Bindings> {
     return json({ error: "Not found" }, 404);
   }
 
+  private disconnectAll(reason: string): void {
+    for (const session of this.sessions.values()) {
+      this.sessions.delete(session.id);
+      try { session.client.close(1012, reason); } catch {}
+      try { session.upstream.close(1012, reason); } catch {}
+    }
+  }
+
   private disconnect(uuid: string): void {
     for (const session of this.sessions.values()) {
       if (session.uuid !== uuid) continue;
@@ -286,6 +294,7 @@ export class MyContainer extends DurableObject<Bindings> {
     const fingerprint = await this.uuidFingerprint(enabledUuids.join(","));
     const previousFingerprint = await this.ctx.storage.get<string>(UUIDS_FINGERPRINT_KEY);
     if (container.running && previousFingerprint !== fingerprint) {
+      this.disconnectAll("account UUID list changed");
       await container.destroy("VLESS account UUID list changed");
       if (this.monitoring) await this.monitoring.catch(() => undefined);
       this.ready = false;
