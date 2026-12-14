@@ -155,7 +155,8 @@ it("routes admin API requests from the Worker to the Durable Object", async () =
   expect(fetch).toHaveBeenCalledOnce();
   expect(response.status).toBe(200);
 });
-\ndescribe("Container lifecycle and WebSocket forwarding", () => {
+
+describe("Container lifecycle and WebSocket forwarding", () => {
 	it("starts the image with the enabled account UUID allow-list", async () => {
 		const { object, container } = createContainer();
 		await object.fetch(wsRequest());
