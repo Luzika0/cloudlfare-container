@@ -77,7 +77,7 @@ function createContainer(running = false, seedAccount = true, resourceEnv: Recor
 	});
 	Object.defineProperty(object, "env", {
 		configurable: true,
-		value: { PNCAM_ADMIN_PASSWORD: "test-admin-password" },
+		value: { PNCAM_ADMIN_PASSWORD: "test-admin-password", ...resourceEnv },
 	});
 	return {
 		object,
@@ -253,7 +253,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
     const { object, container } = createContainer(false, false);
     Object.defineProperty(object, "env", {
       configurable: true,
-      value: { PNCAM_ADMIN_PASSWORD: "test-admin-password", ...resourceEnv },
+      value: { PNCAM_ADMIN_PASSWORD: "test-admin-password" },
     });
     const login = await object.fetch(new Request("https://example.com/api/login", {
       method: "POST",
