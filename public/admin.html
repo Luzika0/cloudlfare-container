@@ -1,7 +1,47 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PN-CAM Control Panel</title>
 <style>
-:root{--bg:#FFFCFC;--mint:#2AE8C6;--ink:#172421;--muted:#71817d;--line:#e8efed}*{box-sizing:border-box}body{margin:0;background:var(--bg);font:14px/1.5 Inter,system-ui;color:var(--ink)}.wrap{max-width:1100px;margin:auto;padding:32px 20px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:25px}.brand{font-size:22px;font-weight:850}.brand span{color:#13b99b}.sub,.muted{color:var(--muted);font-size:12px}.card{background:#fff;border:1px solid var(--line);border-radius:15px;padding:20px;box-shadow:0 8px 28px #1232}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px 0}.stat{font-size:27px;font-weight:800}.label{font-size:11px;color:var(--muted);letter-spacing:.06em}.row{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.field{flex:1;min-width:150px}label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}input{width:100%;padding:11px;border:1px solid var(--line);border-radius:9px;outline-color:var(--mint)}button{border:0;border-radius:9px;padding:10px 14px;background:var(--mint);color:#073c33;font-weight:750;cursor:pointer}button.secondary{background:#eef8f6;color:#31514a}button.danger{background:#fff0f0;color:#a33}.hidden{display:none}.login{max-width:390px;margin:12vh auto}.error{color:#b33}.table-wrap{overflow:auto;margin-top:15px}table{width:100%;border-collapse:collapse;min-width:720px}th,td{text-align:left;padding:12px 9px;border-bottom:1px solid var(--line)}th{font-size:11px;color:var(--muted)}.pill{display:inline-block;border-radius:99px;padding:3px 9px;font-size:11px;font-weight:750}.online{background:#e4fbf5;color:#07856d}.offline{background:#f0f2f1;color:#71817d}.disabled{background:#fff1e5;color:#a45c16}.actions{display:flex;gap:5px;flex-wrap:wrap}code{font-size:12px;overflow-wrap:anywhere}@media(max-width:650px){.grid{grid-template-columns:1fr}.wrap{padding:18px 12px}}
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
+:root{color-scheme:light;--bg:#f6fbfa;--surface:#fff;--mint:#2AE8C6;--mint-dark:#079e86;--mint-soft:#e7fbf6;--ink:#142c29;--muted:#718581;--line:#e4efec;--danger:#c34d59;--danger-soft:#fff0f1;--shadow:0 14px 40px rgba(23,75,65,.075);--shadow-hover:0 18px 46px rgba(23,75,65,.12)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 8% 0%,rgba(42,232,198,.14),transparent 32%),radial-gradient(ellipse at 95% 18%,rgba(42,232,198,.10),transparent 27%),var(--bg);font:15px/1.6 'DM Sans',system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+button,input{font:inherit}.wrap{max-width:1180px;margin:auto;padding:38px 24px 64px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:30px;animation:rise .55s ease both}
+.brand{font:800 27px/1.1 'Manrope',sans-serif;letter-spacing:-1.2px;color:var(--ink)}.brand span{color:var(--mint-dark)}
+.sub,.muted{color:var(--muted);font-size:13px}.top .sub{margin-top:6px;letter-spacing:2px;font-size:10px;font-weight:700}
+.card{position:relative;background:rgba(255,255,255,.94);border:1px solid rgba(220,237,232,.95);border-radius:20px;padding:24px;box-shadow:var(--shadow);backdrop-filter:blur(12px);transition:transform .22s ease,box-shadow .22s ease,border-color .22s ease;animation:rise .55s ease both}
+.card h2{font:750 19px/1.3 'Manrope',sans-serif;letter-spacing:-.45px;margin:0 0 8px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px;margin:0 0 20px}.grid .card{overflow:hidden;min-height:128px}
+.grid .card:after{content:"";position:absolute;width:115px;height:115px;border-radius:50%;right:-36px;top:-43px;background:rgba(42,232,198,.12);pointer-events:none}
+.label{font-size:11px;color:var(--muted);letter-spacing:1.15px;font-weight:800}
+.stat{position:relative;z-index:1;font:800 34px/1.25 'Manrope',sans-serif;letter-spacing:-1.3px;margin-top:12px;color:var(--ink);font-variant-numeric:tabular-nums}
+.row{display:flex;gap:14px;align-items:end;flex-wrap:wrap}.field{flex:1;min-width:165px}
+label{display:block;font-size:12px;color:#536c66;font-weight:700;margin-bottom:7px}
+input{width:100%;padding:12px 14px;border:1px solid #dce9e5;border-radius:11px;background:#fbfefd;color:var(--ink);outline:none;transition:border-color .2s,box-shadow .2s,background .2s}
+input::placeholder{color:#a0b1ac}input:focus{border-color:var(--mint-dark);background:#fff;box-shadow:0 0 0 4px rgba(42,232,198,.16)}
+button{border:1px solid transparent;border-radius:11px;padding:11px 17px;background:linear-gradient(135deg,#35edcc,#20d9b8);color:#073b32;font-size:13px;font-weight:800;letter-spacing:.05px;cursor:pointer;box-shadow:0 5px 14px rgba(42,232,198,.18);transition:transform .18s ease,box-shadow .18s ease,filter .18s ease}
+button:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(42,232,198,.25);filter:saturate(1.08)}button:active{transform:translateY(0) scale(.98)}
+button:focus-visible{outline:3px solid rgba(7,158,134,.3);outline-offset:3px}
+button.secondary{background:#eff9f6;color:#23675b;border-color:#d9f1e9;box-shadow:none}button.secondary:hover{background:#e3f8f1;box-shadow:0 6px 16px rgba(25,110,91,.09)}
+button.danger{background:var(--danger-soft);color:var(--danger);border-color:#ffe0e2;box-shadow:none}button.danger:hover{background:#ffe4e6;box-shadow:0 6px 16px rgba(195,77,89,.1)}
+.hidden{display:none!important}.login{max-width:430px;margin:11vh auto;padding:32px}.login h2{font-size:22px}.login form{margin-top:22px}.login form button{width:100%;margin-top:3px}
+.error{color:var(--danger);font-size:13px;font-weight:600}
+.table-wrap{overflow:auto;margin-top:18px;border:1px solid var(--line);border-radius:14px}
+table{width:100%;border-collapse:separate;border-spacing:0;min-width:790px;background:#fff}
+th,td{text-align:left;padding:15px 13px;border-bottom:1px solid #edf3f1;vertical-align:middle}
+th{font-size:10px;color:#738781;letter-spacing:1px;font-weight:800;background:#f7fbfa;white-space:nowrap}
+tbody tr{transition:background .18s ease}tbody tr:hover{background:#f8fdfb}tbody tr:last-child td{border-bottom:0}td{font-size:13px}td b{font-weight:750}
+td code{display:inline-block;max-width:220px;font:11px/1.5 'DM Sans',monospace;color:#49645d;overflow-wrap:anywhere;background:#f5faf8;padding:5px 7px;border-radius:6px}
+td .sub{font-size:11px;margin-top:3px}td button{padding:8px 10px;font-size:11px}td .actions{gap:6px}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:5px 10px;font-size:11px;font-weight:800;white-space:nowrap}
+.online{background:#e5faf3;color:#087c65}.online:before{content:"";width:6px;height:6px;border-radius:50%;background:#16b994;box-shadow:0 0 0 3px rgba(22,185,148,.12)}
+.offline{background:#f1f5f3;color:#7b8c86}.disabled{background:#fff4e8;color:#a45c16}
+.actions{display:flex;gap:7px;flex-wrap:wrap}#message{min-height:20px;margin:12px 0 0;font-weight:600}#refresh{min-width:95px}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@media(hover:hover){.card:hover{border-color:#d4eee6;box-shadow:var(--shadow-hover)}}
+@media(max-width:760px){.wrap{padding:24px 15px 45px}.grid{gap:11px}.card{padding:19px;border-radius:16px}.stat{font-size:30px}.row{align-items:stretch}.field{min-width:calc(50% - 8px)}}
+@media(max-width:520px){.wrap{padding:19px 12px 36px}.top{margin-bottom:20px}.brand{font-size:24px}.grid{grid-template-columns:1fr;gap:10px}.grid .card{min-height:95px;padding:17px}.stat{margin-top:5px;font-size:28px}.field{min-width:100%}.login{margin:8vh auto;padding:24px}.card{padding:17px}.card h2{font-size:17px}.row>button{width:100%}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 </style></head><body><main class="wrap">
 <header class="top"><div><div class="brand">PN-<span>CAM</span></div><div class="sub">VPN CONTROL PANEL</div></div><button id="logout" class="secondary hidden">Sign out</button></header>
 <section id="login" class="card login"><h2>Administrator login</h2><p class="muted">Sign in to manage VPN accounts and simultaneous device limits.</p><form id="loginForm"><label>Admin password</label><input id="password" type="password" autocomplete="current-password" required><p><button>Sign in</button></p></form><div id="loginError" class="error"></div></section>
