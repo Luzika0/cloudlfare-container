@@ -194,7 +194,7 @@ export class MyContainer extends DurableObject<Bindings> {
       const metadata = {
         model: safeHeader(request, ["X-Device-Model", "X-Device-Name"], 80) || "Unknown device",
         os: safeHeader(request, ["X-Device-OS", "X-OS"], 80) || "Unknown OS",
-        client: safeHeader(request, ["X-Client-Name", "X-Client-Version"], 100) || safeHeader(request, ["User-Agent"], 120) || "Unknown client",
+        client: [safeHeader(request, ["X-Client-Name"], 60), safeHeader(request, ["X-Client-Version"], 40)].filter(Boolean).join("/") || safeHeader(request, ["User-Agent"], 120) || "Unknown client",
       };
       const admitted = await this.ctx.blockConcurrencyWhile(async () => {
         const accounts = await this.getAccounts();
@@ -318,7 +318,8 @@ export class MyContainer extends DurableObject<Bindings> {
       const accounts = await this.getAccounts();
       if (!accounts[uuid]) return json({ error: "Account not found" }, 404);
       const [devices, bans] = await Promise.all([this.getDevices(uuid), this.getDeviceBans(uuid)]);
-      return json({ devices: Object.values(devices), bans: Object.values(bans), peakDevices: accounts[uuid].peakDevices ?? 0, hwidLimit: accounts[uuid].hwidLimit ?? 0 });
+      const onlineFingerprints = new Set(Array.from(this.sessions.values()).filter(session => session.uuid === uuid && session.fingerprint).map(session => session.fingerprint));
+      return json({ devices: Object.values(devices).map(device => ({ ...device, online: onlineFingerprints.has(device.fingerprint) })), bans: Object.values(bans), peakDevices: accounts[uuid].peakDevices ?? 0, hwidLimit: accounts[uuid].hwidLimit ?? 0 });
     }
     if (url.pathname === "/api/devices/ban" && request.method === "POST") {
       const body = await request.json().catch(() => ({})) as { uuid?: string; fingerprint?: string; reason?: string };
