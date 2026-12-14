@@ -5,7 +5,7 @@ const VLESS_PORT = 8080;
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
 const READINESS_ATTEMPTS = 60;
 const READINESS_INTERVAL_MS = 200;
-const UUID_FINGERPRINT_KEY = "vless-runtime-uuid-fingerprint";
+const UUID_FINGERPRINT_KEY = "vless-uuid-fingerprint";
 const ACCOUNTS_KEY = "pncam-accounts";
 
 interface Account {
