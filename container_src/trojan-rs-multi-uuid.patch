@@ -1,0 +1,148 @@
+diff --git a/src/main.rs b/src/main.rs
+index 0000000..0000000 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -7,7 +7,7 @@ use anyhow::{anyhow, Result};
+ use bytes::Bytes;
+ use socket2::{Domain, Protocol, Socket, Type};
+-use std::collections::HashMap;
++use std::collections::{HashMap, HashSet};
+ use std::net::{IpAddr, SocketAddr};
+ use std::pin::Pin;
+ use std::sync::atomic::{AtomicUsize, Ordering};
+@@ -151,7 +151,7 @@ pub struct Server {
+     pub password: [u8; 56],
+     pub protocol: config::InboundProtocol,
+     pub enable_vision: bool,
+-    pub vless_user_id: Option<[u8; 16]>,
++    pub vless_user_ids: Option<HashSet<[u8; 16]>>,
+     pub vmess_user_id: Option<[u8; 16]>,
+     pub vmess_legacy_authenticator: Option<Arc<vmess::LegacyAuthenticator>>,
+@@ -515,11 +515,10 @@ async fn process_vless<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+ ) -> Result<()> {
+     let request = read_vless_request(&mut stream).await?;
+-    let user_id = server
+-        .vless_user_id
+-        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUID"))?;
+-    if request.user_id != user_id {
++    let user_ids = server
++        .vless_user_ids
++        .as_ref()
++        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUIDs"))?;
++    if !user_ids.contains(&request.user_id) {
+         log_incorrect_credential(server.protocol, server.transport_mode, &peer_addr);
+         return Err(anyhow!("Incorrect VLESS UUID"));
+     }
+@@ -567,11 +566,10 @@ async fn process_vless_vision<S>(
+ {
+     let request = read_vless_request(&mut stream).await?;
+-    let user_id = server
+-        .vless_user_id
+-        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUID"))?;
+-    if request.user_id != user_id {
++    let user_ids = server
++        .vless_user_ids
++        .as_ref()
++        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUIDs"))?;
++    if !user_ids.contains(&request.user_id) {
+         log_incorrect_credential(server.protocol, server.transport_mode, &peer_addr);
+         return Err(anyhow!("Incorrect VLESS UUID"));
+     }
+@@ -735,11 +733,10 @@ async fn process_grpc_vless<S>(server: Arc<Server>, mut stream: S, peer_addr: String) -> Result<()>
+     let request = match read_vless_request(&mut stream).await {
+         Ok(request) => request,
+         Err(error) => return finish_grpc_stream(&mut stream, Err(error), &peer_addr).await,
+     };
+-    let user_id = server
+-        .vless_user_id
+-        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUID"))?;
+-    if request.user_id != user_id {
++    let user_ids = server
++        .vless_user_ids
++        .as_ref()
++        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUIDs"))?;
++    if !user_ids.contains(&request.user_id) {
+         log_incorrect_credential(server.protocol, TransportMode::Grpc, &peer_addr);
+         return finish_grpc_stream(
+             &mut stream,
+@@ -1490,12 +1487,12 @@ async fn build_server_with_acme(
+ 
+     let protocol = config.protocol;
+-    let (password, vless_user_id, vmess_user_id) = match protocol {
++    let (password, vless_user_ids, vmess_user_id) = match protocol {
+         config::InboundProtocol::Trojan => (utils::password_to_hex(&config.password), None, None),
+         config::InboundProtocol::Vless => {
+-            ([0_u8; 56], Some(vless::parse_uuid(&config.password)?), None)
++            ([0_u8; 56], Some(vless::parse_uuid_list(&config.password)?), None)
+         }
+         config::InboundProtocol::Vmess => {
+             ([0_u8; 56], None, Some(vless::parse_uuid(&config.password)?))
+@@ -1520,7 +1517,7 @@ async fn build_server_with_acme(
+         password,
+         protocol,
+         enable_vision: config.enable_vision,
+-        vless_user_id,
++        vless_user_ids,
+         vmess_user_id,
+         vmess_legacy_authenticator,
+diff --git a/src/config.rs b/src/config.rs
+index 0000000..0000000 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -255,11 +255,14 @@ impl TomlConfig {
+         }
+         for inbound in &config.inbounds {
+-            if matches!(
+-                inbound.protocol,
+-                InboundProtocol::Vless | InboundProtocol::Vmess
+-            ) {
++            if inbound.protocol == InboundProtocol::Vless {
++                crate::vless::parse_uuid_list(&inbound.password)?;
++            } else if inbound.protocol == InboundProtocol::Vmess {
+                 crate::vless::parse_uuid(&inbound.password)?;
+             }
+         }
+@@ -329,11 +332,14 @@ impl ServerConfig {
+-            if matches!(
+-                inbound.protocol,
+-                InboundProtocol::Vless | InboundProtocol::Vmess
+-            ) {
++            if inbound.protocol == InboundProtocol::Vless {
++                crate::vless::parse_uuid_list(&inbound.password)?;
++            } else if inbound.protocol == InboundProtocol::Vmess {
+                 crate::vless::parse_uuid(&inbound.password)?;
+             }
+             if inbound.vmess_alter_id > 0 && inbound.protocol != InboundProtocol::Vmess {
+diff --git a/src/vless.rs b/src/vless.rs
+index 0000000..0000000 100644
+--- a/src/vless.rs
++++ b/src/vless.rs
+@@ -1,5 +1,6 @@
+ use anyhow::{anyhow, Result};
+ use bytes::Bytes;
++use std::collections::HashSet;
+ 
+ use crate::socks5;
+@@ -117,6 +118,21 @@ fn read_varint(bytes: &mut &[u8]) -> Result<u64> {
+     Err(anyhow!("invalid VLESS addon varint"))
+ }
+ 
++/// Parses the comma-separated UUID allow-list used by a VLESS inbound.
++/// Each client UUID is authenticated directly by the Rust engine.
++pub fn parse_uuid_list(value: &str) -> Result<HashSet<[u8; 16]>> {
++    let mut ids = HashSet::new();
++    for item in value.split(',') {
++        let id = parse_uuid(item)?;
++        if !ids.insert(id) {
++            return Err(anyhow!("duplicate VLESS UUID"));
++        }
++    }
++    if ids.is_empty() {
++        return Err(anyhow!("VLESS inbound requires at least one UUID"));
++    }
++    Ok(ids)
++}
++
+ pub fn parse_uuid(value: &str) -> Result<[u8; 16]> {
+     let value = value.trim();
+     if value.len() != 36
