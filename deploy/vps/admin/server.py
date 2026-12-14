@@ -7,6 +7,7 @@ DATA = os.environ.get("DATA_DIR", "/data")
 DB = os.path.join(DATA, "pncam.sqlite3")
 UUID_FILE = os.environ.get("VLESS_UUID_FILE", os.path.join(DATA, "vless-uuids"))
 DOMAIN = os.environ.get("DOMAIN", "")
+VPN_ADDRESS = os.environ.get("VPN_ADDRESS", "")
 SETUP_TOKEN = os.environ.get("SETUP_TOKEN", "")
 DOCKER_HOST = os.environ.get("DOCKER_HOST", "docker-proxy:2375")
 LOGIN_FAILURES = {}
@@ -116,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
             send_json(self, 200, {"status":"ok","service":"pncam-vps-admin"}); return
         if path == "/api/setup/status":
             with db() as con: configured = con.execute("SELECT 1 FROM admin WHERE id=1").fetchone() is not None
-            send_json(self, 200, {"configured":configured,"domain":DOMAIN}); return
+            send_json(self, 200, {"configured":configured,"domain":DOMAIN,"vpnAddress":VPN_ADDRESS}); return
         if not self.auth(): send_json(self, 401, {"error":"Unauthorized"}); return
         if path == "/api/accounts":
             with db() as con:
@@ -124,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
             send_json(self, 200, {"accounts":[{"uuid":r["uuid"],"name":r["name"],"enabled":bool(r["enabled"]),"createdAt":r["created_at"]} for r in rows], "online":None})
             return
         if path == "/api/settings":
-            send_json(self, 200, {"domain":DOMAIN,"addressHost":DOMAIN,"port":443,"transport":"ws","path":"/ws"}); return
+            send_json(self, 200, {"domain":DOMAIN,"vpnAddress":VPN_ADDRESS,"addressHost":VPN_ADDRESS or DOMAIN,"sniHost":DOMAIN,"wsHost":DOMAIN,"port":443,"transport":"ws","path":"/ws"}); return
         send_json(self, 404, {"error":"Not found"})
 
     def do_POST(self):
