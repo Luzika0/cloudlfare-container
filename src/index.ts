@@ -53,7 +53,7 @@ interface DeviceBan { fingerprint: string; reason: string; bannedAt: string; }
 function safeHeader(request: Request, names: string[], max = 120): string {
   for (const name of names) {
     const value = request.headers.get(name)?.trim();
-    if (value) return value.replace(/[\\r\\n\\0]/g, "").slice(0, max);
+    if (value) return value.replace(/[\r\n\0]/g, "").slice(0, max);
   }
   return "";
 }
