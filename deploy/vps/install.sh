@@ -79,12 +79,14 @@ try:
     print("\nAvailable Cloudflare zones:",file=sys.stderr)
     for i,z in enumerate(zones,1): print("%d) %s"%(i,z["name"]),file=sys.stderr)
     while True:
-        choice=input("Choose zone number: ").strip()
+        print("Choose zone number: ",end="",file=sys.stderr,flush=True)
+        choice=input().strip()
         if choice.isdigit() and 1<=int(choice)<=len(zones): break
         print("Enter one of the listed numbers.",file=sys.stderr)
     zone=zones[int(choice)-1]
     suffix=zone["name"]
-    host=input("VPN hostname (e.g. vpn.%s, or @ for root): "%suffix).strip().lower().rstrip(".")
+    print("VPN hostname (e.g. vpn.%s, or @ for root): "%suffix,end="",file=sys.stderr,flush=True)
+    host=input().strip().lower().rstrip(".")
     if host=="@": host=suffix
     elif "." not in host: host=host+"."+suffix
     if host!=suffix and not host.endswith("."+suffix):
@@ -152,6 +154,6 @@ printf '\nDomain:       https://%s\n' "$DOMAIN"
 printf 'Admin panel:  https://%s/admin\n' "$DOMAIN"
 printf 'VLESS path:   /ws over TLS on TCP 443\n'
 printf '\nNext: open the admin panel and create your first administrator password.\n'
-printf 'Caddy will obtain a public Let\x27s Encrypt certificate after DNS has propagated and TCP ports 80/443 are reachable.\n'
+printf "%s\n" "Caddy will obtain a public Let's Encrypt certificate after DNS has propagated and TCP ports 80/443 are reachable."
 printf 'Compose directory: %s\n' "$COMPOSE_DIR"
 printf '\nUseful commands:\n  cd %s\n  docker compose ps\n  docker compose logs -f\n' "$COMPOSE_DIR"
