@@ -310,7 +310,7 @@ export class MyContainer extends DurableObject<Bindings> {
       return json({ error: "Unauthorized" }, 401);
     }
     if (url.pathname === "/api/settings" && request.method === "GET") {
-      const settings = await this.ctx.storage.get<{ vpnHost?: string }>(VPN_SETTINGS_KEY);
+      const settings = await this.ctx.storage.get<{ addressHost?: string; sniHost?: string; vpnHost?: string }>(VPN_SETTINGS_KEY);
       return json({ addressHost: settings?.addressHost ?? "www.ababank.com", sniHost: settings?.sniHost ?? settings?.vpnHost ?? "container.kh-host.site" });
     }
     if (url.pathname === "/api/settings" && request.method === "PATCH") {
