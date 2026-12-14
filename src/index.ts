@@ -101,7 +101,7 @@ async function fetchWorkerCustomDomains(env: Bindings): Promise<string[]> {
       ).filter(Boolean).join("; ");
       throw new Error(`Cloudflare domain lookup failed (HTTP ${response.status})${details ? `: ${details}` : ""}`);
     }
-    if (!payload.success || !Array.isArray(payload.result)) {
+    if (!payload || !payload.success || !Array.isArray(payload.result)) {
       throw new Error(payload.errors?.[0]?.message || "Cloudflare domain lookup failed");
     }
     for (const domain of payload.result) {
