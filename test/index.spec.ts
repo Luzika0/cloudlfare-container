@@ -226,7 +226,39 @@ describe("Container lifecycle and WebSocket forwarding", () => {
     expect(container.start).not.toHaveBeenCalled();
   });
 
-	it("rejects non-WebSocket requests before starting the container", async () => {
+		it("accepts configurable device limits and rejects invalid values", async () => {
+		const { object } = createContainer();
+		const login = await object.fetch(new Request("https://example.com/api/login", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ password: "test-admin-password" }),
+		}));
+		const { token } = await login.json() as { token: string };
+		const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+		const created = await object.fetch(new Request("https://example.com/api/accounts", {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ name: "Two devices", deviceLimit: 2 }),
+		}));
+		expect(created.status).toBe(201);
+		const { account } = await created.json() as { account: { uuid: string; deviceLimit: number } };
+		expect(account.deviceLimit).toBe(2);
+		const updated = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
+			method: "PATCH",
+			headers,
+			body: JSON.stringify({ deviceLimit: 3 }),
+		}));
+		expect(updated.status).toBe(200);
+		expect((await updated.json() as { account: { deviceLimit: number } }).account.deviceLimit).toBe(3);
+		const invalid = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
+			method: "PATCH",
+			headers,
+			body: JSON.stringify({ deviceLimit: 0 }),
+		}));
+		expect(invalid.status).toBe(400);
+	});
+
+it("rejects non-WebSocket requests before starting the container", async () => {
 		const { object, container } = createContainer();
 		const response = await object.fetch(new Request("https://example.com/ws"));
 		expect(response.status).toBe(426);
