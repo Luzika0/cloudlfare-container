@@ -22,6 +22,10 @@ interface Bindings {
   PNCAM_CONTAINER_VCPU?: string;
   PNCAM_CONTAINER_MEMORY_MIB?: string;
   PNCAM_CONTAINER_DISK_MB?: string;
+  PNCAM_SERVER_MAX_CONNECTIONS?: string;
+  PNCAM_SERVER_MAX_TLS_HANDSHAKES?: string;
+  PNCAM_SERVER_MAX_CONNECTIONS_PER_IP?: string;
+  PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS?: string;
   ASSETS: Fetcher;
 }
 interface LiveSession {
@@ -75,6 +79,15 @@ function containerInstanceFromEnv(env: Bindings): {
   };
 }
 
+function serverSettingsFromEnv(env: Bindings) {
+  return {
+    maxConnections: containerResourceNumber("PNCAM_SERVER_MAX_CONNECTIONS", env.PNCAM_SERVER_MAX_CONNECTIONS, 512, 1, 65535, true),
+    maxTlsHandshakes: containerResourceNumber("PNCAM_SERVER_MAX_TLS_HANDSHAKES", env.PNCAM_SERVER_MAX_TLS_HANDSHAKES, 32, 1, 65535, true),
+    maxConnectionsPerIp: containerResourceNumber("PNCAM_SERVER_MAX_CONNECTIONS_PER_IP", env.PNCAM_SERVER_MAX_CONNECTIONS_PER_IP, 48, 1, 65535, true),
+    shutdownTimeoutSecs: containerResourceNumber("PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS", env.PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS, 25, 1, 3600, true),
+  };
+}
+
 export class MyContainer extends DurableObject<Bindings> {
   private starting: Promise<void> | undefined;
   private monitoring: Promise<void> | undefined;
@@ -105,7 +118,7 @@ export class MyContainer extends DurableObject<Bindings> {
     this.starting ??= this.startAndWaitForPort(enabledUuids).finally(() => { this.starting = undefined; });
     await this.starting;
     // Avoid forwarding a newly created account to an engine started with a stale list.
-    const desiredFingerprint = await this.uuidFingerprint(enabledUuids.join(","));
+    const desiredFingerprint = await this.containerConfigFingerprint(enabledUuids);
     const activeFingerprint = await this.ctx.storage.get<string>(UUIDS_FINGERPRINT_KEY);
     if (activeFingerprint !== desiredFingerprint) {
       this.starting ??= this.startAndWaitForPort(enabledUuids).finally(() => { this.starting = undefined; });
@@ -323,13 +336,14 @@ export class MyContainer extends DurableObject<Bindings> {
     }
   }
 
-  private async uuidFingerprint(uuid: string): Promise<string> {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(uuid));
+  private async containerConfigFingerprint(enabledUuids: string[]): Promise<string> {
+    const config = { enabledUuids, instance: containerInstanceFromEnv(this.env), server: serverSettingsFromEnv(this.env) };
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(config)));
     return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
   private async startAndWaitForPort(enabledUuids: string[]): Promise<void> {
     const container = this.ctx.container!;
-    const fingerprint = await this.uuidFingerprint(enabledUuids.join(","));
+    const fingerprint = await this.containerConfigFingerprint(enabledUuids);
     const previousFingerprint = await this.ctx.storage.get<string>(UUIDS_FINGERPRINT_KEY);
     if (container.running && previousFingerprint !== fingerprint) {
       this.disconnectAll("account UUID list changed");
@@ -342,7 +356,13 @@ export class MyContainer extends DurableObject<Bindings> {
         image: container.images.base,
         instance: containerInstanceFromEnv(this.env),
         enableInternet: true,
-        env: { VLESS_UUIDS: enabledUuids.join(",") },
+        env: {
+          VLESS_UUIDS: enabledUuids.join(","),
+          PNCAM_SERVER_MAX_CONNECTIONS: String(serverSettingsFromEnv(this.env).maxConnections),
+          PNCAM_SERVER_MAX_TLS_HANDSHAKES: String(serverSettingsFromEnv(this.env).maxTlsHandshakes),
+          PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: String(serverSettingsFromEnv(this.env).maxConnectionsPerIp),
+          PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: String(serverSettingsFromEnv(this.env).shutdownTimeoutSecs),
+        },
       });
       await this.ctx.storage.put(UUIDS_FINGERPRINT_KEY, fingerprint);
       await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
