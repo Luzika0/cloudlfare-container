@@ -51,9 +51,9 @@ def admit(client_uuid, fp, headers, session_id):
             con.execute("""INSERT INTO devices(uuid,fingerprint,model,os,client,first_seen,last_seen,last_ip)
                 VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(uuid,fingerprint) DO UPDATE SET
                 model=excluded.model,os=excluded.os,client=excluded.client,last_seen=excluded.last_seen,last_ip=excluded.last_ip""",
-                (client_uuid, fp, meta(headers,"X-Device-Model","Unknown device"),
-                 meta(headers,"X-Device-OS","Unknown OS"),
-                 meta(headers,"X-Client-Name","Unknown client",60) + (("/"+meta(headers,"X-Client-Version","",40)) if headers.get("X-Client-Version") else ""),
+                (client_uuid, fp, meta(headers,"X-Device-Model",meta(headers,"X-Device-Name","Unknown device")),
+                 meta(headers,"X-Device-OS",meta(headers,"X-OS","Unknown OS")),
+                 (meta(headers,"X-Client-Name","",60) + (("/"+meta(headers,"X-Client-Version","",40)) if headers.get("X-Client-Version") else "")) or meta(headers,"User-Agent","Unknown client",120),
                  now, now, headers.get("X-Forwarded-For","")[:80]))
             count = con.execute("SELECT COUNT(*) FROM devices WHERE uuid=?", (client_uuid,)).fetchone()[0]
             con.execute("UPDATE accounts SET peak_devices=MAX(peak_devices,?) WHERE uuid=?", (count,client_uuid))
