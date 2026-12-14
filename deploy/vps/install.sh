@@ -205,6 +205,24 @@ else
     printf 'SETUP_TOKEN=%s\n' "$SETUP_TOKEN" >> "$COMPOSE_DIR/.env"
   fi
 fi
+# Upgrade only values written by older installer defaults; preserve explicit user tuning.
+set_resource_default() {
+  key="$1"; old="$2"; new="$3"
+  if grep -q "^$key=" "$COMPOSE_DIR/.env"; then
+    current="$(sed -n "s/^$key=//p" "$COMPOSE_DIR/.env" | tail -n 1)"
+    if [ "$current" = "$old" ]; then
+      sed -i "s|^$key=.*|$key=$new|" "$COMPOSE_DIR/.env"
+    fi
+  else
+    printf '%s=%s\\n' "$key" "$new" >> "$COMPOSE_DIR/.env"
+  fi
+}
+set_resource_default VPN_CPUS 0.5 1
+set_resource_default VPN_MEMORY_LIMIT 128m 512m
+set_resource_default PNCAM_SERVER_MAX_CONNECTIONS 128 3200
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 8 3200
+set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 16 40
+set_resource_default PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS 25 10
 chmod 600 "$COMPOSE_DIR/.env"
 
 say "Validating Docker Compose configuration..."
