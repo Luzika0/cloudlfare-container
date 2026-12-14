@@ -225,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             if (not UUID_RE.fullmatch(requested) or not isinstance(name,str) or len(name.strip()) > 64
                 or not isinstance(device_limit,int) or isinstance(device_limit,bool) or not 1 <= device_limit <= MAX_CONNECTION_LIMIT
                 or not isinstance(hwid_limit,int) or isinstance(hwid_limit,bool) or not 0 <= hwid_limit <= 1000):
-                send_json(self, 400, {"error":"Invalid UUID/name or limits (connections 1–%s; HWID 0–1000" % MAX_CONNECTION_LIMIT)"}); return
+                send_json(self, 400, {"error":"Invalid UUID/name or limits (connections 1–%s; HWID 0–1000)" % MAX_CONNECTION_LIMIT}); return
             with db() as con:
                 try:
                     con.execute("INSERT INTO accounts(uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices) VALUES(?,?,1,?,?,?,0)",
@@ -283,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
             if "name" in body and (not isinstance(body["name"],str) or len(body["name"].strip())>64):
                 send_json(self,400,{"error":"Invalid account name"}); return
             if "deviceLimit" in body and (not isinstance(body["deviceLimit"],int) or isinstance(body["deviceLimit"],bool) or not 1<=body["deviceLimit"]<=MAX_CONNECTION_LIMIT):
-                send_json(self,400,{"error":"Connection limit must be an integer from 1 to %s" % MAX_CONNECTION_LIMIT"}); return
+                send_json(self,400,{"error":"Connection limit must be an integer from 1 to %s" % MAX_CONNECTION_LIMIT}); return
             if "hwidLimit" in body and (not isinstance(body["hwidLimit"],int) or isinstance(body["hwidLimit"],bool) or not 0<=body["hwidLimit"]<=1000):
                 send_json(self,400,{"error":"HWID limit must be an integer from 0 to 1000"}); return
             if "enabled" in body: con.execute("UPDATE accounts SET enabled=? WHERE uuid=?",(int(body["enabled"]),uuid))
