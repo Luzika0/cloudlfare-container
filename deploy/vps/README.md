@@ -114,14 +114,29 @@ Persistent SQLite account data, the VLESS UUID list, and Caddy certificates are 
 
 ## Resource defaults
 
-The initial Compose limits are deliberately modest:
+The current default profile targets a **1 vCPU / 1 GiB RAM VPS**. The VPN container receives the larger share of the available resources:
 
-- Rust VPN: 0.5 CPU, 128 MiB memory.
-- Admin + SQLite: 0.25 CPU, 64 MiB memory.
-- Docker API proxy: 0.10 CPU, 24 MiB memory.
-- Caddy: 0.10 CPU, 64 MiB memory.
+| Service | CPU limit | Memory limit |
+|---|---:|---:|
+| `vpn` (Rust VLESS engine) | 1 CPU | 512 MiB |
+| `admin` (Python + SQLite) | 0.25 CPU | 64 MiB |
+| `docker-proxy` | 0.10 CPU | 24 MiB |
+| `caddy` | 0.10 CPU | 64 MiB |
 
-These are per-container ceilings, not reserved memory. A VPS also needs memory for the operating system, Docker Engine, image builds, and filesystem cache. The Rust builder compiles with one Cargo job to reduce peak memory, but a 512 MiB VPS may still run out of memory during the first build. A 1 GiB-or-larger VPS is recommended for installation. If using 512 MiB, configure temporary swap before building or build the VPN image on a larger machine and transfer it to the VPS. These memory limits are ceilings, not a guarantee that the whole installation will fit in 512 MiB. After installation, measure actual usage before lowering limits further.
+The VPN server defaults are:
+
+| Environment variable | Default | Purpose |
+|---|---:|---|
+| `VPN_CPUS` | `1` | CPU limit for the VPN container |
+| `VPN_MEMORY_LIMIT` | `512m` | Memory limit for the VPN container |
+| `PNCAM_SERVER_MAX_CONNECTIONS` | `3200` | Maximum concurrent connections |
+| `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `3200` | Maximum concurrent TLS handshakes |
+| `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `40` | Maximum connections from one IP |
+| `PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS` | `10` | Graceful shutdown timeout in seconds |
+
+These are configurable in `.env` at `/opt/pncam-vps/deploy/vps/.env`. Compose uses the defaults above when a variable is unset; explicit values in `.env` take precedence. The installer also updates the previous installer-generated resource defaults when upgrading an existing deployment, while preserving customized values.
+
+Container CPU and memory values are **limits, not reservations**. The listed service limits are independent ceilings and do not mean the VPS has that much physical memory or CPU available. The operating system, Docker Engine, filesystem cache, and image builds need additional resources. The Rust image's first build can use substantial RAM; a 512 MiB VPS may run out of memory during compilation. A 1 GiB-or-larger VPS is recommended, and temporary swap or building the image on a larger machine can help on smaller VPS plans. Measure actual usage before changing limits.
 
 ## Security notes
 
