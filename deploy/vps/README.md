@@ -74,7 +74,7 @@ When account state changes, the admin service writes the enabled UUID allow-list
 | Setting | Value |
 |---|---|
 | Protocol | VLESS |
-| Address | The VPS public IPv4 address detected by the installer |
+| Address | The Fixed VPN address: 104.18.36.89 |
 | Port | 443 |
 | UUID | Copy from the admin panel |
 | Encryption | none |
@@ -87,7 +87,7 @@ When account state changes, the admin service writes the enabled UUID allow-list
 The admin panel generates a share link using the VPS public IP as the connection address and the installed hostname for TLS SNI and WebSocket Host:
 
 ```text
-vless://UUID@203.0.113.10:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&host=vpn.example.com&path=%2Fws#PN-CAM-VPS
+vless://UUID@104.18.36.89:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&host=vpn.example.com&path=%2Fws#PN-CAM-VPS
 ```
 
 ## Operations
