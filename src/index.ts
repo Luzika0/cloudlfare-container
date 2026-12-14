@@ -29,9 +29,6 @@ interface LiveSession {
   connectedAt: string;
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function uuidBytes(value: string): Uint8Array {
-  return new Uint8Array(value.replace(/-/g, "").match(/.{2}/g)!.map((x) => parseInt(x, 16)));
-}
 function bytesUuid(value: Uint8Array): string {
   const h = Array.from(value, (b) => b.toString(16).padStart(2, "0")).join("");
   return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
@@ -69,6 +66,13 @@ export class MyContainer extends DurableObject<Bindings> {
     if (enabledUuids.length === 0) return new Response("No enabled VPN accounts", { status: 503 });
     this.starting ??= this.startAndWaitForPort(enabledUuids).finally(() => { this.starting = undefined; });
     await this.starting;
+    // Avoid forwarding a newly created account to an engine started with a stale list.
+    const desiredFingerprint = await this.uuidFingerprint(enabledUuids.join(","));
+    const activeFingerprint = await this.ctx.storage.get<string>(UUIDS_FINGERPRINT_KEY);
+    if (activeFingerprint !== desiredFingerprint) {
+      this.starting ??= this.startAndWaitForPort(enabledUuids).finally(() => { this.starting = undefined; });
+      await this.starting;
+    }
     const target = new URL(request.url);
     target.protocol = "http:";
     target.host = "container";
