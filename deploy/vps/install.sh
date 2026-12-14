@@ -190,11 +190,11 @@ mkdir -p "$COMPOSE_DIR"
 if [ ! -f "$COMPOSE_DIR/.env" ]; then
   BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
   SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-  printf 'DOMAIN=%s\nVPN_ADDRESS=%s\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nVPN_CPUS=1\nVPN_MEMORY_LIMIT=512m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=3200\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=40\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$VPS_IP" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" > "$COMPOSE_DIR/.env"
+  printf 'DOMAIN=%s\nVPN_ADDRESS=104.18.36.89\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nVPN_CPUS=1\nVPN_MEMORY_LIMIT=512m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=3200\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=40\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" > "$COMPOSE_DIR/.env"
 else
   if ! grep -q '^DOMAIN=' "$COMPOSE_DIR/.env"; then printf '\nDOMAIN=%s\n' "$DOMAIN" >> "$COMPOSE_DIR/.env"; fi
   sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN/" "$COMPOSE_DIR/.env"
-  if grep -q '^VPN_ADDRESS=' "$COMPOSE_DIR/.env"; then sed -i "s/^VPN_ADDRESS=.*/VPN_ADDRESS=$VPS_IP/" "$COMPOSE_DIR/.env"; else printf 'VPN_ADDRESS=%s\n' "$VPS_IP" >> "$COMPOSE_DIR/.env"; fi
+  if ! grep -q '^VPN_ADDRESS=' "$COMPOSE_DIR/.env"; then printf 'VPN_ADDRESS=104.18.36.89\n' >> "$COMPOSE_DIR/.env"; fi
   if ! grep -q '^BOOTSTRAP_UUID=' "$COMPOSE_DIR/.env" || [ -z "$(sed -n 's/^BOOTSTRAP_UUID=//p' "$COMPOSE_DIR/.env")" ]; then
     BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
     sed -i '/^BOOTSTRAP_UUID=/d' "$COMPOSE_DIR/.env"
