@@ -12,7 +12,7 @@ function createEnv(uuid = "de305d54-75b4-431b-adb2-eb6b9e546014") {
 }
 
 function wsRequest(url = "https://example.com/ws") {
-	return new Request(url, { headers: { Upgrade: "websocket", "X-HWID": "test-device" } });
+	return new Request(url, { headers: { Upgrade: "websocket" } });
 }
 
 function createContainer(running = false) {
@@ -199,7 +199,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
     expect(rejected.status).toBe(401);
   });
 
-  it("creates VPN accounts with generated UUID and HWID without the runtime VLESS_UUID", async () => {
+  it("creates VPN accounts with generated UUID and default device limit without runtime VLESS_UUID", async () => {
     const { object, container } = createContainer();
     Object.defineProperty(object, "env", {
       configurable: true,
@@ -219,19 +219,12 @@ describe("Container lifecycle and WebSocket forwarding", () => {
       body: JSON.stringify({ name: "Generated user" }),
     }));
     expect(created.status).toBe(201);
-    const { account } = await created.json() as { account: { uuid: string; hwid: string; name: string } };
+    const { account } = await created.json() as { account: { uuid: string; deviceLimit: number; name: string } };
     expect(account.uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-    expect(account.hwid).toMatch(/^[0-9a-f]{64}$/);
+    expect(account.deviceLimit).toBe(1);
     expect(account.name).toBe("Generated user");
     expect(container.start).not.toHaveBeenCalled();
   });
-
-  it("rejects WebSocket requests without an HWID before starting the container", async () => {
-		const { object, container } = createContainer();
-		const response = await object.fetch(new Request("https://example.com/ws", { headers: { Upgrade: "websocket" } }));
-		expect(response.status).toBe(401);
-		expect(container.start).not.toHaveBeenCalled();
-	});
 
 	it("rejects non-WebSocket requests before starting the container", async () => {
 		const { object, container } = createContainer();
