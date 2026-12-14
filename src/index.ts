@@ -85,6 +85,7 @@ export class MyContainer extends DurableObject<Bindings> {
     upstream.accept();
     let pending = new Uint8Array(0);
     let authenticated = false;
+    let authenticating = false;
     let closed = false;
     const sendUpstream = (data: ArrayBuffer | string) => {
       if (!closed && upstream.readyState === WebSocket.OPEN) upstream.send(data);
@@ -107,33 +108,35 @@ export class MyContainer extends DurableObject<Bindings> {
       combined.set(pending);
       combined.set(chunk, pending.length);
       pending = combined;
-      if (pending.length < 17) return;
+      if (pending.length < 17 || authenticating) return;
       if (pending[0] !== 0) { closeBoth(1008, "invalid VLESS request"); return; }
+      authenticating = true;
       const uuid = bytesUuid(pending.slice(1, 17));
-      const accounts = await this.getAccounts();
-      const account = accounts[uuid];
-      if (!account || !account.enabled) {
-        closeBoth(1008, "UUID not authorized");
+      const admitted = await this.ctx.blockConcurrencyWhile(async () => {
+        const accounts = await this.getAccounts();
+        const account = accounts[uuid];
+        if (!account || !account.enabled) return false;
+        const activeCount = Array.from(this.sessions.values()).filter((session) => session.uuid === uuid).length;
+        if (activeCount >= account.deviceLimit) return false;
+        const session: LiveSession = {
+          client: server,
+          upstream,
+          id: crypto.randomUUID(),
+          uuid,
+          connectedAt: new Date().toISOString(),
+        };
+        this.sessions.set(session.id, session);
+        this.sessionsBySocket.set(server, session);
+        this.sessionsBySocket.set(upstream, session);
+        return true;
+      });
+      if (!admitted) {
+        closeBoth(1013, "account unauthorized or device limit reached");
         return;
       }
-      const activeCount = Array.from(this.sessions.values()).filter((session) => session.uuid === uuid).length;
-      if (activeCount >= account.deviceLimit) {
-        closeBoth(1013, "device limit reached");
-        return;
-      }
-      const session: LiveSession = {
-        client: server,
-        upstream,
-        id: crypto.randomUUID(),
-        uuid,
-        connectedAt: new Date().toISOString(),
-      };
-      this.sessions.set(session.id, session);
-      this.sessionsBySocket.set(server, session);
-      this.sessionsBySocket.set(upstream, session);
       // The Rust engine retains its existing single-user VLESS auth. The edge
-      // validates the real account UUID/HWID, then rewrites only the UUID bytes
-      // in the first VLESS request to the engine's configured runtime UUID.
+      // validates the client UUID, enforces the concurrent session limit, then
+      // rewrites only the UUID bytes to the engine's internal runtime UUID.
       const runtimeId = uuidBytes(this.env.VLESS_UUID);
       pending.set(runtimeId, 1);
       authenticated = true;
@@ -157,7 +160,21 @@ export class MyContainer extends DurableObject<Bindings> {
   }
 
   private async getAccounts(): Promise<Record<string, Account>> {
-    return (await this.ctx.storage.get<Record<string, Account>>(ACCOUNTS_KEY)) ?? {};
+    const stored = await this.ctx.storage.get<Record<string, Account & { hwid?: string }>>(ACCOUNTS_KEY);
+    const accounts = stored ?? {};
+    let migrated = false;
+    for (const account of Object.values(accounts)) {
+      if (!Number.isInteger(account.deviceLimit) || account.deviceLimit < 1) {
+        account.deviceLimit = 1;
+        migrated = true;
+      }
+      if ("hwid" in account) {
+        delete account.hwid;
+        migrated = true;
+      }
+    }
+    if (migrated) await this.ctx.storage.put(ACCOUNTS_KEY, accounts);
+    return accounts;
   }
   private async saveAccounts(accounts: Record<string, Account>): Promise<void> {
     await this.ctx.storage.put(ACCOUNTS_KEY, accounts);
