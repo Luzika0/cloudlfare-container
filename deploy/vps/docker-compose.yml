@@ -18,8 +18,11 @@ services:
       nofile:
         soft: 32768
         hard: 32768
+    read_only: true
     tmpfs:
       - /tmp:size=8m,mode=1777
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     volumes:
@@ -48,6 +51,13 @@ services:
     mem_limit: 64m
     cpus: "0.25"
     pids_limit: 32
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - admin_data:/data
       - vless_data:/data-vpn
@@ -77,6 +87,10 @@ services:
     read_only: true
     tmpfs:
       - /run
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - docker-control
 
