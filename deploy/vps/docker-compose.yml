@@ -44,7 +44,7 @@ services:
       DOCKER_HOST: tcp://docker-proxy:2375
     expose:
       - "8081"
-    mem_limit: 96m
+    mem_limit: 48m
     cpus: "0.25"
     pids_limit: 32
     volumes:
@@ -70,7 +70,7 @@ services:
       POST: "1"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    mem_limit: 32m
+    mem_limit: 24m
     cpus: "0.10"
     read_only: true
     tmpfs:
