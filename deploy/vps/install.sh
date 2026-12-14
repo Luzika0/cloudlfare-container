@@ -136,13 +136,18 @@ tar -xzf "$TMP_ARCHIVE" --strip-components=1 -C "$INSTALL_DIR"
 mkdir -p "$COMPOSE_DIR"
 if [ ! -f "$COMPOSE_DIR/.env" ]; then
   BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
-  printf 'DOMAIN=%s\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nVPN_CPUS=0.5\nVPN_MEMORY_LIMIT=128m\nPNCAM_SERVER_MAX_CONNECTIONS=128\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=8\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=16\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$BOOTSTRAP_UUID" > "$COMPOSE_DIR/.env"
-  chmod 600 "$COMPOSE_DIR/.env"
+  SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+  printf 'DOMAIN=%s\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nVPN_CPUS=0.5\nVPN_MEMORY_LIMIT=128m\nPNCAM_SERVER_MAX_CONNECTIONS=128\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=8\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=16\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" > "$COMPOSE_DIR/.env"
 else
   if ! grep -q '^DOMAIN=' "$COMPOSE_DIR/.env"; then printf '\nDOMAIN=%s\n' "$DOMAIN" >> "$COMPOSE_DIR/.env"; fi
   sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN/" "$COMPOSE_DIR/.env"
-  chmod 600 "$COMPOSE_DIR/.env"
+  if ! grep -q '^SETUP_TOKEN=' "$COMPOSE_DIR/.env" || [ -z "$(sed -n 's/^SETUP_TOKEN=//p' "$COMPOSE_DIR/.env")" ]; then
+    SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    sed -i '/^SETUP_TOKEN=/d' "$COMPOSE_DIR/.env"
+    printf 'SETUP_TOKEN=%s\n' "$SETUP_TOKEN" >> "$COMPOSE_DIR/.env"
+  fi
 fi
+chmod 600 "$COMPOSE_DIR/.env"
 
 say "Starting all application services with Docker Compose..."
 cd "$COMPOSE_DIR"
@@ -154,6 +159,7 @@ printf '\nDomain:       https://%s\n' "$DOMAIN"
 printf 'Admin panel:  https://%s/admin\n' "$DOMAIN"
 printf 'VLESS path:   /ws over TLS on TCP 443\n'
 printf '\nNext: open the admin panel and create your first administrator password.\n'
+printf 'One-time setup token: %s\n' "$(sed -n 's/^SETUP_TOKEN=//p' "$COMPOSE_DIR/.env")"
 printf "%s\n" "Caddy will obtain a public Let's Encrypt certificate after DNS has propagated and TCP ports 80/443 are reachable."
 printf 'Compose directory: %s\n' "$COMPOSE_DIR"
 printf '\nUseful commands:\n  cd %s\n  docker compose ps\n  docker compose logs -f\n' "$COMPOSE_DIR"
