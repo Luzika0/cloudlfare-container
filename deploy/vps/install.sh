@@ -190,7 +190,7 @@ mkdir -p "$COMPOSE_DIR"
 if [ ! -f "$COMPOSE_DIR/.env" ]; then
   BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
   SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-  printf 'DOMAIN=%s\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nVPN_CPUS=0.5\nVPN_MEMORY_LIMIT=128m\nPNCAM_SERVER_MAX_CONNECTIONS=128\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=8\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=16\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" > "$COMPOSE_DIR/.env"
+  printf 'DOMAIN=%s\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nVPN_CPUS=1\nVPN_MEMORY_LIMIT=512m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=3200\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=40\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" > "$COMPOSE_DIR/.env"
 else
   if ! grep -q '^DOMAIN=' "$COMPOSE_DIR/.env"; then printf '\nDOMAIN=%s\n' "$DOMAIN" >> "$COMPOSE_DIR/.env"; fi
   sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN/" "$COMPOSE_DIR/.env"
@@ -214,7 +214,7 @@ set_resource_default() {
       sed -i "s|^$key=.*|$key=$new|" "$COMPOSE_DIR/.env"
     fi
   else
-    printf '%s=%s\\n' "$key" "$new" >> "$COMPOSE_DIR/.env"
+    printf '%s=%s\n' "$key" "$new" >> "$COMPOSE_DIR/.env"
   fi
 }
 set_resource_default VPN_CPUS 0.5 1
