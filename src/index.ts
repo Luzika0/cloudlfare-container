@@ -134,7 +134,7 @@ export class MyContainer extends DurableObject<Bindings> {
       const runtimeId = uuidBytes(this.env.VLESS_UUID);
       pending.set(runtimeId, 1);
       authenticated = true;
-      sendUpstream(pending.buffer.slice(pending.byteOffset, pending.byteOffset + pending.byteLength));
+      sendUpstream(new Uint8Array(pending).buffer);
       pending = new Uint8Array(0);
     };
     server.addEventListener("message", (event) => { void onClientMessage(event); });
