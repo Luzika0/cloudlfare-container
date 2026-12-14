@@ -9,6 +9,34 @@ COMPOSE_DIR="$INSTALL_DIR/deploy/vps"
 say() { printf '\n[PN-CAM] %s\n' "$*"; }
 fail() { printf '\n[PN-CAM] ERROR: %s\n' "$*" >&2; exit 1; }
 
+# Ubuntu cloud-init/unattended-upgrades may hold APT locks during first boot.
+# Retry lock contention safely; never remove lock files or kill package processes.
+apt_run() {
+  APT_LOG="$(mktemp)"
+  APT_ATTEMPT=1
+  while :; do
+    if apt-get "$@" >"$APT_LOG" 2>&1; then
+      cat "$APT_LOG"
+      rm -f "$APT_LOG"
+      return 0
+    else
+      APT_STATUS=$?
+    fi
+    cat "$APT_LOG"
+    if ! grep -Eqi 'Could not get lock|Unable to acquire.*lock|is another process using it' "$APT_LOG"; then
+      rm -f "$APT_LOG"
+      return "$APT_STATUS"
+    fi
+    if [ "$APT_ATTEMPT" -ge 60 ]; then
+      rm -f "$APT_LOG"
+      fail "APT is still locked after 10 minutes. Let Ubuntu's first-boot updates finish, then rerun this installer."
+    fi
+    say "APT is busy with another system update; waiting 10 seconds before retry ($APT_ATTEMPT/60)..."
+    APT_ATTEMPT=$((APT_ATTEMPT + 1))
+    sleep 10
+  done
+}
+
 [ "$(id -u)" -eq 0 ] || fail "Run this installer as root (sudo -i, then run it again)."
 [ -r /etc/os-release ] || fail "Cannot identify this Linux distribution."
 . /etc/os-release
@@ -20,8 +48,8 @@ case "${ID:-}" in
       *) fail "Supported Ubuntu versions are 22.04 LTS and 24.04 LTS. Found ${VERSION_ID:-unknown}." ;;
     esac
     say "Installing Docker prerequisites for Ubuntu ${VERSION_ID}..."
-    apt-get update
-    DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl tar python3
+    apt_run -o DPkg::Lock::Timeout=600 update
+    DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y ca-certificates curl tar python3
     if ! command -v docker >/dev/null 2>&1; then
       curl -fsSL https://get.docker.com | sh
     fi
