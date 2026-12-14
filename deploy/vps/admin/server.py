@@ -326,5 +326,5 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     import subprocess
-    subprocess.Popen(["python", "/app/gateway.py"])
+    subprocess.Popen(["sh", "-c", "while true; do python /app/gateway.py; sleep 1; done"])
     ThreadingHTTPServer(("0.0.0.0",8081),Handler).serve_forever()
