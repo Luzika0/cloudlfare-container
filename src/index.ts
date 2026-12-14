@@ -92,6 +92,9 @@ export class MyContainer extends DurableObject<Bindings> {
 					VLESS_UUID: this.env.VLESS_UUID,
 				},
 			});
+			// Record which UUID was supplied at startup, even if readiness needs
+			// another request to recover. Persist only its fingerprint, never the UUID.
+			await this.ctx.storage.put(UUID_FINGERPRINT_KEY, fingerprint);
 			// Set the idle timeout when starting a new container. Subsequent
 			// requests renew activity without another control-plane call.
 			await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
@@ -115,7 +118,6 @@ export class MyContainer extends DurableObject<Bindings> {
 				await connection.opened;
 				connection.close();
 				this.ready = true;
-				await this.ctx.storage.put(UUID_FINGERPRINT_KEY, fingerprint);
 				console.log(`Rust VLESS TCP listener ready on port ${VLESS_PORT}`);
 				return;
 			} catch (error) {
