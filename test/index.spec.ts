@@ -1,5 +1,36 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import worker, { MyContainer } from "../src/index";
+import worker, { deviceFingerprint, hasRequiredHwid, MyContainer } from "../src/index";
+
+describe("HWID fingerprinting", () => {
+  it("hashes a stable X-HWID header without exposing the raw identifier", async () => {
+    const first = await deviceFingerprint(new Request("https://example.com/ws", {
+      headers: { "X-HWID": "ajak-device-123456" },
+    }));
+    const second = await deviceFingerprint(new Request("https://example.com/ws", {
+      headers: { "X-HWID": "ajak-device-123456" },
+    }));
+    expect(first).toMatch(/^[a-f0-9]{64}$/);
+    expect(second).toBe(first);
+    expect(first).not.toContain("ajak-device-123456");
+  });
+
+  it("accepts supported device ID aliases and ignores missing or too-short IDs", async () => {
+    const alias = await deviceFingerprint(new Request("https://example.com/ws", {
+      headers: { "X-Device-ID": "device-id-123456" },
+    }));
+    expect(alias).toMatch(/^[a-f0-9]{64}$/);
+    expect(await deviceFingerprint(new Request("https://example.com/ws"))).toBe("");
+    expect(await deviceFingerprint(new Request("https://example.com/ws", {
+      headers: { "X-HWID": "short" },
+    }))).toBe("");
+  });
+
+  it("requires a valid fingerprint whenever the account has an HWID limit", () => {
+    expect(hasRequiredHwid("", 1)).toBe(false);
+    expect(hasRequiredHwid("a".repeat(64), 1)).toBe(true);
+    expect(hasRequiredHwid("", 0)).toBe(true);
+  });
+});
 
 function createEnv() {
 	const fetch = vi.fn(async () => new Response("container response"));
