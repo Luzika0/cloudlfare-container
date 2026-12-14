@@ -26,7 +26,6 @@ cp .env.example .env
 Edit `.env`:
 
 - Set `DOMAIN` to your real DNS name.
-- Set `ACME_EMAIL` to an email address you control.
 - Replace `VLESS_UUIDS` with one or more real UUIDs, separated by commas.
 - Adjust resource limits only after measuring real VPN traffic.
 
