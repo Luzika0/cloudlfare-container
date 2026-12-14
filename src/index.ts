@@ -290,7 +290,7 @@ export class MyContainer extends DurableObject<Bindings> {
 }
 
 const app = new Hono<{ Bindings: Bindings }>();
-app.get("/", (c) => c.text("PN-CAM VLESS over WebSocket is running.\nEndpoint: /ws\nDashboard: /admin\nEngine: Trojan-RS (Rust)\nNetwork: TCP and UDP"));
+app.get("/", (c) => c.text("PN-CAM VLESS over WebSocket is running.\nWebSocket endpoint: /ws\nDashboard: /admin\nEngine: Trojan-RS (Rust)\nNetwork: TCP and UDP"));
 app.get("/health", (c) => c.json({ status: "ok", component: "worker", service: "pn-cam-vless-ws" }));
 app.get("/admin", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw));
 app.get("/admin/", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw));
