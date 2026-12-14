@@ -39,6 +39,7 @@ services:
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
       BOOTSTRAP_UUID: ${BOOTSTRAP_UUID:?Set BOOTSTRAP_UUID in .env}
+      SETUP_TOKEN: ${SETUP_TOKEN:?Set SETUP_TOKEN in .env}
       DATA_DIR: /data
       VLESS_UUID_FILE: /data-vpn/vless-uuids
       DOCKER_HOST: tcp://docker-proxy:2375
