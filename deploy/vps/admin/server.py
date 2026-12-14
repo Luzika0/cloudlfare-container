@@ -17,6 +17,10 @@ def db():
     con.row_factory = sqlite3.Row
     try:
         yield con
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
     finally:
         con.close()
 
