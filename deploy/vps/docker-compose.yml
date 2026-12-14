@@ -60,6 +60,7 @@ services:
     depends_on:
       - docker-proxy
     networks:
+      - private
       - docker-control
 
   docker-proxy:
@@ -101,7 +102,6 @@ services:
     cpus: "0.10"
     networks:
       - private
-      - docker-control
 
 networks:
   private:
