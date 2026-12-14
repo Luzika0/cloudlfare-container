@@ -76,7 +76,7 @@ def has_disconnect(uuid_value, fp, connected_at):
     con = db()
     try:
         row = con.execute("""SELECT 1 FROM disconnect_requests
-            WHERE uuid=? AND created_at>=? AND (fingerprint='' OR fingerprint=?) LIMIT 1""",
+            WHERE uuid=? AND datetime(created_at)>=datetime(?) AND (fingerprint='' OR fingerprint=?) LIMIT 1""",
             (uuid_value, connected_at, fp)).fetchone()
         return row is not None
     finally:
@@ -138,7 +138,7 @@ async def main():
     try:
         # A gateway restart closes its old WebSockets; clear stale runtime rows.
         con.execute("DELETE FROM active_sessions")
-        con.execute("DELETE FROM disconnect_requests WHERE created_at < datetime('now','-2 minutes')")
+        con.execute("DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')")
         con.commit()
     finally:
         con.close()
