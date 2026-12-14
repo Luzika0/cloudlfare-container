@@ -163,7 +163,7 @@ export class MyContainer extends DurableObject<Bindings> {
     const url = new URL(request.url);
     if (url.pathname === "/api/login" && request.method === "POST") {
       if (!this.env.PNCAM_ADMIN_PASSWORD) return json({ error: "PNCAM_ADMIN_PASSWORD secret is not configured" }, 503);
-      const body = await request.json<{ password?: string }>().catch(() => ({}));
+      const body = (await request.json().catch(() => ({}))) as { password?: string };
       if (body.password !== this.env.PNCAM_ADMIN_PASSWORD) return json({ error: "Invalid password" }, 401);
       const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
       this.adminTokens.set(token, Date.now() + 8 * 60 * 60 * 1000);
@@ -179,8 +179,8 @@ export class MyContainer extends DurableObject<Bindings> {
       const accounts = await this.getAccounts();
       return json({ accounts: Object.values(accounts), online: Array.from(this.sessions.values()).map((s) => ({ uuid: s.uuid, hwid: s.hwid, connectedAt: s.connectedAt })) });
     }
-    if (url.pathname === "/api/disconnect" && request.method === "POST") {\n      const body = await request.json<{ uuid?: string }>().catch(() => ({}));\n      if (!body.uuid || !UUID_RE.test(body.uuid)) return json({ error: "Invalid UUID" }, 400);\n      this.disconnect(body.uuid.toLowerCase());\n      return json({ ok: true });\n    }\n    if (url.pathname === "/api/accounts" && request.method === "POST") {
-      const body = await request.json<{ uuid?: string; hwid?: string; name?: string }>().catch(() => ({}));
+    if (url.pathname === "/api/disconnect" && request.method === "POST") {\n      const body = (await request.json().catch(() => ({}))) as { uuid?: string };\n      if (!body.uuid || !UUID_RE.test(body.uuid)) return json({ error: "Invalid UUID" }, 400);\n      this.disconnect(body.uuid.toLowerCase());\n      return json({ ok: true });\n    }\n    if (url.pathname === "/api/accounts" && request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as { uuid?: string; hwid?: string; name?: string };
       const uuid = body.uuid?.trim().toLowerCase() ?? "";
       const hwid = body.hwid?.trim() ?? "";
       if (!UUID_RE.test(uuid) || !hwid || hwid.length > 128) return json({ error: "Provide a valid UUID and HWID (1-128 characters)" }, 400);
@@ -197,7 +197,7 @@ export class MyContainer extends DurableObject<Bindings> {
       const account = accounts[uuid];
       if (!account) return json({ error: "Account not found" }, 404);
       if (request.method === "PATCH") {
-        const body = await request.json<{ hwid?: string; name?: string; enabled?: boolean }>().catch(() => ({}));
+        const body = (await request.json().catch(() => ({}))) as { hwid?: string; name?: string; enabled?: boolean };
         if (body.hwid !== undefined) {
           const hwid = body.hwid.trim();
           if (!hwid || hwid.length > 128) return json({ error: "Invalid HWID" }, 400);
