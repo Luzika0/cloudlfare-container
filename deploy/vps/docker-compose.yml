@@ -42,6 +42,7 @@ services:
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      VPN_ADDRESS: ${VPN_ADDRESS:-}
       BOOTSTRAP_UUID: ${BOOTSTRAP_UUID:?Set BOOTSTRAP_UUID in .env}
       SETUP_TOKEN: ${SETUP_TOKEN:?Set SETUP_TOKEN in .env}
       DATA_DIR: /data
