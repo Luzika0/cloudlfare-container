@@ -92,7 +92,10 @@ function createContainer(running = false) {
 	};
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+});
 
 describe("Worker routes", () => {
 	it("shows service information without starting a container", async () => {
@@ -212,7 +215,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 	});
 
 	it("retries connection failures and server errors but accepts an HTTP 4xx listener response", async () => {
-		vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
+		vi.stubGlobal("scheduler", { wait: vi.fn().mockResolvedValue(undefined) });
 		const { object, readiness, forward } = createContainer();
 		readiness
 			.mockRejectedValueOnce(new Error("not listening"))
@@ -224,7 +227,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 	});
 
 	it("bounds readiness retries and lets a later request recover", async () => {
-		vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
+		vi.stubGlobal("scheduler", { wait: vi.fn().mockResolvedValue(undefined) });
 		const { object, container, readiness, forward } = createContainer();
 		readiness.mockResolvedValue(new Response(null, { status: 503 }));
 		await expect(object.fetch(wsRequest())).rejects.toThrow("did not become ready");
