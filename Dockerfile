@@ -11,6 +11,10 @@ RUN git init \
     && git remote add origin https://github.com/willoong9559/trojan-rs.git \
     && git fetch --depth 1 origin "${TROJAN_RS_COMMIT}" \
     && git checkout FETCH_HEAD
+COPY container_src/trojan-rs-multi-uuid.patch /tmp/trojan-rs-multi-uuid.patch
+RUN git apply --check /tmp/trojan-rs-multi-uuid.patch \
+    && git apply /tmp/trojan-rs-multi-uuid.patch \
+    && rm /tmp/trojan-rs-multi-uuid.patch
 RUN cargo build --release --locked \
     && strip --strip-unneeded /src/target/release/trojan-rs
 
