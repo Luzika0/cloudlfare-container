@@ -15,7 +15,7 @@ function wsRequest(url = "https://example.com/ws") {
 	return new Request(url, { headers: { Upgrade: "websocket" } });
 }
 
-function createContainer(running = false, seedAccount = true) {
+function createContainer(running = false, seedAccount = true, resourceEnv: Record<string, string> = {}) {
 	const readiness = vi.fn(async () => new Response(null, { status: 404 }));
 	const forward = vi.fn(async (_request: Request) => new Response("upstream"));
 	const connect = vi.fn(() => ({
@@ -165,6 +165,26 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(container.getTcpPort).toHaveBeenCalledWith(8080);
 	});
 
+	it("uses custom Cloudflare Worker resource variables for the next container start", async () => {
+		const { object, container } = createContainer(false, true, {
+			PNCAM_CONTAINER_VCPU: "0.5",
+			PNCAM_CONTAINER_MEMORY_MIB: "2048",
+			PNCAM_CONTAINER_DISK_MB: "6000",
+		});
+		await object.fetch(wsRequest());
+		expect(container.start).toHaveBeenCalledWith(expect.objectContaining({
+			instance: { vcpu: 0.5, memoryMib: 2048, diskMb: 6000 },
+		}));
+	});
+
+	it("rejects out-of-range Cloudflare Worker resource variables", async () => {
+		const { object, container } = createContainer(false, true, {
+			PNCAM_CONTAINER_MEMORY_MIB: "128",
+		});
+		await expect(object.fetch(wsRequest())).rejects.toThrow("PNCAM_CONTAINER_MEMORY_MIB");
+		expect(container.start).not.toHaveBeenCalled();
+	});
+
 
 	it("restarts Rust with the complete enabled UUID list after account creation", async () => {
 		const { object, container } = createContainer();
@@ -233,7 +253,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
     const { object, container } = createContainer(false, false);
     Object.defineProperty(object, "env", {
       configurable: true,
-      value: { PNCAM_ADMIN_PASSWORD: "test-admin-password" },
+      value: { PNCAM_ADMIN_PASSWORD: "test-admin-password", ...resourceEnv },
     });
     const login = await object.fetch(new Request("https://example.com/api/login", {
       method: "POST",
