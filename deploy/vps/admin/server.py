@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Small standalone VPS control API. Uses only Python's standard library + SQLite."""
-import hashlib, hmac, json, os, re, secrets, socket, sqlite3, time, urllib.parse
+import hashlib, hmac, http.client, json, os, re, secrets, sqlite3, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATA = os.environ.get("DATA_DIR", "/data")
 DB = os.path.join(DATA, "pncam.sqlite3")
 UUID_FILE = os.path.join(DATA, "vless-uuids")
 DOMAIN = os.environ.get("DOMAIN", "")
-DOCKER_SOCKET = "/var/run/docker.sock"
+DOCKER_HOST = os.environ.get("DOCKER_HOST", "docker-proxy:2375")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 os.makedirs(DATA, exist_ok=True)
