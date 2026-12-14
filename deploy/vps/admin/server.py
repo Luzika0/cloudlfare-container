@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Small standalone VPS control API. Uses only Python's standard library + SQLite."""
-import contextlib, hashlib, hmac, http.client, json, os, re, secrets, sqlite3, time, urllib.parse
+import contextlib, hashlib, hmac, http.client, json, os, re, secrets, sqlite3, time, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DATA = os.environ.get("DATA_DIR", "/data")
@@ -34,7 +34,7 @@ with db() as con:
       CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
     """)
     bootstrap = os.environ.get("BOOTSTRAP_UUID", "").lower()
-    if UUID_RE.fullmatch(bootstrap) and con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is None:
+    if UUID_RE.fullmatch(bootstrap) and con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is None and con.execute("SELECT 1 FROM admin WHERE id=1").fetchone() is None:
         import datetime
         con.execute("INSERT INTO accounts(uuid,name,enabled,created_at) VALUES(?,?,1,?)",
             (bootstrap, "Primary", datetime.datetime.now(datetime.timezone.utc).isoformat()))
