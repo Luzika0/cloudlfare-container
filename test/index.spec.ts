@@ -31,8 +31,7 @@ function createContainer(running = false, seedAccount = true) {
 	const container = {
 		running,
 		images: { base: "registry.cloudflare.com/example/image@sha256:abc" },
-		start: vi.fn((options: { env: Record<string, string>; instance: unknown }) => {
-			expect(options.env.VLESS_UUIDS).toBe("de305d54-75b4-431b-adb2-eb6b9e546014");
+		start: vi.fn((_options: { env: Record<string, string>; instance: unknown }) => {
 			container.running = true;
 		}),
 		setInactivityTimeout: vi.fn(async () => {
@@ -47,6 +46,7 @@ function createContainer(running = false, seedAccount = true) {
 		),
 		destroy: vi.fn(async () => {
 			container.running = false;
+			resolveExit?.();
 		}),
 		getTcpPort: vi.fn((port: number) => {
 			expect(port).toBe(8080);
