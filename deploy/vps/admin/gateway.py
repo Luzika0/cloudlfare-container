@@ -72,6 +72,7 @@ def disconnected(session_id):
     con = db()
     try:
         con.execute("DELETE FROM active_sessions WHERE session_id=?", (session_id,))
+        con.commit()
     finally:
         con.close()
 
