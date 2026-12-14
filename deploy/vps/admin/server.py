@@ -55,7 +55,7 @@ def restart_vpn():
     host, port = DOCKER_HOST.removeprefix("tcp://").split(":", 1)
     conn = http.client.HTTPConnection(host, int(port), timeout=8)
     try:
-        conn.request("POST", "/containers/pncam-vless/restart?t=10")
+        conn.request("POST", "/v1.41/containers/pncam-vless/restart?t=10")
         response = conn.getresponse()
         detail = response.read(1024).decode("utf-8", "replace")
         if response.status not in (204, 304):
