@@ -1,9 +1,6 @@
 services:
   vpn:
-    build:
-      context: ../..
-      dockerfile: Dockerfile
-    image: pncam-vless:local
+    image: ghcr.io/luzika0/pncam-vless:latest
     container_name: pncam-vless
     restart: unless-stopped
     env_file: .env
