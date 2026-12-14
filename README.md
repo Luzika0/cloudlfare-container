@@ -111,6 +111,30 @@ The dashboard administrator login and account creation use only `PNCAM_ADMIN_PAS
 - **Connection limit** (default 1, range 1–100): simultaneous WebSocket sessions. A slot is released when the session closes.
 - **Registered HWID limit** (default 0, range 0–1000): persistent device fingerprints. **0 means unlimited.** This is separate from the connection limit.
 
+### Production VLESS WebSocket + TLS client template
+
+Use the Cloudflare custom domain that you control for the address, TLS SNI, and WebSocket Host. Do not substitute an unrelated third-party domain.
+
+| Setting | Value |
+|---|---|
+| Address / server | `container.kh-host.site` |
+| Port | `443` |
+| UUID | The UUID created in the PN-CAM dashboard |
+| Encryption | `none` |
+| Transport | `WebSocket` |
+| TLS | Enabled |
+| SNI / Server Name | `container.kh-host.site` |
+| WebSocket Host | `container.kh-host.site` |
+| WebSocket path | `/ws` |
+
+VLESS share-link template (replace `YOUR-UUID` with an enabled account UUID):
+
+```text
+vless://YOUR-UUID@container.kh-host.site:443?encryption=none&security=tls&sni=container.kh-host.site&type=ws&host=container.kh-host.site&path=%2Fws#PN-CAM-Production
+```
+
+The client must connect to the custom domain covered by your Cloudflare TLS certificate. The address, SNI, and Host above intentionally match. Optional HWID metadata headers are client-specific; use them only in clients that support custom WebSocket handshake headers.
+
 ### Client-independent device metadata protocol
 
 The Worker accepts these optional WebSocket handshake headers from any VLESS-over-WebSocket client that supports custom headers:
