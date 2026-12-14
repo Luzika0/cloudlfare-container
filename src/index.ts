@@ -84,7 +84,7 @@ export class MyContainer extends DurableObject<Bindings> {
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
-    this.ctx.acceptWebSocket(server);
+    server.accept();
     upstream.accept();
     let pending = new Uint8Array(0);
     let authenticated = false;
@@ -179,7 +179,7 @@ export class MyContainer extends DurableObject<Bindings> {
       const accounts = await this.getAccounts();
       return json({ accounts: Object.values(accounts), online: Array.from(this.sessions.values()).map((s) => ({ uuid: s.uuid, hwid: s.hwid, connectedAt: s.connectedAt })) });
     }
-    if (url.pathname === "/api/accounts" && request.method === "POST") {
+    if (url.pathname === "/api/disconnect" && request.method === "POST") {\n      const body = await request.json<{ uuid?: string }>().catch(() => ({}));\n      if (!body.uuid || !UUID_RE.test(body.uuid)) return json({ error: "Invalid UUID" }, 400);\n      this.disconnect(body.uuid.toLowerCase());\n      return json({ ok: true });\n    }\n    if (url.pathname === "/api/accounts" && request.method === "POST") {
       const body = await request.json<{ uuid?: string; hwid?: string; name?: string }>().catch(() => ({}));
       const uuid = body.uuid?.trim().toLowerCase() ?? "";
       const hwid = body.hwid?.trim() ?? "";
