@@ -310,19 +310,18 @@ export class MyContainer extends DurableObject<Bindings> {
       return json({ error: "Unauthorized" }, 401);
     }
     if (url.pathname === "/api/settings" && request.method === "GET") {
-      const settings = await this.ctx.storage.get<{ addressHost?: string; sniHost?: string; vpnHost?: string }>(VPN_SETTINGS_KEY);
-      return json({ addressHost: settings?.addressHost ?? "www.ababank.com", sniHost: settings?.sniHost ?? settings?.vpnHost ?? "container.kh-host.site" });
+      const settings = await this.ctx.storage.get<{ sniHost?: string; vpnHost?: string }>(VPN_SETTINGS_KEY);
+      return json({ addressHost: "104.18.36.89", sniHost: settings?.sniHost ?? settings?.vpnHost ?? "container.kh-host.site" });
     }
     if (url.pathname === "/api/settings" && request.method === "PATCH") {
-      const body = await request.json().catch(() => ({})) as { addressHost?: string; sniHost?: string };
-      const addressHost = typeof body.addressHost === "string" ? body.addressHost.trim().toLowerCase() : "";
+      const body = await request.json().catch(() => ({})) as { sniHost?: string };
       const sniHost = typeof body.sniHost === "string" ? body.sniHost.trim().toLowerCase() : "";
-      const validHost = (host: string) => /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host);
-      if (!validHost(addressHost) || !validHost(sniHost)) {
-        return json({ error: "Enter valid hostnames without a scheme, port, or path" }, 400);
+      const validHost = (host: string) => /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(host);
+      if (!validHost(sniHost)) {
+        return json({ error: "Enter a valid custom hostname without a scheme, port, or path" }, 400);
       }
-      await this.ctx.storage.put(VPN_SETTINGS_KEY, { addressHost, sniHost });
-      return json({ ok: true, addressHost, sniHost });
+      await this.ctx.storage.put(VPN_SETTINGS_KEY, { sniHost });
+      return json({ ok: true, addressHost: "104.18.36.89", sniHost });
     }
     if (url.pathname === "/api/accounts" && request.method === "GET") {
       const accounts = await this.getAccounts();
