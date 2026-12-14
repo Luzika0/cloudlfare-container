@@ -60,11 +60,17 @@ function safeHeader(request: Request, names: string[], max = 120): string {
   }
   return "";
 }
-async function deviceFingerprint(request: Request): Promise<string> {
+export async function deviceFingerprint(request: Request): Promise<string> {
   const raw = safeHeader(request, ["X-HWID", "X-Device-Fingerprint", "X-Device-ID"], 256);
   if (!raw || raw.length < 8) return "";
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// A positive HWID limit is meaningful only when the client supplies a stable
+// device identifier. Never silently admit an unidentified device.
+export function hasRequiredHwid(fingerprint: string, hwidLimit: number): boolean {
+  return hwidLimit <= 0 || /^[a-f0-9]{64}$/.test(fingerprint);
 }
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -249,6 +255,7 @@ export class MyContainer extends DurableObject<Bindings> {
         if (!account || !account.enabled) return false;
         const activeCount = Array.from(this.sessions.values()).filter(session => session.uuid === uuid).length;
         if (activeCount >= account.deviceLimit) return false;
+        if (!hasRequiredHwid(fingerprint, account.hwidLimit)) return false;
         if (fingerprint) {
           const bans = await this.getDeviceBans(uuid);
           if (bans[fingerprint]) return false;
@@ -397,8 +404,17 @@ export class MyContainer extends DurableObject<Bindings> {
       const accounts = await this.getAccounts();
       if (!accounts[uuid]) return json({ error: "Account not found" }, 404);
       const [devices, bans] = await Promise.all([this.getDevices(uuid), this.getDeviceBans(uuid)]);
-      const onlineFingerprints = new Set(Array.from(this.sessions.values()).filter(session => session.uuid === uuid && session.fingerprint).map(session => session.fingerprint));
-      return json({ devices: Object.values(devices).map(device => ({ ...device, online: onlineFingerprints.has(device.fingerprint) })), bans: Object.values(bans), peakDevices: accounts[uuid].peakDevices ?? 0, hwidLimit: accounts[uuid].hwidLimit ?? 0 });
+      const accountSessions = Array.from(this.sessions.values()).filter(session => session.uuid === uuid);
+      const onlineFingerprints = new Set(accountSessions.filter(session => session.fingerprint).map(session => session.fingerprint));
+      const unidentifiedOnline = accountSessions.filter(session => !session.fingerprint).length;
+      return json({
+        devices: Object.values(devices).map(device => ({ ...device, online: onlineFingerprints.has(device.fingerprint) })),
+        bans: Object.values(bans),
+        peakDevices: accounts[uuid].peakDevices ?? 0,
+        hwidLimit: accounts[uuid].hwidLimit ?? 0,
+        unidentifiedOnline,
+        hwidHeaderRequired: (accounts[uuid].hwidLimit ?? 0) > 0,
+      });
     }
     if (url.pathname === "/api/devices/ban" && request.method === "POST") {
       const body = await request.json().catch(() => ({})) as { uuid?: string; fingerprint?: string; reason?: string };
