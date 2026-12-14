@@ -298,10 +298,13 @@ export class MyContainer extends DurableObject<Bindings> {
         lastError = error;
         connection.close();
       }
-      if (attempt + 1 < READINESS_ATTEMPTS) await scheduler.wait(READINESS_INTERVAL_MS);
+      if (attempt + 1 < READINESS_ATTEMPTS) await this.waitForReadinessRetry();
     }
     console.error("Rust VLESS readiness failed", lastError);
     throw new Error("Rust VLESS listener did not become ready on port 8080", { cause: lastError });
+  }
+  private async waitForReadinessRetry(): Promise<void> {
+    await scheduler.wait(READINESS_INTERVAL_MS);
   }
   private observeExit(): void {
     if (this.monitoring) return;
