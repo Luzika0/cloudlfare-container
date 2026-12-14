@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { MyContainer } from "../src/index";
 
-function createEnv(uuid = "de305d54-75b4-431b-adb2-eb6b9e546014") {
+function createEnv() {
 	const fetch = vi.fn(async () => new Response("container response"));
 	const getByName = vi.fn(() => ({ fetch }));
 	const env = {
 		MY_CONTAINER: { getByName },
-		VLESS_UUID: uuid,
+		PNCAM_ADMIN_PASSWORD: "test-admin-password",
 	} as unknown as Env;
 	return { env, fetch, getByName };
 }
@@ -15,7 +15,7 @@ function wsRequest(url = "https://example.com/ws") {
 	return new Request(url, { headers: { Upgrade: "websocket" } });
 }
 
-function createContainer(running = false) {
+function createContainer(running = false, seedAccount = true, resourceEnv: Record<string, string> = {}) {
 	const readiness = vi.fn(async () => new Response(null, { status: 404 }));
 	const forward = vi.fn(async (_request: Request) => new Response("upstream"));
 	const connect = vi.fn(() => ({
@@ -26,13 +26,12 @@ function createContainer(running = false) {
 		}),
 		close: vi.fn(),
 	}));
-	let resolveExit: () => void;
-	let rejectExit: (error: Error) => void;
+	let resolveExit: (() => void) | undefined;
+	let rejectExit: ((error: Error) => void) | undefined;
 	const container = {
 		running,
 		images: { base: "registry.cloudflare.com/example/image@sha256:abc" },
-		start: vi.fn((options: { env: Record<string, string>; instance: unknown }) => {
-			expect(options.env.VLESS_UUID).toBe("de305d54-75b4-431b-adb2-eb6b9e546014");
+		start: vi.fn((_options: { env: Record<string, string>; instance: unknown }) => {
 			container.running = true;
 		}),
 		setInactivityTimeout: vi.fn(async () => {
@@ -47,6 +46,7 @@ function createContainer(running = false) {
 		),
 		destroy: vi.fn(async () => {
 			container.running = false;
+			resolveExit?.();
 		}),
 		getTcpPort: vi.fn((port: number) => {
 			expect(port).toBe(8080);
@@ -57,23 +57,27 @@ function createContainer(running = false) {
 			};
 		}),
 	};
-	let storedFingerprint: string | undefined = running
-		? "6650ecac9fc1d561b52aab17a099489c9a696f264cefcc8e7e32410aadb97258"
-		: undefined;
+	const storedValues = new Map<string, unknown>();
+	if (seedAccount) storedValues.set("pncam-accounts", {
+		"de305d54-75b4-431b-adb2-eb6b9e546014": {
+			uuid: "de305d54-75b4-431b-adb2-eb6b9e546014", deviceLimit: 1,
+			name: "Test account", enabled: true, createdAt: "2026-01-01T00:00:00.000Z",
+		},
+	});
 	const storage = {
-		get: vi.fn(async () => storedFingerprint),
-		put: vi.fn(async (_key: string, value: string) => {
-			storedFingerprint = value;
-		}),
+		get: vi.fn(async <T>(key: string) => storedValues.get(key) as T | undefined),
+		put: vi.fn(async (key: string, value: unknown) => { storedValues.set(key, value); }),
+		delete: vi.fn(async (key: string) => storedValues.delete(key)),
 	};
 	const waitUntil = vi.fn();
 	const object: MyContainer = Object.create(MyContainer.prototype);
+	Object.defineProperty(object, "sessions", { value: new Map(), configurable: true });
 	Object.defineProperty(object, "ctx", {
 		value: { container, storage, waitUntil, id: { toString: () => "test-instance" } },
 	});
 	Object.defineProperty(object, "env", {
 		configurable: true,
-		value: { VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014" },
+		value: { PNCAM_ADMIN_PASSWORD: "test-admin-password", ...resourceEnv },
 	});
 	return {
 		object,
@@ -83,11 +87,11 @@ function createContainer(running = false) {
 		waitUntil,
 		exit: () => {
 			container.running = false;
-			resolveExit();
+			resolveExit?.();
 		},
 		fail: () => {
 			container.running = false;
-			rejectExit(new Error("exit code 1"));
+			rejectExit?.(new Error("exit code 1"));
 		},
 	};
 }
@@ -142,7 +146,7 @@ describe("Worker routes", () => {
 });
 
 describe("Container lifecycle and WebSocket forwarding", () => {
-	it("starts the image with outbound Internet and the UUID secret", async () => {
+	it("starts the image with the enabled account UUID allow-list", async () => {
 		const { object, container } = createContainer();
 		await object.fetch(wsRequest());
 		expect(container.start).toHaveBeenCalledWith({
@@ -154,11 +158,84 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 			},
 			enableInternet: true,
 			env: {
-				VLESS_UUID: "de305d54-75b4-431b-adb2-eb6b9e546014",
+				VLESS_UUIDS: "de305d54-75b4-431b-adb2-eb6b9e546014",
+        PNCAM_SERVER_MAX_CONNECTIONS: "512",
+        PNCAM_SERVER_MAX_TLS_HANDSHAKES: "32",
+        PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: "48",
+        PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "25",
 			},
 		});
 		expect(container.setInactivityTimeout).toHaveBeenCalledWith(900_000);
 		expect(container.getTcpPort).toHaveBeenCalledWith(8080);
+	});
+
+	it("uses custom Cloudflare Worker resource and Rust server variables for the next container start", async () => {
+		const { object, container } = createContainer(false, true, {
+			PNCAM_CONTAINER_VCPU: "0.5",
+			PNCAM_CONTAINER_MEMORY_MIB: "2048",
+			PNCAM_CONTAINER_DISK_MB: "6000",
+      PNCAM_SERVER_MAX_CONNECTIONS: "1024",
+      PNCAM_SERVER_MAX_TLS_HANDSHAKES: "64",
+      PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: "80",
+      PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "30",
+		});
+		await object.fetch(wsRequest());
+		expect(container.start).toHaveBeenCalledWith(expect.objectContaining({
+			instance: { vcpu: 0.5, memoryMib: 2048, diskMb: 6000 },
+      env: {
+        VLESS_UUIDS: "de305d54-75b4-431b-adb2-eb6b9e546014",
+        PNCAM_SERVER_MAX_CONNECTIONS: "1024",
+        PNCAM_SERVER_MAX_TLS_HANDSHAKES: "64",
+        PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: "80",
+        PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "30",
+      },
+		}));
+	});
+
+	it("rejects out-of-range Cloudflare Worker resource and server variables", async () => {
+		const { object, container } = createContainer(false, true, {
+			PNCAM_CONTAINER_MEMORY_MIB: "128",
+		});
+		await expect(object.fetch(wsRequest())).rejects.toThrow("PNCAM_CONTAINER_MEMORY_MIB");
+		expect(container.start).not.toHaveBeenCalled();
+	});
+
+
+  it("rejects invalid Rust server tuning variables", async () => {
+    const { object, container } = createContainer(false, true, { PNCAM_SERVER_MAX_CONNECTIONS: "0" });
+    await expect(object.fetch(wsRequest())).rejects.toThrow("PNCAM_SERVER_MAX_CONNECTIONS");
+    expect(container.start).not.toHaveBeenCalled();
+  });
+
+
+	it("restarts Rust with the complete enabled UUID list after account creation", async () => {
+		const { object, container } = createContainer();
+		await object.fetch(wsRequest());
+		const login = await object.fetch(new Request("https://example.com/api/login", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ password: "test-admin-password" }),
+		}));
+		const { token } = await login.json() as { token: string };
+		const addedUuid = "00000000-0000-4000-8000-000000000001";
+		const created = await object.fetch(new Request("https://example.com/api/accounts", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+			body: JSON.stringify({ uuid: addedUuid, name: "Second account" }),
+		}));
+		expect(created.status).toBe(201);
+		await object.fetch(wsRequest("https://example.com/ws?after-create=1"));
+		expect(container.destroy).toHaveBeenCalledOnce();
+		expect(container.start).toHaveBeenCalledTimes(2);
+		expect(container.start).toHaveBeenLastCalledWith(expect.objectContaining({
+			env: {
+            VLESS_UUIDS: `${addedUuid},de305d54-75b4-431b-adb2-eb6b9e546014`,
+            PNCAM_SERVER_MAX_CONNECTIONS: "512",
+            PNCAM_SERVER_MAX_TLS_HANDSHAKES: "32",
+            PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: "48",
+            PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "25",
+          },
+		}));
 	});
 
 	it("reuses the successful listener readiness check for later sessions", async () => {
@@ -171,7 +248,95 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(container.setInactivityTimeout).toHaveBeenCalledOnce();
 	});
 
-	it("rejects non-WebSocket requests before starting the container", async () => {
+	it("keeps admin sessions in Durable Object storage and revokes them on logout", async () => {
+    const { object } = createContainer(false, false);
+    const login = await object.fetch(new Request("https://example.com/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "test-admin-password" }),
+    }));
+    expect(login.status).toBe(200);
+    const { token } = await login.json() as { token: string };
+    expect(token).toBeTruthy();
+
+    const accounts = await object.fetch(new Request("https://example.com/api/accounts", {
+      headers: { Authorization: `Bearer ${token}` },
+    }));
+    expect(accounts.status).toBe(200);
+    expect(await accounts.json()).toMatchObject({ accounts: [], online: [] });
+
+    const logout = await object.fetch(new Request("https://example.com/api/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    }));
+    expect(logout.status).toBe(200);
+
+    const rejected = await object.fetch(new Request("https://example.com/api/accounts", {
+      headers: { Authorization: `Bearer ${token}` },
+    }));
+    expect(rejected.status).toBe(401);
+  });
+
+  it("creates VPN accounts with generated UUID without a runtime UUID secret", async () => {
+    const { object, container } = createContainer(false, false);
+    Object.defineProperty(object, "env", {
+      configurable: true,
+      value: { PNCAM_ADMIN_PASSWORD: "test-admin-password" },
+    });
+    const login = await object.fetch(new Request("https://example.com/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "test-admin-password" }),
+    }));
+    expect(login.status).toBe(200);
+    const { token } = await login.json() as { token: string };
+
+    const created = await object.fetch(new Request("https://example.com/api/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ name: "Generated user" }),
+    }));
+    expect(created.status).toBe(201);
+    const { account } = await created.json() as { account: { uuid: string; deviceLimit: number; name: string } };
+    expect(account.uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(account.deviceLimit).toBe(1);
+    expect(account.name).toBe("Generated user");
+    expect(container.start).not.toHaveBeenCalled();
+  });
+
+		it("accepts configurable device limits and rejects invalid values", async () => {
+		const { object } = createContainer(false, false);
+		const login = await object.fetch(new Request("https://example.com/api/login", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ password: "test-admin-password" }),
+		}));
+		const { token } = await login.json() as { token: string };
+		const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+		const created = await object.fetch(new Request("https://example.com/api/accounts", {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ name: "Two devices", deviceLimit: 2 }),
+		}));
+		expect(created.status).toBe(201);
+		const { account } = await created.json() as { account: { uuid: string; deviceLimit: number } };
+		expect(account.deviceLimit).toBe(2);
+		const updated = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
+			method: "PATCH",
+			headers,
+			body: JSON.stringify({ deviceLimit: 3 }),
+		}));
+		expect(updated.status).toBe(200);
+		expect((await updated.json() as { account: { deviceLimit: number } }).account.deviceLimit).toBe(3);
+		const invalid = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
+			method: "PATCH",
+			headers,
+			body: JSON.stringify({ deviceLimit: 0 }),
+		}));
+		expect(invalid.status).toBe(400);
+	});
+
+it("rejects non-WebSocket requests before starting the container", async () => {
 		const { object, container } = createContainer();
 		const response = await object.fetch(new Request("https://example.com/ws"));
 		expect(response.status).toBe(426);
@@ -187,9 +352,8 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		expect(container.start).not.toHaveBeenCalled();
 	});
 
-	it("rejects missing UUID configuration", async () => {
-		const { object, container } = createContainer();
-		Object.defineProperty(object, "env", { value: { VLESS_UUID: "" } });
+	it("does not start the Rust engine when there are no enabled accounts", async () => {
+		const { object, container } = createContainer(false, false);
 		const response = await object.fetch(wsRequest());
 		expect(response.status).toBe(503);
 		expect(container.start).not.toHaveBeenCalled();

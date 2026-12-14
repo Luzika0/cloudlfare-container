@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PN-CAM Control Panel</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
+:root{color-scheme:light;--bg:#f6fbfa;--surface:#fff;--mint:#2AE8C6;--mint-dark:#079e86;--mint-soft:#e7fbf6;--ink:#142c29;--muted:#718581;--line:#e4efec;--danger:#c34d59;--danger-soft:#fff0f1;--shadow:0 14px 40px rgba(23,75,65,.075);--shadow-hover:0 18px 46px rgba(23,75,65,.12)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 8% 0%,rgba(42,232,198,.14),transparent 32%),radial-gradient(ellipse at 95% 18%,rgba(42,232,198,.10),transparent 27%),var(--bg);font:15px/1.6 'DM Sans',system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+button,input{font:inherit}.wrap{max-width:1180px;margin:auto;padding:38px 24px 64px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:30px;animation:rise .55s ease both}
+.brand{font:800 27px/1.1 'Manrope',sans-serif;letter-spacing:-1.2px;color:var(--ink)}.brand span{color:var(--mint-dark)}
+.sub,.muted{color:var(--muted);font-size:13px}.top .sub{margin-top:6px;letter-spacing:2px;font-size:10px;font-weight:700}
+.card{position:relative;background:rgba(255,255,255,.94);border:1px solid rgba(220,237,232,.95);border-radius:20px;padding:24px;box-shadow:var(--shadow);backdrop-filter:blur(12px);transition:transform .22s ease,box-shadow .22s ease,border-color .22s ease;animation:rise .55s ease both}
+.card h2{font:750 19px/1.3 'Manrope',sans-serif;letter-spacing:-.45px;margin:0 0 8px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px;margin:0 0 20px}.grid .card{overflow:hidden;min-height:128px}
+.grid .card:after{content:"";position:absolute;width:115px;height:115px;border-radius:50%;right:-36px;top:-43px;background:rgba(42,232,198,.12);pointer-events:none}
+.label{font-size:11px;color:var(--muted);letter-spacing:1.15px;font-weight:800}
+.stat{position:relative;z-index:1;font:800 34px/1.25 'Manrope',sans-serif;letter-spacing:-1.3px;margin-top:12px;color:var(--ink);font-variant-numeric:tabular-nums}
+.row{display:flex;gap:14px;align-items:end;flex-wrap:wrap}.field{flex:1;min-width:165px}
+label{display:block;font-size:12px;color:#536c66;font-weight:700;margin-bottom:7px}
+input{width:100%;padding:12px 14px;border:1px solid #dce9e5;border-radius:11px;background:#fbfefd;color:var(--ink);outline:none;transition:border-color .2s,box-shadow .2s,background .2s}
+input::placeholder{color:#a0b1ac}input:focus{border-color:var(--mint-dark);background:#fff;box-shadow:0 0 0 4px rgba(42,232,198,.16)}
+button{border:1px solid transparent;border-radius:11px;padding:11px 17px;background:linear-gradient(135deg,#35edcc,#20d9b8);color:#073b32;font-size:13px;font-weight:800;letter-spacing:.05px;cursor:pointer;box-shadow:0 5px 14px rgba(42,232,198,.18);transition:transform .18s ease,box-shadow .18s ease,filter .18s ease}
+button:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(42,232,198,.25);filter:saturate(1.08)}button:active{transform:translateY(0) scale(.98)}
+button:focus-visible{outline:3px solid rgba(7,158,134,.3);outline-offset:3px}
+button.secondary{background:#eff9f6;color:#23675b;border-color:#d9f1e9;box-shadow:none}button.secondary:hover{background:#e3f8f1;box-shadow:0 6px 16px rgba(25,110,91,.09)}
+button.danger{background:var(--danger-soft);color:var(--danger);border-color:#ffe0e2;box-shadow:none}button.danger:hover{background:#ffe4e6;box-shadow:0 6px 16px rgba(195,77,89,.1)}
+.hidden{display:none!important}.login{max-width:430px;margin:11vh auto;padding:32px}.login h2{font-size:22px}.login form{margin-top:22px}.login form button{width:100%;margin-top:3px}
+.error{color:var(--danger);font-size:13px;font-weight:600}
+.table-wrap{overflow:auto;margin-top:18px;border:1px solid var(--line);border-radius:14px}
+table{width:100%;border-collapse:separate;border-spacing:0;min-width:790px;background:#fff}
+th,td{text-align:left;padding:15px 13px;border-bottom:1px solid #edf3f1;vertical-align:middle}
+th{font-size:10px;color:#738781;letter-spacing:1px;font-weight:800;background:#f7fbfa;white-space:nowrap}
+tbody tr{transition:background .18s ease}tbody tr:hover{background:#f8fdfb}tbody tr:last-child td{border-bottom:0}td{font-size:13px}td b{font-weight:750}
+td code{display:inline-block;max-width:220px;font:11px/1.5 'DM Sans',monospace;color:#49645d;overflow-wrap:anywhere;background:#f5faf8;padding:5px 7px;border-radius:6px}
+td .sub{font-size:11px;margin-top:3px}td button{padding:8px 10px;font-size:11px}td .actions{gap:6px}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:5px 10px;font-size:11px;font-weight:800;white-space:nowrap}
+.online{background:#e5faf3;color:#087c65}.online:before{content:"";width:6px;height:6px;border-radius:50%;background:#16b994;box-shadow:0 0 0 3px rgba(22,185,148,.12)}
+.offline{background:#f1f5f3;color:#7b8c86}.disabled{background:#fff4e8;color:#a45c16}
+.actions{display:flex;gap:7px;flex-wrap:wrap}#message{min-height:20px;margin:12px 0 0;font-weight:600}#refresh{min-width:95px}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+@media(hover:hover){.card:hover{border-color:#d4eee6;box-shadow:var(--shadow-hover)}}
+@media(max-width:760px){.wrap{padding:24px 15px 45px}.grid{gap:11px}.card{padding:19px;border-radius:16px}.stat{font-size:30px}.row{align-items:stretch}.field{min-width:calc(50% - 8px)}}
+@media(max-width:520px){.wrap{padding:19px 12px 36px}.top{margin-bottom:20px}.brand{font-size:24px}.grid{grid-template-columns:1fr;gap:10px}.grid .card{min-height:95px;padding:17px}.stat{margin-top:5px;font-size:28px}.field{min-width:100%}.login{margin:8vh auto;padding:24px}.card{padding:17px}.card h2{font-size:17px}.row>button{width:100%}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+/* High-contrast, larger account creation form */
+.create-card{padding:30px 32px 26px;border:1px solid #b9e8dc;border-top:5px solid #079e86;background:linear-gradient(135deg,#ffffff 0%,#f2fffb 100%);box-shadow:0 18px 48px rgba(7,91,75,.13);animation:rise .65s ease both}
+.create-card:hover{border-color:#91dcca;box-shadow:0 22px 54px rgba(7,91,75,.17)}
+.create-heading{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:25px}
+.create-heading h2{font-size:26px!important;font-weight:800!important;letter-spacing:-.8px!important;color:#103d35;margin:5px 0 4px!important}
+.create-heading p{margin:0;color:#55736b;font-size:15px;font-weight:500}
+.eyebrow{font-size:11px;letter-spacing:1.8px;font-weight:800;color:#07866f}
+.create-icon{display:grid;place-items:center;flex:0 0 54px;width:54px;height:54px;border-radius:17px;background:#d8fbf1;color:#087b68;font-size:32px;font-weight:500;box-shadow:inset 0 0 0 1px #a8ecdb}
+.create-form{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(180px,.7fr);gap:22px 20px;align-items:start}
+.create-form .field{min-width:0}
+.create-form label{font-size:14px;font-weight:800;color:#183f37;margin-bottom:9px}
+.create-form input{min-height:52px;padding:13px 15px;border:1.5px solid #c4ddd5;border-radius:12px;background:#fff;font-size:15px;font-weight:600;color:#173d35;box-shadow:0 2px 5px rgba(16,61,53,.035)}
+.create-form input::placeholder{font-size:14px;color:#819992;font-weight:500}
+.create-form input:focus{border-color:#078f77;box-shadow:0 0 0 4px rgba(42,232,198,.22)}
+.create-form small{display:block;margin-top:7px;color:#607b73;font-size:12px;font-weight:500}
+.uuid-field{grid-column:1/-1}
+.uuid-control{display:flex;gap:10px;align-items:stretch}
+.uuid-control input{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:14px}
+.generate-btn{flex:0 0 auto;padding:0 18px!important;min-height:52px;border:1px solid #9bdaca!important;background:#dff9f1!important;color:#075f50!important;font-size:13px!important;font-weight:800!important;box-shadow:none!important}
+.generate-btn:hover{background:#c9f5e8!important;box-shadow:0 6px 16px rgba(7,95,80,.12)!important}
+.create-submit{grid-column:1/-1;display:flex;align-items:center;gap:18px;padding-top:2px}
+.create-btn{min-height:54px;min-width:230px;padding:0 24px!important;border-radius:12px!important;background:linear-gradient(115deg,#087d69,#0aa88d)!important;color:#fff!important;font-size:15px!important;font-weight:800!important;letter-spacing:.1px;box-shadow:0 9px 22px rgba(7,125,105,.25)!important}
+.create-btn span{margin-left:12px;font-size:19px}
+.create-btn:hover{background:linear-gradient(115deg,#066b5b,#07977e)!important;box-shadow:0 12px 26px rgba(7,125,105,.32)!important}
+.helper-note{margin:0;color:#476c62;font-size:13px;font-weight:600}
+.create-message{min-height:20px;margin:14px 0 0;color:#08745f;font-size:14px;font-weight:700}
+@media(max-width:650px){.create-card{padding:22px 18px}.create-heading{align-items:flex-start}.create-heading h2{font-size:22px!important}.create-form{grid-template-columns:1fr;gap:17px}.uuid-field,.create-submit{grid-column:auto}.uuid-control{flex-direction:column}.generate-btn{min-height:46px}.create-submit{align-items:stretch;flex-direction:column;gap:10px}.create-btn{width:100%;min-width:0}.helper-note{font-size:12px}}
+</style></head><body><main class="wrap">
+<header class="top"><div><div class="brand">PN-<span>CAM</span></div><div class="sub">VPN CONTROL PANEL</div></div><button id="logout" class="secondary hidden">Sign out</button></header>
+<section id="login" class="card login"><h2>Administrator login</h2><p class="muted">Sign in to manage VPN accounts and simultaneous device limits.</p><form id="loginForm"><label>Admin password</label><input id="password" type="password" autocomplete="current-password" required><p><button>Sign in</button></p></form><div id="loginError" class="error"></div></section>
+<section id="panel" class="hidden"><div class="grid"><div class="card"><div class="label">TOTAL ACCOUNTS</div><div class="stat" id="total">0</div></div><div class="card"><div class="label">ONLINE CONNECTIONS</div><div class="stat" id="online">0</div></div><div class="card"><div class="label">ENABLED ACCOUNTS</div><div class="stat" id="enabled">0</div></div></div>
+<section class="card create-card"><div class="create-heading"><div><span class="eyebrow">ACCOUNT MANAGEMENT</span><h2>Create VPN account</h2><p>Set up a new VPN identity and choose how many devices may connect at once.</p></div><span class="create-icon" aria-hidden="true">＋</span></div><form id="createForm" class="create-form"><div class="field uuid-field"><label for="uuid">VPN UUID</label><div class="uuid-control"><input id="uuid" placeholder="A UUID will be generated automatically" autocomplete="off" spellcheck="false"><button type="button" class="secondary generate-btn" id="generateUuid">↻ Generate UUID</button></div><small>Unique identifier used by the VPN client.</small></div><div class="field"><label for="deviceLimit">Device limit</label><input id="deviceLimit" type="number" min="1" max="100" step="1" value="1" required><small>Maximum simultaneous connections (1–100).</small></div><div class="field"><label for="name">Account name</label><input id="name" placeholder="e.g. User 01" maxlength="64"><small>A label to help you identify this account.</small></div><div class="create-submit"><button type="submit" class="create-btn">Create VPN account <span aria-hidden="true">→</span></button><p class="helper-note">Connection slots are released when their WebSocket sessions close.</p></div></form><p id="message" class="create-message" role="status" aria-live="polite"></p></section>
+<div class="card" style="margin-top:18px"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">Accounts</h2><div class="sub">Online sessions are counted against each account's device limit.</div></div><button class="secondary" id="refresh">Refresh</button></div><div class="table-wrap"><table><thead><tr><th>Account</th><th>UUID</th><th>Device Limit</th><th>Status</th><th>Online</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div></div></section></main>
+<script>
+let token=sessionStorage.getItem("pncam-token")||"";const $=id=>document.getElementById(id);
+function generateUuid(){$("uuid").value=crypto.randomUUID()}
+$("generateUuid").onclick=generateUuid;
+async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{"Content-Type":"application/json","Authorization":"Bearer "+token,...opts.headers}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request failed");return d}
+function loginView(){$("login").classList.remove("hidden");$("panel").classList.add("hidden");$("logout").classList.add("hidden")}
+function showPanel(){$("login").classList.add("hidden");$("panel").classList.remove("hidden");$("logout").classList.remove("hidden");load()}
+$("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="";try{const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:$("password").value})});const d=await r.json();if(!r.ok)throw Error(d.error||"Login failed");token=d.token;sessionStorage.setItem("pncam-token",token);$("password").value="";showPanel()}catch(e){$("loginError").textContent=e.message}};
+$("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch{}token="";sessionStorage.removeItem("pncam-token");loginView()};
+$("createForm").onsubmit=async e=>{e.preventDefault();$("message").textContent="";try{if(!$("uuid").value.trim())generateUuid();const d=await api("/api/accounts",{method:"POST",body:JSON.stringify({uuid:$("uuid").value,name:$("name").value,deviceLimit:Number($("deviceLimit").value)})});$("message").textContent="Account created. UUID: "+d.account.uuid;load()}catch(e){$("message").textContent=e.message}};
+$("refresh").onclick=load;
+async function change(uuid,body){try{await api("/api/accounts/"+uuid,{method:"PATCH",body:JSON.stringify(body)});load()}catch(e){alert(e.message)}}
+async function remove(uuid){if(!confirm("Delete this account and disconnect it?"))return;try{await api("/api/accounts/"+uuid,{method:"DELETE"});load()}catch(e){alert(e.message)}}
+async function disconnect(uuid){try{await api("/api/disconnect",{method:"POST",body:JSON.stringify({uuid})});load()}catch(e){alert(e.message)}}
+function editLimit(uuid,current){const value=prompt("Maximum simultaneous connections (1–100):",String(current));if(value===null)return;const limit=Number(value);if(!Number.isInteger(limit)||limit<1||limit>100){alert("Enter a whole number from 1 to 100.");return}change(uuid,{deviceLimit:limit})}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+async function load(){try{const d=await api("/api/accounts");const online=new Map();for(const session of d.online)online.set(session.uuid,(online.get(session.uuid)||0)+1);$("total").textContent=d.accounts.length;$("online").textContent=d.online.length;$("enabled").textContent=d.accounts.filter(a=>a.enabled).length;$("rows").innerHTML=d.accounts.map(a=>{const count=online.get(a.uuid)||0;return '<tr><td><b>'+esc(a.name)+'</b><div class="sub">'+esc(a.createdAt.slice(0,10))+'</div></td><td><code>'+esc(a.uuid)+'</code></td><td><b>'+count+' / '+a.deviceLimit+'</b><div><button class="secondary" onclick="editLimit(\''+a.uuid+'\','+a.deviceLimit+')">Change limit</button></div></td><td><span class="pill '+(a.enabled?'online':'disabled')+'">'+(a.enabled?'Enabled':'Disabled')+'</span></td><td><span class="pill '+(count?'online':'offline')+'">'+(count?'Online':'Offline')+'</span></td><td><div class="actions"><button class="secondary" onclick="change(\''+a.uuid+'\',{enabled:'+(!a.enabled)+'})">'+(a.enabled?'Disable':'Enable')+'</button>'+(count?'<button class="danger" onclick="disconnect(\''+a.uuid+'\')">Disconnect all</button>':'')+'<button class="danger" onclick="remove(\''+a.uuid+'\')">Delete</button></div></td></tr>'}).join("")||'<tr><td colspan="6" class="muted">No accounts yet.</td></tr>'}catch(e){if(e.message==="Unauthorized"){token="";sessionStorage.removeItem("pncam-token");loginView()}else $("message").textContent=e.message}}
+generateUuid();if(token)showPanel();else loginView();
+</script></body></html>
