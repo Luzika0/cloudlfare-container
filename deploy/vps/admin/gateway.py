@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Lightweight VLESS WebSocket admission gateway with SQLite session/HWID tracking."""
-import asyncio, hashlib, os, sqlite3, time, uuid
+import asyncio, datetime, hashlib, os, sqlite3, time, uuid
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
 DB = os.path.join(os.environ.get("DATA_DIR", "/data"), "pncam.sqlite3")
 UPSTREAM = os.environ.get("VPN_WS_UPSTREAM", "ws://vpn:8080/ws")
 sessions = {}
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")
 
 def db():
     con = sqlite3.connect(DB, timeout=10)
@@ -33,18 +36,18 @@ def admit(client_uuid, fp, headers, session_id):
         con.execute("BEGIN IMMEDIATE")
         account = con.execute("SELECT enabled,device_limit,hwid_limit FROM accounts WHERE uuid=?", (client_uuid,)).fetchone()
         if not account or not account["enabled"]:
-            return False, "Account disabled or not found"
+            return False, "Account disabled or not found", ""
         active = con.execute("SELECT COUNT(*) FROM active_sessions WHERE uuid=?", (client_uuid,)).fetchone()[0]
         if active >= account["device_limit"]:
-            return False, "Simultaneous connection limit reached"
+            return False, "Simultaneous connection limit reached", ""
         if fp:
             if con.execute("SELECT 1 FROM device_bans WHERE uuid=? AND fingerprint=?", (client_uuid, fp)).fetchone():
-                return False, "Device is banned"
+                return False, "Device is banned", ""
             known = con.execute("SELECT 1 FROM devices WHERE uuid=? AND fingerprint=?", (client_uuid, fp)).fetchone()
             count = con.execute("SELECT COUNT(*) FROM devices WHERE uuid=?", (client_uuid,)).fetchone()[0]
             if not known and account["hwid_limit"] > 0 and count >= account["hwid_limit"]:
-                return False, "Registered HWID limit reached"
-            now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                return False, "Registered HWID limit reached", ""
+            now = utc_now()
             con.execute("""INSERT INTO devices(uuid,fingerprint,model,os,client,first_seen,last_seen,last_ip)
                 VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(uuid,fingerprint) DO UPDATE SET
                 model=excluded.model,os=excluded.os,client=excluded.client,last_seen=excluded.last_seen,last_ip=excluded.last_ip""",
@@ -54,11 +57,11 @@ def admit(client_uuid, fp, headers, session_id):
                  now, now, headers.get("X-Forwarded-For","")[:80]))
             count = con.execute("SELECT COUNT(*) FROM devices WHERE uuid=?", (client_uuid,)).fetchone()[0]
             con.execute("UPDATE accounts SET peak_devices=MAX(peak_devices,?) WHERE uuid=?", (count,client_uuid))
-        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        now = utc_now()
         con.execute("INSERT INTO active_sessions(session_id,uuid,fingerprint,connected_at) VALUES(?,?,?,?)",
                     (session_id,client_uuid,fp,now))
         con.commit()
-        return True, ""
+        return True, "", now
     except Exception:
         con.rollback()
         raise
@@ -76,7 +79,7 @@ def has_disconnect(uuid_value, fp, connected_at):
     con = db()
     try:
         row = con.execute("""SELECT 1 FROM disconnect_requests
-            WHERE uuid=? AND datetime(created_at)>=datetime(?) AND (fingerprint='' OR fingerprint=?) LIMIT 1""",
+            WHERE uuid=? AND created_at>=? AND (fingerprint='' OR fingerprint=?) LIMIT 1""",
             (uuid_value, connected_at, fp)).fetchone()
         return row is not None
     finally:
@@ -92,7 +95,7 @@ async def relay(client):
     client_uuid = str(uuid.UUID(bytes=first[1:17]))
     fp = fingerprint(headers)
     session_id = str(uuid.uuid4())
-    admitted, reason = admit(client_uuid, fp, headers, session_id)
+    admitted, reason, connected_at = admit(client_uuid, fp, headers, session_id)
     if not admitted:
         await client.close(code=1013, reason=reason)
         return
@@ -105,10 +108,9 @@ async def relay(client):
             async for message in source:
                 await target.send(message)
         async def watch_disconnect():
-            connected = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             while True:
                 await asyncio.sleep(0.5)
-                if has_disconnect(client_uuid, fp, connected):
+                if has_disconnect(client_uuid, fp, connected_at):
                     await client.close(code=4002, reason="Disconnected by administrator")
                     await upstream.close(code=4002, reason="Disconnected by administrator")
                     return
@@ -142,7 +144,7 @@ async def main():
         con.commit()
     finally:
         con.close()
-    async with serve(relay, "0.0.0.0", 8082, max_size=None, ping_interval=25, ping_timeout=20):
+    async with serve(relay, "0.0.0.0", 8082, max_size=1048576, ping_interval=25, ping_timeout=20):
         await asyncio.Future()
 
 if __name__ == "__main__":
