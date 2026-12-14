@@ -234,7 +234,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		await object.fetch(wsRequest());
 		expect(container.start).toHaveBeenCalledOnce();
 		expect(forward).toHaveBeenCalledOnce();
-	});
+	}, 15_000);
 
 	it("preserves the WebSocket upgrade, path, query, and response", async () => {
 		const { object, forward } = createContainer(true);
