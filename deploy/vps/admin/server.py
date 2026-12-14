@@ -9,6 +9,7 @@ UUID_FILE = os.environ.get("VLESS_UUID_FILE", os.path.join(DATA, "vless-uuids"))
 DOMAIN = os.environ.get("DOMAIN", "")
 VPN_ADDRESS = os.environ.get("VPN_ADDRESS") or "104.18.36.89"
 SETUP_TOKEN = os.environ.get("SETUP_TOKEN", "")
+MAX_CONNECTION_LIMIT = max(1, int(os.environ.get("PNCAM_SERVER_MAX_CONNECTIONS", "3200")))
 DOCKER_HOST = os.environ.get("DOCKER_HOST", "docker-proxy:2375")
 LOGIN_FAILURES = {}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -222,9 +223,9 @@ class Handler(BaseHTTPRequestHandler):
             device_limit = body.get("deviceLimit", 1)
             hwid_limit = body.get("hwidLimit", 0)
             if (not UUID_RE.fullmatch(requested) or not isinstance(name,str) or len(name.strip()) > 64
-                or not isinstance(device_limit,int) or isinstance(device_limit,bool) or not 1 <= device_limit <= 100
+                or not isinstance(device_limit,int) or isinstance(device_limit,bool) or not 1 <= device_limit <= MAX_CONNECTION_LIMIT
                 or not isinstance(hwid_limit,int) or isinstance(hwid_limit,bool) or not 0 <= hwid_limit <= 1000):
-                send_json(self, 400, {"error":"Invalid UUID/name or limits (connections 1–100; HWID 0–1000)"}); return
+                send_json(self, 400, {"error":"Invalid UUID/name or limits (connections 1–%s; HWID 0–1000" % MAX_CONNECTION_LIMIT)"}); return
             with db() as con:
                 try:
                     con.execute("INSERT INTO accounts(uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices) VALUES(?,?,1,?,?,?,0)",
@@ -281,8 +282,8 @@ class Handler(BaseHTTPRequestHandler):
                 send_json(self,400,{"error":"enabled must be boolean"}); return
             if "name" in body and (not isinstance(body["name"],str) or len(body["name"].strip())>64):
                 send_json(self,400,{"error":"Invalid account name"}); return
-            if "deviceLimit" in body and (not isinstance(body["deviceLimit"],int) or isinstance(body["deviceLimit"],bool) or not 1<=body["deviceLimit"]<=100):
-                send_json(self,400,{"error":"Connection limit must be an integer from 1 to 100"}); return
+            if "deviceLimit" in body and (not isinstance(body["deviceLimit"],int) or isinstance(body["deviceLimit"],bool) or not 1<=body["deviceLimit"]<=MAX_CONNECTION_LIMIT):
+                send_json(self,400,{"error":"Connection limit must be an integer from 1 to %s" % MAX_CONNECTION_LIMIT"}); return
             if "hwidLimit" in body and (not isinstance(body["hwidLimit"],int) or isinstance(body["hwidLimit"],bool) or not 0<=body["hwidLimit"]<=1000):
                 send_json(self,400,{"error":"HWID limit must be an integer from 0 to 1000"}); return
             if "enabled" in body: con.execute("UPDATE accounts SET enabled=? WHERE uuid=?",(int(body["enabled"]),uuid))
