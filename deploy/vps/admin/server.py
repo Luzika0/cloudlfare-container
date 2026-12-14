@@ -294,13 +294,23 @@ class Handler(BaseHTTPRequestHandler):
                 con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
                     (uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat()))
             updated = con.execute("SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices FROM accounts WHERE uuid=?",(uuid,)).fetchone()
-        try: sync_uuids(); restart_vpn()
-        except Exception as e: send_json(self,503,{"error":str(e),"saved":True}); return
+        if "enabled" in body:
+            try: sync_uuids(); restart_vpn()
+            except Exception as e: send_json(self,503,{"error":str(e),"saved":True}); return
         send_json(self,200,{"account":{"uuid":updated["uuid"],"name":updated["name"],"enabled":bool(updated["enabled"]),"createdAt":updated["created_at"],"deviceLimit":updated["device_limit"],"hwidLimit":updated["hwid_limit"],"peakDevices":updated["peak_devices"]}})
 
     def do_DELETE(self):
         path = urllib.parse.urlsplit(self.path).path
         if not self.auth(): send_json(self,401,{"error":"Unauthorized"}); return
+        if path == "/api/devices":
+            account_uuid = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("uuid", [""])[0].lower()
+            if not UUID_RE.fullmatch(account_uuid):
+                send_json(self,400,{"error":"Invalid UUID"}); return
+            with db() as con:
+                if not con.execute("SELECT 1 FROM accounts WHERE uuid=?",(account_uuid,)).fetchone():
+                    send_json(self,404,{"error":"Account not found"}); return
+                con.execute("DELETE FROM devices WHERE uuid=?",(account_uuid,))
+            send_json(self,200,{"ok":True,"bansPreserved":True}); return
         match = re.fullmatch(r"/api/accounts/([0-9a-f-]+)",path,re.I)
         if not match: send_json(self,404,{"error":"Not found"}); return
         import datetime
