@@ -220,6 +220,7 @@ set_resource_default() {
 }
 set_resource_default VPN_CPUS 0.5 1
 set_resource_default VPN_MEMORY_LIMIT 128m 512m
+set_resource_default VPN_MEMORY_LIMIT 750m 512m
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS 128 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS 512 3200
 # Migrate previous installer defaults to the requested TLS handshake limit.
