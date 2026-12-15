@@ -137,7 +137,7 @@ The VPN server defaults are:
 | `VPN_MEMORY_LIMIT` | `512m` | Memory limit for the VPN container |
 | `PNCAM_SERVER_MAX_CONNECTIONS` | `3200` | Maximum concurrent connections |
 | `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `3200` | Maximum concurrent TLS handshakes |
-| `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `40` | Maximum connections from one IP |
+| `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `3200` | Maximum connections from one IP |
 | `PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS` | `10` | Graceful shutdown timeout in seconds |
 
 These are configurable in `.env` at `/opt/pncam-vps/deploy/vps/.env`. Compose uses the defaults above when a variable is unset; explicit values in `.env` take precedence. The installer also updates the previous installer-generated resource defaults when upgrading an existing deployment, while preserving customized values.
