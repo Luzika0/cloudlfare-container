@@ -45,18 +45,9 @@ OS_ID="${ID:-unknown}"
 OS_VERSION="${VERSION_ID:-unknown}"
 OS_LIKE="${ID_LIKE:-}"
 
-# WARP wrapper is mandatory; block installation before package changes if unavailable.
-say "Checking mandatory Cloudflare WARP wrapper prerequisites."
-PROFILE_DEFAULT="/root/warp-setup/wg0.conf"
-printf 'WireGuard profile path [%s]: ' "$PROFILE_DEFAULT"
-IFS= read -r PROFILE_SOURCE
-[ -n "$PROFILE_SOURCE" ] || PROFILE_SOURCE="$PROFILE_DEFAULT"
-[ -r "$PROFILE_SOURCE" ] || fail "WARP profile is required. Generate wgcf wg0.conf first; installation is blocked."
-grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PrivateKey."
-grep -Eq '^[[:space:]]*Address[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Address."
-grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*$' "$PROFILE_SOURCE" || fail "WARP profile is missing [Peer]."
-grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PublicKey."
-grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Endpoint."
+# WARP is mandatory for VPN egress. Check host tunnel prerequisites now;
+# create or import the profile after the base OS tools (including Python) are ready.
+say "Checking mandatory Cloudflare WARP host prerequisites."
 [ -c /dev/net/tun ] || fail "/dev/net/tun is required; installation is blocked."
 command -v modprobe >/dev/null 2>&1 || fail "modprobe is required; installation is blocked."
 modprobe wireguard >/dev/null 2>&1 || fail "The host WireGuard kernel module could not be loaded; installation is blocked."
@@ -66,20 +57,28 @@ install_docker_systemd() {
   systemctl enable --now docker
 }
 
+install_docker_if_missing() {
+  if command -v docker >/dev/null 2>&1; then
+    say "Docker is already installed; skipping the Docker installer."
+  else
+    say "Docker is missing; installing Docker Engine and Compose plugin."
+    curl -fsSL https://get.docker.com | sh
+  fi
+  install_docker_systemd
+}
+
 case "$OS_ID" in
   ubuntu)
     say "Installing Docker prerequisites for Ubuntu $OS_VERSION..."
     apt_run -o DPkg::Lock::Timeout=600 update
     DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y ca-certificates curl tar python3
-    curl -fsSL https://get.docker.com | sh
-    install_docker_systemd
+    install_docker_if_missing
     ;;
   debian)
     say "Installing Docker prerequisites for Debian $OS_VERSION..."
     apt_run -o DPkg::Lock::Timeout=600 update
     DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y ca-certificates curl tar python3
-    curl -fsSL https://get.docker.com | sh
-    install_docker_systemd
+    install_docker_if_missing
     ;;
   almalinux|rocky|rhel|ol|oracle)
     say "Installing Docker on ${PRETTY_NAME:-$OS_ID}..."
@@ -135,6 +134,365 @@ esac
 command -v docker >/dev/null 2>&1 || fail "Docker CLI was not installed."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is unavailable. Check Docker installation."
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for the Cloudflare DNS setup step."
+
+# Create a WARP profile automatically when one is not already available.
+# wgcf is pinned to a release and its published checksum is verified before execution.
+prepare_warp_profile() {
+  PROFILE_DEFAULT="/root/warp-setup/wg0.conf"
+  PROFILE_SOURCE="${PNCAM_WARP_PROFILE:-$PROFILE_DEFAULT}"
+  WGCF_DIR="/root/warp-setup"
+  WGCF_ACCOUNT="$WGCF_DIR/wgcf-account.toml"
+  WGCF_PROFILE="$WGCF_DIR/wgcf-profile.conf"
+  WGCF_BIN="$WGCF_DIR/wgcf"
+  WGCF_VERSION="2.3.1"
+
+  mkdir -p "$WGCF_DIR"
+  chmod 700 "$WGCF_DIR"
+
+  if [ -n "${PNCAM_WARP_PROFILE:-}" ] && [ ! -r "$PROFILE_SOURCE" ]; then
+    fail "PNCAM_WARP_PROFILE does not point to a readable WireGuard profile."
+  fi
+
+  if [ ! -r "$PROFILE_SOURCE" ] && [ -r "$WGCF_PROFILE" ]; then
+    PROFILE_SOURCE="$WGCF_PROFILE"
+    say "Reusing the existing wgcf-generated WARP profile."
+  fi
+
+  if [ ! -r "$PROFILE_SOURCE" ]; then
+    case "$(uname -m)" in
+      x86_64|amd64) WGCF_ARCH="amd64" ;;
+      aarch64|arm64) WGCF_ARCH="arm64" ;;
+      armv7l|armv7*) WGCF_ARCH="armv7" ;;
+      *) fail "Automatic wgcf setup does not support CPU architecture $(uname -m)." ;;
+    esac
+
+    WGCF_ASSET="wgcf_${WGCF_VERSION}_linux_${WGCF_ARCH}"
+    WGCF_RELEASE_URL="https://github.com/ViRb3/wgcf/releases/download/v${WGCF_VERSION}"
+    if [ ! -x "$WGCF_BIN" ]; then
+      say "Downloading wgcf v$WGCF_VERSION for $WGCF_ARCH..."
+      WGCF_CHECKSUMS="$(mktemp)"
+      WGCF_DOWNLOAD="$(mktemp)"
+      curl -fsSL "$WGCF_RELEASE_URL/checksums.txt" -o "$WGCF_CHECKSUMS" ||
+        fail "Could not download the official wgcf checksums."
+      curl -fL "$WGCF_RELEASE_URL/$WGCF_ASSET" -o "$WGCF_DOWNLOAD" ||
+        fail "Could not download the official wgcf binary for $WGCF_ARCH."
+      WGCF_EXPECTED="$(awk -v asset="$WGCF_ASSET" '$2 == asset {print $1}' "$WGCF_CHECKSUMS")"
+      rm -f "$WGCF_CHECKSUMS"
+      [ -n "$WGCF_EXPECTED" ] || { rm -f "$WGCF_DOWNLOAD"; fail "No published SHA-256 checksum found for $WGCF_ASSET."; }
+      printf '%s  %s\n' "$WGCF_EXPECTED" "$WGCF_DOWNLOAD" | sha256sum -c - >/dev/null ||
+        { rm -f "$WGCF_DOWNLOAD"; fail "wgcf binary checksum verification failed."; }
+      install -m 700 "$WGCF_DOWNLOAD" "$WGCF_BIN"
+      rm -f "$WGCF_DOWNLOAD"
+    fi
+
+    if [ ! -s "$WGCF_ACCOUNT" ]; then
+      printf '\nCloudflare WARP registration requires accepting Cloudflare Terms of Service:\n'
+      printf 'https://www.cloudflare.com/application/terms/\n'
+      printf 'Do you accept these terms and want this installer to register a WARP device? [y/N] '
+      IFS= read -r WARP_TOS_ACCEPT
+      case "$WARP_TOS_ACCEPT" in y|Y|yes|YES) ;; *) fail "Cloudflare Terms of Service were not accepted; WARP registration was cancelled." ;; esac
+      say "Registering a new Cloudflare WARP device..."
+      (cd "$WGCF_DIR" && ./wgcf register --accept-tos) ||
+        fail "wgcf registration failed. Check outbound connectivity or Cloudflare registration rate limits, then rerun the installer."
+    else
+      say "Found an existing wgcf account; reusing it without registering another device."
+    fi
+
+    say "Generating the WARP WireGuard profile..."
+    (cd "$WGCF_DIR" && ./wgcf generate) ||
+      fail "wgcf could not generate a WireGuard profile from the existing account."
+    PROFILE_SOURCE="$WGCF_PROFILE"
+  fi
+
+  [ -r "$PROFILE_SOURCE" ] || fail "No readable WARP WireGuard profile was created or supplied."
+  grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PrivateKey."
+  grep -Eq '^[[:space:]]*Address[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Address."
+  grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*# Persist BBR + fair queueing when the running kernel provides BBR.
+# This is a host TCP setting; it does not change VLESS or Docker service limits.
+configure_tcp_bbr() {
+  if ! command -v modprobe >/dev/null 2>&1; then
+    say "modprobe is unavailable; keeping the host TCP congestion settings unchanged."
+    return 0
+  fi
+  modprobe tcp_bbr >/dev/null 2>&1 || true
+  if ! sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | tr ' ' '\n' | grep -qx bbr; then
+    say "This kernel does not expose TCP BBR; keeping existing TCP settings."
+    return 0
+  fi
+  mkdir -p /etc/sysctl.d /etc/modules-load.d
+  printf 'tcp_bbr\n' > /etc/modules-load.d/pncam-bbr.conf
+  cat > /etc/sysctl.d/99-pncam-network.conf <<'EOF'
+net.core.default_qdisc=fq
+net.ipv4.tcp_congestion_control=bbr
+EOF
+  if command -v sysctl >/dev/null 2>&1; then
+    sysctl -w net.core.default_qdisc=fq >/dev/null
+    sysctl -w net.ipv4.tcp_congestion_control=bbr >/dev/null
+    say "Enabled TCP BBR + fq and saved the settings across reboots."
+  else
+    say "BBR is available, but sysctl is missing; saved settings for a later boot."
+  fi
+}
+
+configure_tcp_bbr
+
+say "Cloudflare DNS setup (DNS-only / grey cloud)."
+printf 'Create an API token with Zone:Read, DNS:Read, and DNS:Edit permissions.\n'
+printf 'The token is used only now and is not written to disk.\n'
+printf 'Cloudflare API token: '
+stty -echo
+IFS= read -r CF_API_TOKEN
+stty echo
+printf '\n'
+[ -n "$CF_API_TOKEN" ] || fail "Cloudflare API token is required."
+export CF_API_TOKEN
+
+ZONE_DATA="$(python3 - <<'PY'
+import json, os, sys, urllib.request
+req=urllib.request.Request("https://api.cloudflare.com/client/v4/zones?per_page=50&status=active",
+    headers={"Authorization":"Bearer "+os.environ["CF_API_TOKEN"],"Accept":"application/json"})
+try:
+    with urllib.request.urlopen(req,timeout=25) as r: data=json.loads(r.read())
+    if not data.get("success"): raise RuntimeError(json.dumps(data.get("errors",[])))
+    zones=data.get("result",[])
+    if not zones: raise RuntimeError("No active Cloudflare zones found for this API token.")
+    for z in zones: print(z["id"]+"|"+z["name"])
+except Exception as e:
+    print("Cloudflare zone lookup failed: "+str(e),file=sys.stderr)
+    sys.exit(1)
+PY
+)" || fail "Could not retrieve Cloudflare zones. Check token permissions."
+
+printf '\n'
+printf '%s\n' 'Available Cloudflare zones:'
+printf '%s\n' "$ZONE_DATA" | awk -F '|' '{ printf "%d) %s\n", NR, $2 }'
+printf '%s' 'Choose zone number: '
+IFS= read -r ZONE_CHOICE
+case "$ZONE_CHOICE" in ''|*[!0-9]*) fail "Enter a valid zone number." ;; esac
+SELECTED_ZONE="$(printf '%s\n' "$ZONE_DATA" | sed -n "${ZONE_CHOICE}p")"
+ZONE_ID="${SELECTED_ZONE%%|*}"
+ZONE_NAME="${SELECTED_ZONE#*|}"
+[ -n "$ZONE_ID" ] && [ -n "$ZONE_NAME" ] || fail "Invalid zone selection."
+
+printf '\n'
+printf 'VPN hostname (e.g. vpn.%s, or @ for root): ' "$ZONE_NAME"
+IFS= read -r VPN_HOST
+[ -n "$VPN_HOST" ] || fail "VPN hostname is required."
+export CF_ZONE_ID="$ZONE_ID" CF_ZONE_NAME="$ZONE_NAME" CF_VPN_HOST="$VPN_HOST"
+DNS_RESULT="$(python3 - <<'PY'
+import json, os, re, sys, urllib.request, urllib.error, urllib.parse, ipaddress
+token=os.environ["CF_API_TOKEN"]
+zone_id=os.environ["CF_ZONE_ID"]
+suffix=os.environ["CF_ZONE_NAME"]
+host=os.environ["CF_VPN_HOST"].strip().lower().rstrip(".")
+if host=="@": host=suffix
+elif "." not in host: host=host+"."+suffix
+if host!=suffix and not host.endswith("."+suffix):
+    raise SystemExit("Hostname must be inside the selected Cloudflare zone "+suffix)
+if len(host)>253 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", p) for p in host.split(".")):
+    raise SystemExit("Invalid DNS hostname.")
+base="https://api.cloudflare.com/client/v4"
+def call(method,path,payload=None):
+    data=None if payload is None else json.dumps(payload).encode()
+    req=urllib.request.Request(base+path,data=data,method=method,
+      headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/json"})
+    try:
+        with urllib.request.urlopen(req,timeout=25) as r: result=json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("Cloudflare API HTTP %s: %s"%(e.code,e.read().decode("utf-8","replace")[:500]))
+    if not result.get("success"): raise RuntimeError("Cloudflare API error: "+json.dumps(result.get("errors",[])))
+    return result
+try:
+    with urllib.request.urlopen("https://api.ipify.org",timeout=15) as r: ip=r.read().decode().strip()
+    ipaddress.IPv4Address(ip)
+    query=urllib.parse.urlencode({"name":host,"per_page":100})
+    records=call("GET","/zones/%s/dns_records?%s"%(zone_id,query))["result"]
+    if any(item.get("type")=="CNAME" for item in records):
+        raise RuntimeError("A CNAME record already exists for this hostname. Remove it or choose another hostname.")
+    a_records=[item for item in records if item.get("type")=="A"]
+    body={"type":"A","name":host,"content":ip,"ttl":1,"proxied":False}
+    if a_records:
+        for existing in a_records:
+            rec=call("PUT","/zones/%s/dns_records/%s"%(zone_id,existing["id"]),body)["result"]
+        action="updated"
+    else:
+        rec=call("POST","/zones/%s/dns_records"%zone_id,body)["result"]
+        action="created"
+    if rec.get("proxied") is not False: raise RuntimeError("Cloudflare did not confirm DNS-only mode.")
+    print("%s|%s|%s"%(host,ip,action))
+except Exception as e:
+    print("Cloudflare DNS update failed: "+str(e),file=sys.stderr)
+    sys.exit(1)
+PY
+)" || fail "Cloudflare DNS configuration failed. Verify token permissions and hostname."
+unset CF_API_TOKEN CF_ZONE_ID CF_ZONE_NAME CF_VPN_HOST
+unset CF_API_TOKEN
+DOMAIN="$(printf '%s' "$DNS_RESULT" | cut -d'|' -f1)"
+VPS_IP="$(printf '%s' "$DNS_RESULT" | cut -d'|' -f2)"
+DNS_ACTION="$(printf '%s' "$DNS_RESULT" | cut -d'|' -f3)"
+[ -n "$DOMAIN" ] && [ -n "$VPS_IP" ] || fail "Could not read Cloudflare DNS result."
+say "DNS record $DNS_ACTION: $DOMAIN -> $VPS_IP (DNS-only)."
+
+if [ -e "$INSTALL_DIR" ]; then
+  say "Existing installation found at $INSTALL_DIR."
+  if [ -f "$COMPOSE_DIR/.env" ]; then
+    printf 'Keep existing .env and update application files? [y/N] '
+    read -r answer
+    [ "$answer" = "y" ] || [ "$answer" = "Y" ] || fail "Installation cancelled; existing files were not changed."
+  fi
+fi
+mkdir -p "$INSTALL_DIR"
+TMP_ARCHIVE="$(mktemp)"
+trap 'rm -f "$TMP_ARCHIVE"' EXIT HUP INT TERM
+say "Downloading VPS deployment from GitHub branch $BRANCH..."
+curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" -o "$TMP_ARCHIVE"
+tar -xzf "$TMP_ARCHIVE" --strip-components=1 -C "$INSTALL_DIR"
+
+mkdir -p "$COMPOSE_DIR"
+if [ ! -f "$COMPOSE_DIR/.env" ]; then
+  BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+  SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+  printf 'DOMAIN=%s\nVPN_ADDRESS=104.18.36.89\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nVPN_CPUS=1\nVPN_MEMORY_LIMIT=512m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=512\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=3200\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" > "$COMPOSE_DIR/.env"
+else
+  if ! grep -q '^DOMAIN=' "$COMPOSE_DIR/.env"; then printf '\nDOMAIN=%s\n' "$DOMAIN" >> "$COMPOSE_DIR/.env"; fi
+  sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN/" "$COMPOSE_DIR/.env"
+  if ! grep -q '^VPN_ADDRESS=' "$COMPOSE_DIR/.env"; then printf 'VPN_ADDRESS=104.18.36.89\n' >> "$COMPOSE_DIR/.env"; fi
+  if ! grep -q '^BOOTSTRAP_UUID=' "$COMPOSE_DIR/.env" || [ -z "$(sed -n 's/^BOOTSTRAP_UUID=//p' "$COMPOSE_DIR/.env")" ]; then
+    BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+    sed -i '/^BOOTSTRAP_UUID=/d' "$COMPOSE_DIR/.env"
+    printf 'BOOTSTRAP_UUID=%s\n' "$BOOTSTRAP_UUID" >> "$COMPOSE_DIR/.env"
+  fi
+  if ! grep -q '^SETUP_TOKEN=' "$COMPOSE_DIR/.env" || [ -z "$(sed -n 's/^SETUP_TOKEN=//p' "$COMPOSE_DIR/.env")" ]; then
+    SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    sed -i '/^SETUP_TOKEN=/d' "$COMPOSE_DIR/.env"
+    printf 'SETUP_TOKEN=%s\n' "$SETUP_TOKEN" >> "$COMPOSE_DIR/.env"
+  fi
+fi
+# Upgrade only values written by older installer defaults; preserve explicit user tuning.
+set_resource_default() {
+  key="$1"; old="$2"; new="$3"
+  if grep -q "^$key=" "$COMPOSE_DIR/.env"; then
+    current="$(sed -n "s/^$key=//p" "$COMPOSE_DIR/.env" | tail -n 1)"
+    if [ "$current" = "$old" ]; then
+      sed -i "s|^$key=.*|$key=$new|" "$COMPOSE_DIR/.env"
+    fi
+  else
+    printf '%s=%s\n' "$key" "$new" >> "$COMPOSE_DIR/.env"
+  fi
+}
+set_resource_default VPN_CPUS 0.5 1
+set_resource_default VPN_MEMORY_LIMIT 128m 512m
+set_resource_default PNCAM_SERVER_MAX_CONNECTIONS 128 3200
+set_resource_default PNCAM_SERVER_MAX_CONNECTIONS 512 3200
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 8 512
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 256 512
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 32 512
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 2 512
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 6 512
+set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 16 3200
+set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 40 3200
+set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 42 3200
+set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 60 3200
+set_resource_default PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS 25 10
+chmod 600 "$COMPOSE_DIR/.env"
+
+# Install the required WARP profile (IPv4 routing only; do not expose its private key).
+mkdir -p "$COMPOSE_DIR/warp"
+WARP_TARGET="$COMPOSE_DIR/warp/wg0.conf"
+[ ! -d "$WARP_TARGET" ] || rmdir "$WARP_TARGET" 2>/dev/null || fail "Unexpected non-empty directory at $WARP_TARGET"
+WARP_TEMP="$WARP_TARGET.tmp"
+awk '
+  /^\[Interface\][[:space:]]*$/ { section="interface"; print; next }
+  /^\[Peer\][[:space:]]*$/ { section="peer"; print; next }
+  section=="interface" && /^[[:space:]]*DNS[[:space:]]*=/ { next }
+  section=="interface" && /^[[:space:]]*Address[[:space:]]*=/ {
+    value=$0; sub(/^[^=]*=[[:space:]]*/, "", value); split(value, parts, ",")
+    gsub(/^[[:space:]]+|[[:space:]]+$/, "", parts[1])
+    if (parts[1] !~ /^[0-9.]+\/[0-9]+$/) exit 2
+    print "Address = " parts[1]; next
+  }
+  section=="peer" && /^[[:space:]]*AllowedIPs[[:space:]]*=/ { print "AllowedIPs = 0.0.0.0/0"; next }
+  { print }
+' "$PROFILE_SOURCE" > "$WARP_TEMP" || { rm -f "$WARP_TEMP"; fail "Could not prepare IPv4-only WARP profile."; }
+if ! grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$WARP_TEMP" ||
+   ! grep -Eq '^[[:space:]]*Address[[:space:]]*=[[:space:]]*[0-9.]+/[0-9]+' "$WARP_TEMP" ||
+   ! grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*$' "$WARP_TEMP" ||
+   ! grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$WARP_TEMP" ||
+   ! grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$WARP_TEMP" ||
+   ! grep -Eq '^[[:space:]]*AllowedIPs[[:space:]]*=[[:space:]]*0\.0\.0\.0/0' "$WARP_TEMP"; then
+  rm -f "$WARP_TEMP"; fail "WARP profile is incomplete or unsupported."
+fi
+chmod 600 "$WARP_TEMP"
+mv -f "$WARP_TEMP" "$WARP_TARGET"
+if grep -q '^WARP_ENABLED=' "$COMPOSE_DIR/.env"; then
+  sed -i 's/^WARP_ENABLED=.*/WARP_ENABLED=1/' "$COMPOSE_DIR/.env"
+else
+  printf 'WARP_ENABLED=1\n' >> "$COMPOSE_DIR/.env"
+fi
+chmod 600 "$COMPOSE_DIR/.env"
+WARP_ENABLED=1
+say "Mandatory WARP wrapper profile configured."
+WARP_ENABLED=1
+
+say "Validating Docker Compose configuration..."
+cd "$COMPOSE_DIR"
+docker compose config -q || fail "Docker Compose configuration validation failed."
+
+say "Pulling the prebuilt Rust VPN image from GitHub Container Registry..."
+docker compose pull vpn || fail "Could not pull the prebuilt VPN image. Check that the GitHub Actions image build completed and the GHCR package is public."
+
+say "Building the small admin image and starting all services..."
+docker compose up -d --build --remove-orphans || fail "Compose startup failed. Check: cd $COMPOSE_DIR && docker compose logs"
+
+say "Waiting for admin, VPN, mandatory WARP wrapper, and Caddy readiness..."
+READY=0
+ATTEMPT=1
+while [ "$ATTEMPT" -le 60 ]; do
+  ADMIN_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-admin 2>/dev/null || true)"
+  VPN_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vless 2>/dev/null || true)"
+  CADDY_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vps-caddy 2>/dev/null || true)"
+  WARP_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-warp 2>/dev/null || true)"
+  if [ "$ADMIN_STATE" = "healthy" ] && [ "$VPN_STATE" = "running" ] && [ "$CADDY_STATE" = "running" ] && [ "$WARP_STATE" = "healthy" ]; then
+    READY=1
+    break
+  fi
+  say "Waiting ($ATTEMPT/60): admin=$ADMIN_STATE vpn=$VPN_STATE warp=$WARP_STATE caddy=$CADDY_STATE"
+  sleep 3
+  ATTEMPT=$((ATTEMPT + 1))
+done
+
+if [ "$READY" -ne 1 ]; then
+  docker compose ps || true
+  docker compose logs --tail=80 warp admin vpn docker-proxy caddy || true
+  fail "Services did not become ready within 180 seconds. Review the logs above, fix the reported issue, then run: docker compose up -d --build"
+fi
+
+ADMIN_CONFIGURED="$(docker compose exec -T admin python -c 'import sqlite3; c=sqlite3.connect("/data/pncam.sqlite3"); print("yes" if c.execute("SELECT 1 FROM admin WHERE id=1").fetchone() else "no")' 2>/dev/null)" || fail "Could not verify first-run administrator setup state."
+
+say "Installation successful. All Compose services are running."
+printf '\nDomain:       https://%s\n' "$DOMAIN"
+printf 'Admin panel:  https://%s/admin\n' "$DOMAIN"
+printf 'Setup page:   https://%s/admin\n' "$DOMAIN"
+printf 'VLESS:        %s:443 (TLS + WebSocket /ws)\n' "$DOMAIN"
+if [ "$ADMIN_CONFIGURED" = "no" ]; then
+  printf '\nFIRST-RUN ADMIN SETUP\n'
+  printf 'Open the setup page above, paste this one-time setup token, then create an admin password (minimum 12 characters).\n'
+  printf 'One-time setup token: %s\n' "$(sed -n 's/^SETUP_TOKEN=//p' "$COMPOSE_DIR/.env")"
+else
+  printf '\nAdministrator is already configured. Open the admin panel and sign in with your existing password.\n'
+  printf 'The first-run setup token is not displayed again.\n'
+fi
+printf "\nCaddy will finish obtaining/renewing the public Let's Encrypt certificate automatically. If HTTPS is not ready immediately, wait for DNS propagation and check: docker compose logs -f caddy\n"
+printf 'Compose directory: %s\n' "$COMPOSE_DIR"
+printf '\nUseful commands:\n  cd %s\n  docker compose ps\n  docker compose logs -f\n' "$COMPOSE_DIR"
+ "$PROFILE_SOURCE" || fail "WARP profile is missing [Peer]."
+  grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PublicKey."
+  grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Endpoint."
+  chmod 600 "$PROFILE_SOURCE"
+  say "WARP profile is ready (private key will not be displayed)."
+}
+
+prepare_warp_profile
 
 # Persist BBR + fair queueing when the running kernel provides BBR.
 # This is a host TCP setting; it does not change VLESS or Docker service limits.
