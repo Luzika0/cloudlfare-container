@@ -4,6 +4,7 @@ The GitHub Actions workflow `.github/workflows/vps-validate.yml` checks:
 
 - Python syntax for the standalone admin API and WebSocket gateway.
 - SQLite-backed regression tests for active IP leases, first-use expiry, quota rejection, and bandwidth persistence.
+- Inline dashboard JavaScript syntax validation with Node.js.
 - POSIX shell syntax for the installer and Rust container entrypoint.
 - Docker Compose interpolation and configuration using a CI-only `.env`.
 - Build of the standalone Python/SQLite admin image.
