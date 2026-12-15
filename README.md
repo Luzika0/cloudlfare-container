@@ -132,6 +132,10 @@ This project can also run the Rust Trojan-RS VLESS engine in a Cloudflare Durabl
 - Container CPU, memory, and disk are configured at runtime from optional Worker variables: `PNCAM_CONTAINER_VCPU`, `PNCAM_CONTAINER_MEMORY_MIB`, and `PNCAM_CONTAINER_DISK_MB`. Defaults preserve the current allocation: 1 vCPU, 1000 MiB RAM, and 4000 MB disk. Supported ranges are 0.0625–4 vCPU, 256–12288 MiB memory, and 2000–20000 MB disk.
 - The Durable Object is created with Cloudflare’s `apac-se` location hint for Southeast Asia. This is best-effort; Cloudflare selects the nearest eligible location and does not relocate an already-created Durable Object.
 
+### ♨️ Scheduled Container warm-up
+
+The Worker has a five-minute Cron Trigger (`*/5 * * * *`, UTC) that calls the same named APAC Durable Object used by `/ws`. It starts the Rust listener when at least one VPN account is enabled, waits for TCP port 8080 readiness, and refreshes the existing 15-minute inactivity timeout. It does not expose a public warm-up URL, create a second Container, or cache VLESS/WebSocket traffic. When there are no enabled accounts, the scheduled warm-up skips startup. This reduces idle cold starts but cannot guarantee that Cloudflare will keep an instance allocated: platform maintenance or other lifecycle events can still stop it. Keeping the Container active more often can increase Container runtime charges.
+
 ## 🔌 Public WebSocket endpoint
 
 `wss://<worker-host>/ws`
