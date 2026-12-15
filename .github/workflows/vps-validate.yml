@@ -2,7 +2,7 @@ name: VPS deployment validation
 
 on:
   push:
-    branches: [vps]
+    branches: [main, vps]
     paths:
       - "deploy/vps/**"
       - "container_src/entrypoint-rust.sh"
