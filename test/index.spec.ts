@@ -102,6 +102,7 @@ function createContainer(running = false, seedAccount = true, resourceEnv: Recor
 	const waitUntil = vi.fn();
 	const object: MyContainer = Object.create(MyContainer.prototype);
 	Object.defineProperty(object, "sessions", { value: new Map(), configurable: true });
+	Object.defineProperty(object, "adminTokens", { value: new Map(), configurable: true });
 	Object.defineProperty(object, "ctx", {
 		value: { container, storage, waitUntil, blockConcurrencyWhile: vi.fn(async (callback: () => Promise<unknown>) => callback()), id: { toString: () => "test-instance" } },
 	});
@@ -327,7 +328,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 	});
 
 	it("keeps admin sessions in Durable Object storage and revokes them on logout", async () => {
-    const { object } = createContainer(false, false);
+    const { object, storage } = createContainer(false, false);
     const login = await object.fetch(new Request("https://example.com/api/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -342,6 +343,7 @@ describe("Container lifecycle and WebSocket forwarding", () => {
     }));
     expect(accounts.status).toBe(200);
     expect(await accounts.json()).toMatchObject({ accounts: [], online: [] });
+    expect(storage.get.mock.calls.filter(([key]) => String(key).startsWith("pncam-admin-token:"))).toHaveLength(0);
 
     const logout = await object.fetch(new Request("https://example.com/api/logout", {
       method: "POST",
