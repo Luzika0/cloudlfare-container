@@ -210,6 +210,7 @@ export class MyContainer extends DurableObject<Bindings> {
     server.accept();
     upstream.accept();
     let pending = new Uint8Array(0);
+    let admittedSession: LiveSession | undefined;
     let authenticated = false;
     let authenticating = false;
     let closed = false;
@@ -279,6 +280,7 @@ export class MyContainer extends DurableObject<Bindings> {
         this.sessions.set(session.id, session);
         this.sessionsBySocket.set(server, session);
         this.sessionsBySocket.set(upstream, session);
+        admittedSession = session;
         return true;
       });
       if (!admitted) {
@@ -289,8 +291,7 @@ export class MyContainer extends DurableObject<Bindings> {
       // original VLESS request (including the client's UUID) is authenticated
       // unchanged by the Rust engine's multi-UUID allow-list.
       authenticated = true;
-      const session = this.sessions.get(Array.from(this.sessions.values()).find((item) => item.client === server)?.id ?? "");
-      if (!session || !this.trackTraffic(session, pending.byteLength)) {
+      if (!admittedSession || !this.trackTraffic(admittedSession, pending.byteLength)) {
         closeBoth(1008, "account expired or bandwidth limit reached");
         return;
       }
@@ -361,7 +362,10 @@ export class MyContainer extends DurableObject<Bindings> {
     const flush = this.ctx.blockConcurrencyWhile(async () => {
       const accounts = await this.getAccounts();
       const account = accounts[uuid];
-      if (!account) return;
+      if (!account) {
+        this.pendingTrafficByUuid.set(uuid, 0);
+        return;
+      }
       account.usedBytes = (account.usedBytes ?? 0) + bytes;
       await this.saveAccounts(accounts);
       this.pendingTrafficByUuid.set(uuid, Math.max(0, (this.pendingTrafficByUuid.get(uuid) ?? 0) - bytes));
