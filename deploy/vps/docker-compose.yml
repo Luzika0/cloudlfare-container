@@ -45,7 +45,7 @@ services:
     container_name: pncam-vps-dns-cache
     restart: unless-stopped
     environment:
-      DNS_WARM_INTERVAL: "300"
+      DNS_WARM_INTERVAL: "${DNS_WARM_INTERVAL:-300}"
     mem_limit: 48m
     cpus: "0.10"
     pids_limit: 16
