@@ -255,27 +255,27 @@ export class MyContainer extends DurableObject<Bindings> {
         const clientIp = (request.headers.get("X-PNCAM-Client-IP") ?? request.headers.get("CF-Connecting-IP") ?? "").trim();
         const clientIpLimit = account.clientIpLimit ?? 0;
         const clientIps = Array.isArray(account.clientIps) ? account.clientIps : [];
-        if (clientIpLimit > 0) {
-          if (!clientIp) return false;
-          if (!clientIps.includes(clientIp)) {
-            if (clientIps.length >= clientIpLimit) return false;
-            account.clientIps = [...clientIps, clientIp];
-            await this.saveAccounts(accounts);
-          }
-        }
+        const isRegisteredIp = clientIps.includes(clientIp);
+        if (clientIpLimit > 0 && (!clientIp || (!isRegisteredIp && clientIps.length >= clientIpLimit))) return false;
         const usedBytes = account.usedBytes ?? 0;
         const pendingBytes = this.pendingTrafficByUuid.get(uuid) ?? 0;
         const bandwidthLimitBytes = account.bandwidthLimitBytes ?? 0;
         if (bandwidthLimitBytes > 0 && usedBytes + pendingBytes >= bandwidthLimitBytes) return false;
         const activeCount = Array.from(this.sessions.values()).filter(session => session.uuid === uuid).length;
         if (activeCount >= account.deviceLimit) return false;
+        let accountChanged = false;
+        if (clientIpLimit > 0 && !isRegisteredIp) {
+          account.clientIps = [...clientIps, clientIp];
+          accountChanged = true;
+        }
         if (!account.firstUsedAt) {
           account.firstUsedAt = now.toISOString();
           account.expiresAt = (account.validityDays ?? 0) > 0
             ? new Date(now.getTime() + (account.validityDays ?? 0) * 86400000).toISOString()
             : null;
-          await this.saveAccounts(accounts);
+          accountChanged = true;
         }
+        if (accountChanged) await this.saveAccounts(accounts);
         const session: LiveSession = { client: server, upstream, id: crypto.randomUUID(), uuid,
           connectedAt: now.toISOString(), clientIp,
           usedBytesAtStart: usedBytes, bandwidthLimitBytes, expiresAt: account.expiresAt ?? null };
