@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate Python admin API
-        run: python3 -m py_compile deploy/vps/admin/server.py deploy/vps/admin/gateway.py
+        run: python3 -m py_compile deploy/vps/admin/server.py deploy/vps/admin/gateway.py deploy/vps/admin/healthcheck.py
       - name: Validate POSIX installer and VPN entrypoint
         run: |
           sh -n deploy/vps/install.sh
@@ -30,6 +30,8 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check websockets==15.0.1
       - name: Test VPS account IP, expiry and bandwidth enforcement
         run: python3 deploy/vps/admin/test_account_limits.py
+      - name: Test clean WebSocket disconnect handling
+        run: python3 deploy/vps/admin/test_gateway_disconnects.py
       - name: Validate VPS dashboard JavaScript
         run: python3 deploy/vps/admin/test_dashboard_js.py
       - name: Prepare CI-only environment
@@ -58,7 +60,7 @@ jobs:
           trap cleanup EXIT
           ready=0
           for attempt in $(seq 1 30); do
-            if docker exec pncam-admin-smoke python -c "import socket,urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health',timeout=2); socket.create_connection(('127.0.0.1',8082),timeout=2).close()"; then
+            if docker exec pncam-admin-smoke python /app/healthcheck.py; then
               ready=1
               break
             fi

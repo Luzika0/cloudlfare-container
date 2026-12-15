@@ -69,8 +69,7 @@ services:
       test:
         - CMD
         - python
-        - -c
-        - "import socket,urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=4); socket.create_connection(('127.0.0.1',8082), timeout=3).close()"
+        - /app/healthcheck.py
       interval: 10s
       timeout: 5s
       retries: 10
