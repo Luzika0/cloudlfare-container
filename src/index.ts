@@ -283,6 +283,11 @@ export class MyContainer extends DurableObject<Bindings> {
           id: session.id, uuid: session.uuid, connectedAt: session.connectedAt,
           clientIp: session.clientIp, fingerprint: session.fingerprint ?? null,
         } satisfies StoredLiveSession);
+        // A peer can close while the SQLite write is pending. Do not publish a ghost session.
+        if (closed || server.readyState !== WebSocket.OPEN || upstream.readyState !== WebSocket.OPEN) {
+          await this.ctx.storage.delete(ACTIVE_SESSIONS_PREFIX + session.id);
+          return false;
+        }
         this.sessions.set(session.id, session);
         this.sessionsBySocket.set(server, session);
         this.sessionsBySocket.set(upstream, session);
