@@ -172,16 +172,28 @@ The current default profile targets a **1 vCPU / 1 GiB RAM VPS**. The VPN contai
 | `docker-proxy` | 0.10 CPU | 24 MiB |
 | `caddy` | 0.10 CPU | 64 MiB |
 
+The VPN server defaults used by the VPS image are:
+
+```sh
+: "${VLESS_UUIDS:?No enabled VLESS accounts exist yet}"
+: "${PNCAM_SERVER_MAX_CONNECTIONS:=1024}"
+: "${PNCAM_SERVER_MAX_TLS_HANDSHAKES:=2}"
+: "${PNCAM_SERVER_MAX_CONNECTIONS_PER_IP:=1024}"
+: "${PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS:=8}"
+```
+
+`VLESS_UUIDS` is required at runtime and is supplied from the enabled account UUID list; it has no fallback default. The four `PNCAM_SERVER_*` values below are defaults and can be overridden in the VPS `.env` file.
+
 The VPN server defaults are:
 
 | Environment variable | Default | Purpose |
 |---|---:|---|
 | `VPN_CPUS` | `1` | CPU limit for the VPN container |
 | `VPN_MEMORY_LIMIT` | `512m` | Memory limit for the VPN container |
-| `PNCAM_SERVER_MAX_CONNECTIONS` | `3200` | Maximum concurrent connections |
+| `PNCAM_SERVER_MAX_CONNECTIONS` | `1024` | Maximum concurrent connections |
 | `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `2` | Maximum concurrent TLS handshakes |
-| `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `3200` | Maximum connections from one IP |
-| `PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS` | `10` | Graceful shutdown timeout in seconds |
+| `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `1024` | Maximum connections from one IP |
+| `PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS` | `8` | Graceful shutdown timeout in seconds |
 
 These are configurable in `.env` at `/opt/pncam-vps/deploy/vps/.env`. Compose uses the defaults above when a variable is unset; explicit values in `.env` take precedence. The installer also updates the previous installer-generated resource defaults when upgrading an existing deployment, while preserving customized values.
 
