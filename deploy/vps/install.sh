@@ -89,21 +89,18 @@ case "$OS_ID" in
     else
       fail "Neither dnf nor yum is available."
     fi
-    curl -fsSL https://get.docker.com | sh
-    install_docker_systemd
+    install_docker_if_missing
     ;;
   centos)
     case "${PRETTY_NAME:-}" in *"Stream"*) ;; *) fail "CentOS Stream is supported; classic CentOS is not in the supported list." ;; esac
     say "Installing Docker on $PRETTY_NAME..."
     dnf -y install ca-certificates curl tar python3
-    curl -fsSL https://get.docker.com | sh
-    install_docker_systemd
+    install_docker_if_missing
     ;;
   fedora)
     say "Installing Docker on Fedora $OS_VERSION..."
     dnf -y install ca-certificates curl tar python3
-    curl -fsSL https://get.docker.com | sh
-    install_docker_systemd
+    install_docker_if_missing
     ;;
   alpine)
     say "Installing Docker and Compose on Alpine Linux..."
