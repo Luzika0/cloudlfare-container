@@ -701,6 +701,8 @@ app.all("/api/*", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { loca
 app.get("/ws", (c) => {
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.text("Expected Upgrade: websocket", 426);
   const forwarded = new Request(c.req.raw);
+  // Never trust a client-supplied forwarding header for IP-based account restrictions.
+  forwarded.headers.delete("X-PNCAM-Client-IP");
   const clientIp = c.req.header("CF-Connecting-IP");
   if (clientIp) forwarded.headers.set("X-PNCAM-Client-IP", clientIp);
   return c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(forwarded);
