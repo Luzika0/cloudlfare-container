@@ -308,6 +308,11 @@ set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 60 3200
 set_resource_default PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS 25 10
 chmod 600 "$COMPOSE_DIR/.env"
 
+# Configure the optional WARP sidecar and import the root-only WireGuard profile.
+sh "$COMPOSE_DIR/warp/install.sh" "$COMPOSE_DIR" || fail "WARP configuration failed."
+WARP_ENABLED="$(sed -n 's/^WARP_ENABLED=//p' "$COMPOSE_DIR/.env" | tail -n 1)"
+[ "$WARP_ENABLED" = "1" ] || WARP_ENABLED=0
+
 say "Validating Docker Compose configuration..."
 cd "$COMPOSE_DIR"
 docker compose config -q || fail "Docker Compose configuration validation failed."
@@ -325,18 +330,19 @@ while [ "$ATTEMPT" -le 60 ]; do
   ADMIN_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-admin 2>/dev/null || true)"
   VPN_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vless 2>/dev/null || true)"
   CADDY_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vps-caddy 2>/dev/null || true)"
-  if [ "$ADMIN_STATE" = "healthy" ] && [ "$VPN_STATE" = "running" ] && [ "$CADDY_STATE" = "running" ]; then
+  WARP_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-warp 2>/dev/null || true)"
+  if [ "$ADMIN_STATE" = "healthy" ] && [ "$VPN_STATE" = "running" ] && [ "$CADDY_STATE" = "running" ] && { [ "$WARP_ENABLED" = "0" ] || [ "$WARP_STATE" = "healthy" ]; }; then
     READY=1
     break
   fi
-  say "Waiting ($ATTEMPT/60): admin=$ADMIN_STATE vpn=$VPN_STATE caddy=$CADDY_STATE"
+  say "Waiting ($ATTEMPT/60): admin=$ADMIN_STATE vpn=$VPN_STATE warp=$WARP_STATE caddy=$CADDY_STATE"
   sleep 3
   ATTEMPT=$((ATTEMPT + 1))
 done
 
 if [ "$READY" -ne 1 ]; then
   docker compose ps || true
-  docker compose logs --tail=80 admin vpn docker-proxy caddy || true
+  docker compose logs --tail=80 warp admin vpn docker-proxy caddy || true
   fail "Services did not become ready within 180 seconds. Review the logs above, fix the reported issue, then run: docker compose up -d --build"
 fi
 

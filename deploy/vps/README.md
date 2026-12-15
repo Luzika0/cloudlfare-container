@@ -37,13 +37,14 @@ Ubuntu and Debian use APT, RHEL-family systems and Fedora use DNF/YUM with Docke
 
 **Windows and macOS are not native installer targets.** Run the installer inside a supported Linux VPS or Linux virtual machine.
 
-The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container. The installer also enables persistent TCP BBR with the `fq` queue discipline when the running kernel supports BBR; unsupported kernels retain their existing TCP settings.
+The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container. The installer also enables persistent TCP BBR with the `fq` queue discipline when the running kernel supports BBR; unsupported kernels retain their existing TCP settings. It can import an existing wgcf WireGuard profile and enable a Cloudflare WARP sidecar for Rust VLESS outbound traffic. The profile private key is stored root-only in the deployment directory.
 
 ## What Docker Compose runs
 
 | Service | Purpose |
 |---|---|
-| `vpn` | Rust VLESS WebSocket engine; private port 8080; uses the local cached DNS resolver |
+| `warp` | Optional Cloudflare WARP WireGuard egress namespace; provides the private `vpn` network alias |
+| `vpn` | Rust VLESS WebSocket engine; shares the WARP namespace when enabled |
 | `dns-cache` | Local Unbound DNS cache; prewarms common YouTube, Google, Facebook, Instagram, and WhatsApp hostnames |
 | `admin` | Admin API and web panel; SQLite database stored on a persistent volume |
 | `docker-proxy` | Private, restricted Docker API proxy used to restart the VPN after account changes |
@@ -94,7 +95,8 @@ The installer will:
 5. Creates or updates a DNS-only A record to the VPS public IPv4 address.
 6. Downloads the VPS deployment into `/opt/pncam-vps`.
 7. Generates a bootstrap VPN UUID and a one-time admin setup token.
-8. Validates the Compose configuration, then builds and starts the stack using Docker Compose.
+8. Optionally enables WARP for VLESS outbound traffic. Provide an existing wgcf-generated profile (default `/root/warp-setup/wg0.conf`). The installer stores an IPv4-only copy with mode `600` and never prints the private key.
+9. Validates Compose, builds the stack, and waits for the WARP health check before VLESS starts when WARP is enabled.
 
 ### 3. Create your administrator account
 
@@ -140,6 +142,14 @@ The admin panel generates a share link using the fixed VPN address `104.18.36.89
 vless://UUID@104.18.36.89:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&host=vpn.example.com&path=%2Fws#PN-CAM-VPS
 ```
 
+## Cloudflare WARP outbound wrapper
+
+The installer can enable WARP for all outbound traffic created by the Rust VLESS engine. It uses a wgcf-generated WireGuard profile and an isolated Docker sidecar; the Rust container shares that sidecar's network namespace. Caddy, the admin gateway, DNS cache, account enforcement, and persistent volumes remain separate.
+
+Prepare a profile on the VPS with wgcf and keep it private. The installer defaults to `/root/warp-setup/wg0.conf`, but accepts another profile path. It creates an IPv4-only copy, removes DNS overrides, and sets the container-scoped `net.ipv4.conf.all.src_valid_mark=1`. It requires `/dev/net/tun` and checks Cloudflare's trace endpoint for `warp=on` before VLESS starts.
+
+If the WARP check fails, VLESS will not start on a fresh deployment. Do not disable the health check to work around a failed tunnel. WARP can change routing latency and throughput; measure client performance after enabling it. To disable WARP, set `WARP_ENABLED=0` in `.env` and run `docker compose up -d`.
+
 ## VPS operations
 
 Run these commands on the VPS:
@@ -167,7 +177,7 @@ docker compose up -d --build
 docker compose down
 ```
 
-Persistent SQLite account data, the VLESS UUID list, and Caddy certificates are stored in named Docker volumes. **Do not run `docker compose down -v`** unless you intend to delete those volumes and all stored data.
+Persistent SQLite account data, the VLESS UUID list, and Caddy certificates are stored in named Docker volumes. The WARP profile is stored separately at `deploy/vps/warp/wg0.conf` with root-only permissions; do not publish or share it. **Do not run `docker compose down -v`** unless you intend to delete those volumes and all stored data.
 
 ## Resource defaults
 
@@ -175,6 +185,7 @@ The current default profile targets a **1 vCPU / 1 GiB RAM VPS**. The VPN contai
 
 | Service | CPU limit | Memory limit |
 |---|---:|---:|
+| `warp` (WireGuard sidecar) | 0.10 CPU | 64 MiB |
 | `vpn` (Rust VLESS engine) | 1 CPU | 512 MiB |
 | `admin` (Python + SQLite + WebSocket gateway) | 0.25 CPU | 96 MiB |
 | `dns-cache` (Unbound resolver + cache) | 0.10 CPU | 48 MiB |
