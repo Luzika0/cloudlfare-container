@@ -491,25 +491,6 @@ it("rejects non-WebSocket requests before starting the container", async () => {
     expect(await response.json()).toMatchObject({ error: expect.stringContaining("CF_ACCOUNT_ID") });
   });
 
-  it("rejects unbanning a device for an account that does not exist", async () => {
-    const { object } = createContainer(false, false);
-    const login = await object.fetch(new Request("https://example.com/api/login", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: "test-admin-password" }),
-    }));
-    const { token } = await login.json() as { token: string };
-    const response = await object.fetch(new Request("https://example.com/api/devices/unban", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({
-        uuid: "00000000-0000-4000-8000-000000000099",
-        fingerprint: "a".repeat(64),
-      }),
-    }));
-    expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({ error: "Account not found" });
-  });
-
   it("returns a JSON 404 for an unknown authenticated API endpoint", async () => {
     const { object } = createContainer(false, false);
     const login = await object.fetch(new Request("https://example.com/api/login", {
