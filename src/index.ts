@@ -17,6 +17,11 @@ interface Account {
   name: string;
   enabled: boolean;
   createdAt: string;
+  validityDays?: number;
+  firstUsedAt?: string | null;
+  expiresAt?: string | null;
+  bandwidthLimitBytes?: number;
+  usedBytes?: number;
 }
 interface Bindings {
   MY_CONTAINER: DurableObjectNamespace<MyContainer>;
@@ -39,6 +44,9 @@ interface LiveSession {
   uuid: string;
   connectedAt: string;
   clientIp: string;
+  usedBytesAtStart: number;
+  bandwidthLimitBytes: number;
+  expiresAt: string | null;
 }
 interface StoredLiveSession {
   id: string;
@@ -53,6 +61,12 @@ function bytesUuid(value: Uint8Array): string {
 }
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+}
+function websocketDataBytes(data: unknown): number {
+  if (typeof data === "string") return new TextEncoder().encode(data).byteLength;
+  if (data instanceof ArrayBuffer) return data.byteLength;
+  if (ArrayBuffer.isView(data)) return data.byteLength;
+  return 0;
 }
 
 interface CloudflareWorkerDomain {
@@ -149,6 +163,8 @@ export class MyContainer extends DurableObject<Bindings> {
   private ready = false;
   private sessions = new Map<string, LiveSession>();
   private sessionsBySocket = new WeakMap<WebSocket, LiveSession>();
+  private pendingTrafficByUuid = new Map<string, number>();
+  private trafficFlushes = new Map<string, Promise<void>>();
 
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
@@ -209,6 +225,11 @@ export class MyContainer extends DurableObject<Bindings> {
     const onClientMessage = async (event: MessageEvent) => {
       if (closed) return;
       if (authenticated) {
+        const session = this.sessionsBySocket.get(server);
+        if (!session || !this.trackTraffic(session, event.data)) {
+          closeBoth(1008, "account expired or bandwidth limit reached");
+          return;
+        }
         sendUpstream(event.data);
         return;
       }
@@ -226,10 +247,24 @@ export class MyContainer extends DurableObject<Bindings> {
         const accounts = await this.getAccounts();
         const account = accounts[uuid];
         if (!account || !account.enabled) return false;
+        const now = new Date();
+        if (account.expiresAt && Date.parse(account.expiresAt) <= now.getTime()) return false;
+        const usedBytes = account.usedBytes ?? 0;
+        const pendingBytes = this.pendingTrafficByUuid.get(uuid) ?? 0;
+        const bandwidthLimitBytes = account.bandwidthLimitBytes ?? 0;
+        if (bandwidthLimitBytes > 0 && usedBytes + pendingBytes >= bandwidthLimitBytes) return false;
         const activeCount = Array.from(this.sessions.values()).filter(session => session.uuid === uuid).length;
         if (activeCount >= account.deviceLimit) return false;
+        if (!account.firstUsedAt) {
+          account.firstUsedAt = now.toISOString();
+          account.expiresAt = (account.validityDays ?? 0) > 0
+            ? new Date(now.getTime() + (account.validityDays ?? 0) * 86400000).toISOString()
+            : null;
+          await this.saveAccounts(accounts);
+        }
         const session: LiveSession = { client: server, upstream, id: crypto.randomUUID(), uuid,
-          connectedAt: new Date().toISOString(), clientIp: request.headers.get("X-PNCAM-Client-IP") ?? request.headers.get("CF-Connecting-IP") ?? "" };
+          connectedAt: now.toISOString(), clientIp: request.headers.get("X-PNCAM-Client-IP") ?? request.headers.get("CF-Connecting-IP") ?? "",
+          usedBytesAtStart: usedBytes, bandwidthLimitBytes, expiresAt: account.expiresAt ?? null };
         // Persist admission before exposing the session as online. Durable Object SQLite storage
         // makes the API/dashboard read the same committed session record.
         await this.ctx.storage.put(ACTIVE_SESSIONS_PREFIX + session.id, {
@@ -254,6 +289,11 @@ export class MyContainer extends DurableObject<Bindings> {
       // original VLESS request (including the client's UUID) is authenticated
       // unchanged by the Rust engine's multi-UUID allow-list.
       authenticated = true;
+      const session = this.sessions.get(Array.from(this.sessions.values()).find((item) => item.client === server)?.id ?? "");
+      if (!session || !this.trackTraffic(session, pending.byteLength)) {
+        closeBoth(1008, "account expired or bandwidth limit reached");
+        return;
+      }
       sendUpstream(pending.slice().buffer as ArrayBuffer);
       pending = new Uint8Array(0);
     };
@@ -264,7 +304,13 @@ export class MyContainer extends DurableObject<Bindings> {
       });
     });
     upstream.addEventListener("message", (event) => {
-      if (!closed && server.readyState === WebSocket.OPEN) server.send(event.data);
+      if (closed || server.readyState !== WebSocket.OPEN) return;
+      const session = this.sessionsBySocket.get(server);
+      if (!session || !this.trackTraffic(session, event.data)) {
+        closeBoth(1008, "account expired or bandwidth limit reached");
+        return;
+      }
+      server.send(event.data);
     });
     server.addEventListener("close", () => { void this.removeSession(server); closeBoth(); });
     server.addEventListener("error", () => { void this.removeSession(server); closeBoth(1011, "proxy error"); });
@@ -279,6 +325,53 @@ export class MyContainer extends DurableObject<Bindings> {
     if (this.sessions.get(session.id) === session) this.sessions.delete(session.id);
     // Delete even if an admin disconnect already removed the in-memory map entry.
     await this.ctx.storage.delete(ACTIVE_SESSIONS_PREFIX + session.id);
+    await this.flushTraffic(session.uuid);
+  }
+
+  private trackTraffic(session: LiveSession, data: unknown): boolean {
+    if (session.expiresAt && Date.parse(session.expiresAt) <= Date.now()) {
+      this.disconnect(session.uuid);
+      void this.flushTraffic(session.uuid);
+      return false;
+    }
+    const bytes = websocketDataBytes(data);
+    if (bytes <= 0) return true;
+    const pending = (this.pendingTrafficByUuid.get(session.uuid) ?? 0) + bytes;
+    this.pendingTrafficByUuid.set(session.uuid, pending);
+    const total = session.usedBytesAtStart + pending;
+    if (session.bandwidthLimitBytes > 0 && total >= session.bandwidthLimitBytes) {
+      this.disconnect(session.uuid);
+      void this.flushTraffic(session.uuid);
+      return false;
+    }
+    if (pending >= 256 * 1024) void this.flushTraffic(session.uuid);
+    return true;
+  }
+
+  private async flushTraffic(uuid: string): Promise<void> {
+    const activeFlush = this.trafficFlushes.get(uuid);
+    if (activeFlush) return activeFlush;
+    const bytes = this.pendingTrafficByUuid.get(uuid) ?? 0;
+    if (bytes <= 0) return;
+    this.pendingTrafficByUuid.set(uuid, 0);
+    const flush = this.ctx.blockConcurrencyWhile(async () => {
+      const accounts = await this.getAccounts();
+      const account = accounts[uuid];
+      if (!account) return;
+      account.usedBytes = (account.usedBytes ?? 0) + bytes;
+      await this.saveAccounts(accounts);
+      for (const session of this.sessions.values()) {
+        if (session.uuid === uuid) session.usedBytesAtStart = account.usedBytes;
+      }
+    }).catch((error: unknown) => {
+      this.pendingTrafficByUuid.set(uuid, (this.pendingTrafficByUuid.get(uuid) ?? 0) + bytes);
+      console.error("Unable to persist VPN bandwidth usage:", error);
+    }).finally(() => {
+      this.trafficFlushes.delete(uuid);
+      if ((this.pendingTrafficByUuid.get(uuid) ?? 0) > 0) void this.flushTraffic(uuid);
+    });
+    this.trafficFlushes.set(uuid, flush);
+    return flush;
   }
 
   private async getAccounts(): Promise<Record<string, Account>> {
@@ -290,6 +383,20 @@ export class MyContainer extends DurableObject<Bindings> {
         account.deviceLimit = 1;
         migrated = true;
       }
+      if (!Number.isInteger(account.validityDays) || (account.validityDays ?? 0) < 0) {
+        account.validityDays = 0;
+        migrated = true;
+      }
+      if (!Number.isSafeInteger(account.bandwidthLimitBytes) || (account.bandwidthLimitBytes ?? 0) < 0) {
+        account.bandwidthLimitBytes = 0;
+        migrated = true;
+      }
+      if (!Number.isSafeInteger(account.usedBytes) || (account.usedBytes ?? 0) < 0) {
+        account.usedBytes = 0;
+        migrated = true;
+      }
+      if (account.firstUsedAt === undefined) { account.firstUsedAt = null; migrated = true; }
+      if (account.expiresAt === undefined) { account.expiresAt = null; migrated = true; }
       // Remove obsolete device-registry fields while preserving VPN account settings.
       for (const field of ["hwidLimit", "peakDevices", "hwid"] as const) {
         if (field in account) {
@@ -374,17 +481,26 @@ export class MyContainer extends DurableObject<Bindings> {
       return json({ ok: true });
     }
     if (url.pathname === "/api/accounts" && request.method === "POST") {
-      const body = (await request.json().catch(() => ({}))) as { uuid?: string; name?: string; deviceLimit?: number };
+      const body = (await request.json().catch(() => ({}))) as { uuid?: string; name?: string; deviceLimit?: number; validityDays?: number; bandwidthLimitGb?: number };
       const requestedUuid = typeof body.uuid === "string" ? body.uuid.trim().toLowerCase() : "";
       const uuid = requestedUuid || crypto.randomUUID().toLowerCase();
       const deviceLimit = body.deviceLimit ?? 1;
-      if (!UUID_RE.test(uuid) || !Number.isInteger(deviceLimit) || deviceLimit < 1 || deviceLimit > 100) {
-        return json({ error: "Provide a valid UUID and simultaneous connection limit 1–100" }, 400);
+      const validityDays = body.validityDays ?? 0;
+      const bandwidthLimitGb = body.bandwidthLimitGb ?? 0;
+      if (!UUID_RE.test(uuid) || !Number.isInteger(deviceLimit) || deviceLimit < 1 || deviceLimit > 65535) {
+        return json({ error: "Provide a valid UUID and simultaneous connection limit from 1 to 65535" }, 400);
+      }
+      if (!Number.isInteger(validityDays) || validityDays < 0 || validityDays > 36500) {
+        return json({ error: "Validity days must be between 0 and 36500 (0 = unlimited)" }, 400);
+      }
+      if (!Number.isFinite(bandwidthLimitGb) || bandwidthLimitGb < 0 || bandwidthLimitGb > 1000000) {
+        return json({ error: "Bandwidth limit must be between 0 and 1000000 GB (0 = unlimited)" }, 400);
       }
       const accounts = await this.getAccounts();
       if (accounts[uuid]) return json({ error: "UUID already exists" }, 409);
       const name = typeof body.name === "string" ? body.name.trim().slice(0, 64) : "";
-      accounts[uuid] = { uuid, deviceLimit, name: name || "VPN user", enabled: true, createdAt: new Date().toISOString() };
+      accounts[uuid] = { uuid, deviceLimit, name: name || "VPN user", enabled: true, createdAt: new Date().toISOString(),
+        validityDays, firstUsedAt: null, expiresAt: null, bandwidthLimitBytes: Math.round(bandwidthLimitGb * 1_000_000_000), usedBytes: 0 };
       await this.saveAccounts(accounts);
       return json({ account: accounts[uuid] }, 201);
     }
@@ -395,12 +511,27 @@ export class MyContainer extends DurableObject<Bindings> {
       const account = accounts[uuid];
       if (!account) return json({ error: "Account not found" }, 404);
       if (request.method === "PATCH") {
-        const body = (await request.json().catch(() => ({}))) as { deviceLimit?: number; name?: string; enabled?: boolean };
+        const body = (await request.json().catch(() => ({}))) as { deviceLimit?: number; name?: string; enabled?: boolean; validityDays?: number; bandwidthLimitGb?: number };
         if (body.deviceLimit !== undefined) {
-          if (!Number.isInteger(body.deviceLimit) || body.deviceLimit < 1 || body.deviceLimit > 100) {
-            return json({ error: "Device limit must be an integer from 1 to 100" }, 400);
+          if (!Number.isInteger(body.deviceLimit) || body.deviceLimit < 1 || body.deviceLimit > 65535) {
+            return json({ error: "Simultaneous connection limit must be an integer from 1 to 65535" }, 400);
           }
           account.deviceLimit = body.deviceLimit;
+        }
+        if (body.validityDays !== undefined) {
+          if (!Number.isInteger(body.validityDays) || body.validityDays < 0 || body.validityDays > 36500) {
+            return json({ error: "Validity days must be between 0 and 36500 (0 = unlimited)" }, 400);
+          }
+          account.validityDays = body.validityDays;
+          account.expiresAt = account.firstUsedAt && body.validityDays > 0
+            ? new Date(Date.parse(account.firstUsedAt) + body.validityDays * 86400000).toISOString()
+            : null;
+        }
+        if (body.bandwidthLimitGb !== undefined) {
+          if (!Number.isFinite(body.bandwidthLimitGb) || body.bandwidthLimitGb < 0 || body.bandwidthLimitGb > 1000000) {
+            return json({ error: "Bandwidth limit must be between 0 and 1000000 GB (0 = unlimited)" }, 400);
+          }
+          account.bandwidthLimitBytes = Math.round(body.bandwidthLimitGb * 1_000_000_000);
         }
         if (body.name !== undefined) {
           if (typeof body.name !== "string") return json({ error: "Invalid account name" }, 400);
