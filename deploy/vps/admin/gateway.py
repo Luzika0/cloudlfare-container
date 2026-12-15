@@ -3,11 +3,13 @@
 import asyncio, datetime, hashlib, ipaddress, os, sqlite3, time, uuid
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
 
 DB = os.path.join(os.environ.get("DATA_DIR", "/data"), "pncam.sqlite3")
 UPSTREAM = os.environ.get("VPN_WS_UPSTREAM", "ws://vpn:8080/ws")
 sessions = {}
 pending_traffic = {}
+traffic_locks = {}
 
 def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")
@@ -120,65 +122,92 @@ def disconnected(session_id):
     finally:
         con.close()
 
-def flush_traffic(client_uuid):
-    amount = pending_traffic.get(client_uuid, 0)
-    if amount <= 0:
-        return
+def _flush_traffic_sync(client_uuid, amount):
     con = db()
     try:
         con.execute("UPDATE accounts SET used_bytes=used_bytes+? WHERE uuid=?", (amount,client_uuid))
         con.commit()
+    finally:
+        con.close()
+
+async def flush_traffic(client_uuid):
+    # Serialize per-account flushes so concurrent relay directions cannot
+    # persist the same pending byte count twice.
+    lock = traffic_locks.setdefault(client_uuid, asyncio.Lock())
+    async with lock:
+        amount = pending_traffic.get(client_uuid, 0)
+        if amount <= 0:
+            return
+        await asyncio.to_thread(_flush_traffic_sync, client_uuid, amount)
         pending_traffic[client_uuid] = max(0, pending_traffic.get(client_uuid, 0) - amount)
         for session in sessions.values():
             if session["uuid"] == client_uuid:
                 session["used_bytes"] += amount
+
+def _read_monitor_state():
+    con = db()
+    try:
+        requests = [dict(row) for row in con.execute(
+            "SELECT id,uuid,fingerprint,created_at FROM disconnect_requests").fetchall()]
+        expired = {row["uuid"] for row in con.execute(
+            "SELECT uuid FROM accounts WHERE expires_at IS NOT NULL AND expires_at<=?", (utc_now(),))}
+        return requests, expired
+    finally:
+        con.close()
+
+def _delete_disconnect_request(request_id):
+    con = db()
+    try:
+        con.execute("DELETE FROM disconnect_requests WHERE id=?", (request_id,))
+        con.execute("DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')")
+        con.commit()
     finally:
         con.close()
 
 async def monitor_disconnects():
     while True:
-        await asyncio.sleep(0.5)
-        con = db()
-        try:
-            requests = con.execute("SELECT id,uuid,fingerprint,created_at FROM disconnect_requests").fetchall()
-            expired = {r["uuid"] for r in con.execute(
-                "SELECT uuid FROM accounts WHERE expires_at IS NOT NULL AND expires_at<=?", (utc_now(),))}
+        await asyncio.sleep(1.0)
+        # Keep SQLite I/O off the WebSocket event loop.
+        requests, expired = await asyncio.to_thread(_read_monitor_state)
+        for session in list(sessions.values()):
+            if session["uuid"] in expired:
+                for socket in (session["client"], session["upstream"]):
+                    try: await socket.close(code=4003, reason="Account expired")
+                    except Exception: pass
+        for client_uuid, amount in list(pending_traffic.items()):
+            if amount >= 262144:
+                await flush_traffic(client_uuid)
+        for request in requests:
+            try:
+                created = datetime.datetime.fromisoformat(request["created_at"]).timestamp()
+            except ValueError:
+                created = 0
+            if time.time() - created < 1.5:
+                continue
             for session in list(sessions.values()):
-                if session["uuid"] in expired:
+                if (session["uuid"] == request["uuid"] and request["created_at"] >= session["connected_at"]
+                    and (not request["fingerprint"] or request["fingerprint"] == session["fingerprint"])):
                     for socket in (session["client"], session["upstream"]):
-                        try: await socket.close(code=4003, reason="Account expired")
+                        try: await socket.close(code=4002, reason="Disconnected by administrator")
                         except Exception: pass
-            for client_uuid, amount in list(pending_traffic.items()):
-                if amount >= 262144:
-                    flush_traffic(client_uuid)
-            for request in requests:
-                try:
-                    created = datetime.datetime.fromisoformat(request["created_at"]).timestamp()
-                except ValueError:
-                    created = 0
-                if time.time() - created < 1.5:
-                    continue
-                for session in list(sessions.values()):
-                    if (session["uuid"] == request["uuid"] and request["created_at"] >= session["connected_at"]
-                        and (not request["fingerprint"] or request["fingerprint"] == session["fingerprint"])):
-                        for socket in (session["client"], session["upstream"]):
-                            try: await socket.close(code=4002, reason="Disconnected by administrator")
-                            except Exception: pass
-                con.execute("DELETE FROM disconnect_requests WHERE id=?", (request["id"],))
-            con.execute("DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')")
-            con.commit()
-        finally:
-            con.close()
+            await asyncio.to_thread(_delete_disconnect_request, request["id"])
 
 async def relay(client):
     headers = client.request.headers
-    first = await client.recv()
+    # A normal client disconnect before sending VLESS data is not a gateway error.
+    try:
+        first = await client.recv()
+    except ConnectionClosed:
+        return
     if not isinstance(first, bytes):
         await client.close(code=1008, reason="Binary VLESS data required")
         return
     pending = bytearray(first)
     while len(pending) < 17:
-        chunk = await client.recv()
+        try:
+            chunk = await client.recv()
+        except ConnectionClosed:
+            return
         if not isinstance(chunk, bytes):
             await client.close(code=1008, reason="Invalid VLESS request")
             return
@@ -191,7 +220,8 @@ async def relay(client):
     fp = fingerprint(headers)
     client_ip = resolve_client_ip(headers, getattr(client, "remote_address", None))
     session_id = str(uuid.uuid4())
-    admitted, reason, connected_at, quota = admit(client_uuid, fp, headers, session_id, client_ip)
+    admitted, reason, connected_at, quota = await asyncio.to_thread(
+        admit, client_uuid, fp, headers, session_id, client_ip)
     if not admitted:
         await client.close(code=1013, reason=reason)
         return
@@ -219,10 +249,10 @@ async def relay(client):
             pending_traffic[client_uuid] = total
             limit = session["bandwidth_limit_bytes"]
             if limit > 0 and session["used_bytes"] + total >= limit:
-                flush_traffic(client_uuid)
+                await flush_traffic(client_uuid)
                 return False
             if total >= 262144:
-                flush_traffic(client_uuid)
+                await flush_traffic(client_uuid)
             return True
 
         if not await account_message(first):
@@ -244,7 +274,7 @@ async def relay(client):
         done, pending_tasks = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in pending_tasks:
             task.cancel()
-        await asyncio.gather(*pending_tasks, return_exceptions=True)
+        await asyncio.gather(*done, *pending_tasks, return_exceptions=True)
     except Exception:
         try:
             await client.close(code=1011, reason="VPN upstream unavailable")
@@ -252,8 +282,8 @@ async def relay(client):
             pass
     finally:
         sessions.pop(session_id, None)
-        disconnected(session_id)
-        flush_traffic(client_uuid)
+        await asyncio.to_thread(disconnected, session_id)
+        await flush_traffic(client_uuid)
         if upstream is not None:
             try: await upstream.close()
             except Exception: pass
