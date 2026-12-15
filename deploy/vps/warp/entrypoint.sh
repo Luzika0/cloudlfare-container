@@ -9,9 +9,27 @@ fi
 CONFIG=/etc/wireguard/wg0.conf
 [ -r "$CONFIG" ] || { echo "[warp] Missing WireGuard profile: $CONFIG" >&2; exit 1; }
 
+# Compose applies this namespace-scoped sysctl before the container starts.
+# In this Docker environment /proc/sys may be read-only, so patch wg-quick
+# to skip its redundant write (the value is already set by Compose).
+MARK_VALUE="$(cat /proc/sys/net/ipv4/conf/all/src_valid_mark 2>/dev/null || true)"
+[ "$MARK_VALUE" = "1" ] || {
+  echo "[warp] src_valid_mark must be 1; check the Compose sysctls setting." >&2
+  exit 1
+}
+
+WG_QUICK="$(command -v wg-quick)"
+PATCHED_WG_QUICK=/run/wg-quick
+if grep -Fq 'sysctl -q net.ipv4.conf.all.src_valid_mark=1' "$WG_QUICK"; then
+  sed '/sysctl -q net\.ipv4\.conf\.all\.src_valid_mark=1/d' "$WG_QUICK" > "$PATCHED_WG_QUICK"
+else
+  cp "$WG_QUICK" "$PATCHED_WG_QUICK"
+fi
+chmod 0700 "$PATCHED_WG_QUICK"
+
 if ! ip link show wg0 >/dev/null 2>&1; then
   echo "[warp] Bringing up the IPv4 WireGuard tunnel..."
-  wg-quick up "$CONFIG"
+  bash "$PATCHED_WG_QUICK" up "$CONFIG"
 else
   echo "[warp] Reusing the existing wg0 interface in the shared network namespace."
 fi
