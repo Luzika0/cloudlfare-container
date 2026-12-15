@@ -68,6 +68,11 @@ function createContainer(running = false, seedAccount = true, resourceEnv: Recor
 		get: vi.fn(async <T>(key: string) => storedValues.get(key) as T | undefined),
 		put: vi.fn(async (key: string, value: unknown) => { storedValues.set(key, value); }),
 		delete: vi.fn(async (key: string) => storedValues.delete(key)),
+		list: vi.fn(async <T>(options?: { prefix?: string }) => new Map(
+			Array.from(storedValues.entries())
+				.filter(([key]) => key.startsWith(options?.prefix ?? ""))
+			.map(([key, value]) => [key, value as T]),
+		)),
 	};
 	const waitUntil = vi.fn();
 	const object: MyContainer = Object.create(MyContainer.prototype);

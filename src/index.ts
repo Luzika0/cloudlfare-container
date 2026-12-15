@@ -11,6 +11,7 @@ const VPN_SETTINGS_KEY = "pncam-vpn-settings";
 const DEVICES_KEY_PREFIX = "pncam-devices:";
 const DEVICE_BANS_KEY_PREFIX = "pncam-device-bans:";
 const ADMIN_TOKEN_PREFIX = "pncam-admin-token:";
+const ACTIVE_SESSIONS_PREFIX = "pncam-active-session:";
 
 interface Account {
   uuid: string;
@@ -41,7 +42,15 @@ interface LiveSession {
   id: string;
   uuid: string;
   connectedAt: string;
+  clientIp: string;
   fingerprint?: string;
+}
+interface StoredLiveSession {
+  id: string;
+  uuid: string;
+  connectedAt: string;
+  clientIp: string;
+  fingerprint: string | null;
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function bytesUuid(value: Uint8Array): string {
@@ -267,7 +276,18 @@ export class MyContainer extends DurableObject<Bindings> {
           await this.saveAccounts(accounts);
         }
         const session: LiveSession = { client: server, upstream, id: crypto.randomUUID(), uuid,
-          connectedAt: new Date().toISOString(), ...(fingerprint ? { fingerprint } : {}) };
+          connectedAt: new Date().toISOString(), clientIp: request.headers.get("CF-Connecting-IP") ?? "", ...(fingerprint ? { fingerprint } : {}) };
+        // Persist admission before exposing the session as online. Durable Object SQLite storage
+        // makes the API/dashboard read the same committed session record.
+        await this.ctx.storage.put(ACTIVE_SESSIONS_PREFIX + session.id, {
+          id: session.id, uuid: session.uuid, connectedAt: session.connectedAt,
+          clientIp: session.clientIp, fingerprint: session.fingerprint ?? null,
+        } satisfies StoredLiveSession);
+        // A peer can close while the SQLite write is pending. Do not publish a ghost session.
+        if (closed || server.readyState !== WebSocket.OPEN || upstream.readyState !== WebSocket.OPEN) {
+          await this.ctx.storage.delete(ACTIVE_SESSIONS_PREFIX + session.id);
+          return false;
+        }
         this.sessions.set(session.id, session);
         this.sessionsBySocket.set(server, session);
         this.sessionsBySocket.set(upstream, session);
@@ -293,16 +313,19 @@ export class MyContainer extends DurableObject<Bindings> {
     upstream.addEventListener("message", (event) => {
       if (!closed && server.readyState === WebSocket.OPEN) server.send(event.data);
     });
-    server.addEventListener("close", () => { this.removeSession(server); closeBoth(); });
-    server.addEventListener("error", () => { this.removeSession(server); closeBoth(1011, "proxy error"); });
-    upstream.addEventListener("close", () => { this.removeSession(server); closeBoth(); });
-    upstream.addEventListener("error", () => { this.removeSession(server); closeBoth(1011, "upstream error"); });
+    server.addEventListener("close", () => { void this.removeSession(server); closeBoth(); });
+    server.addEventListener("error", () => { void this.removeSession(server); closeBoth(1011, "proxy error"); });
+    upstream.addEventListener("close", () => { void this.removeSession(server); closeBoth(); });
+    upstream.addEventListener("error", () => { void this.removeSession(server); closeBoth(1011, "upstream error"); });
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  private removeSession(socket: WebSocket): void {
+  private async removeSession(socket: WebSocket): Promise<void> {
     const session = this.sessionsBySocket.get(socket);
-    if (session && this.sessions.get(session.id) === session) this.sessions.delete(session.id);
+    if (!session || this.sessions.get(session.id) !== session) return;
+    this.sessions.delete(session.id);
+    // Remove the persisted online record as soon as either side closes.
+    await this.ctx.storage.delete(ACTIVE_SESSIONS_PREFIX + session.id);
   }
 
   private async getAccounts(): Promise<Record<string, Account>> {
@@ -389,7 +412,9 @@ export class MyContainer extends DurableObject<Bindings> {
     }
     if (url.pathname === "/api/accounts" && request.method === "GET") {
       const accounts = await this.getAccounts();
-      return json({ accounts: Object.values(accounts), online: Array.from(this.sessions.values()).map(s => ({ uuid: s.uuid, connectedAt: s.connectedAt, fingerprint: s.fingerprint ?? null })) });
+      const storedSessions = await this.ctx.storage.list<StoredLiveSession>({ prefix: ACTIVE_SESSIONS_PREFIX });
+      const online = Array.from(storedSessions.values()).sort((a, b) => a.connectedAt.localeCompare(b.connectedAt));
+      return json({ accounts: Object.values(accounts), online });
     }
     if (url.pathname === "/api/devices" && request.method === "GET") {
       const uuid = url.searchParams.get("uuid")?.toLowerCase() ?? "";
