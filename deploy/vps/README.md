@@ -125,9 +125,9 @@ The current default profile targets a **1 vCPU / 1 GiB RAM VPS**. The VPN contai
 | Service | CPU limit | Memory limit |
 |---|---:|---:|
 | `vpn` (Rust VLESS engine) | 1 CPU | 512 MiB |
-| `admin` (Python + SQLite + WebSocket gateway) | 0.25 CPU | 96 MiB |
-| `docker-proxy` | 0.10 CPU | 24 MiB |
-| `caddy` | 0.10 CPU | 64 MiB |
+| `admin` (Python + SQLite + WebSocket gateway) | 0.25 CPU | 256 MiB |
+| `docker-proxy` | 0.10 CPU | 32 MiB |
+| `caddy` | 0.10 CPU | 256 MiB |
 
 The VPN server defaults are:
 
