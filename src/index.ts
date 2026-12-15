@@ -548,7 +548,7 @@ export class MyContainer extends DurableObject<Bindings> {
         }
         accounts[uuid] = account;
         await this.saveAccounts(accounts);
-        if (!account.enabled) this.disconnect(uuid);
+        if (!account.enabled || body.validityDays !== undefined || body.bandwidthLimitGb !== undefined) this.disconnect(uuid);
         return json({ account });
       }
       if (request.method === "DELETE") {
