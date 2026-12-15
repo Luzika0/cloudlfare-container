@@ -325,7 +325,7 @@ export class MyContainer extends DurableObject<Bindings> {
     if (this.sessions.get(session.id) === session) this.sessions.delete(session.id);
     // Delete even if an admin disconnect already removed the in-memory map entry.
     await this.ctx.storage.delete(ACTIVE_SESSIONS_PREFIX + session.id);
-    await this.flushTraffic(session.uuid);
+    await this.flushTraffic(session.uuid, true);
   }
 
   private trackTraffic(session: LiveSession, data: unknown): boolean {
@@ -348,30 +348,35 @@ export class MyContainer extends DurableObject<Bindings> {
     return true;
   }
 
-  private async flushTraffic(uuid: string): Promise<void> {
+  private async flushTraffic(uuid: string, force = false): Promise<void> {
     const activeFlush = this.trafficFlushes.get(uuid);
-    if (activeFlush) return activeFlush;
+    if (activeFlush) {
+      await activeFlush;
+      const remaining = this.pendingTrafficByUuid.get(uuid) ?? 0;
+      if (remaining >= 256 * 1024 || (force && remaining > 0)) return this.flushTraffic(uuid, force);
+      return;
+    }
     const bytes = this.pendingTrafficByUuid.get(uuid) ?? 0;
     if (bytes <= 0) return;
-    this.pendingTrafficByUuid.set(uuid, 0);
     const flush = this.ctx.blockConcurrencyWhile(async () => {
       const accounts = await this.getAccounts();
       const account = accounts[uuid];
       if (!account) return;
       account.usedBytes = (account.usedBytes ?? 0) + bytes;
       await this.saveAccounts(accounts);
+      this.pendingTrafficByUuid.set(uuid, Math.max(0, (this.pendingTrafficByUuid.get(uuid) ?? 0) - bytes));
       for (const session of this.sessions.values()) {
         if (session.uuid === uuid) session.usedBytesAtStart = account.usedBytes;
       }
     }).catch((error: unknown) => {
-      this.pendingTrafficByUuid.set(uuid, (this.pendingTrafficByUuid.get(uuid) ?? 0) + bytes);
       console.error("Unable to persist VPN bandwidth usage:", error);
     }).finally(() => {
       this.trafficFlushes.delete(uuid);
-      if ((this.pendingTrafficByUuid.get(uuid) ?? 0) > 0) void this.flushTraffic(uuid);
     });
     this.trafficFlushes.set(uuid, flush);
-    return flush;
+    await flush;
+    const remaining = this.pendingTrafficByUuid.get(uuid) ?? 0;
+    if (remaining >= 256 * 1024 || (force && remaining > 0)) return this.flushTraffic(uuid, force);
   }
 
   private async getAccounts(): Promise<Record<string, Account>> {
