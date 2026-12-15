@@ -1,6 +1,6 @@
 FROM alpine:3.21
 
-RUN apk add --no-cache ca-certificates curl iproute2 iptables wireguard-tools
+RUN apk add --no-cache bash ca-certificates curl iproute2 iptables wireguard-tools
 
 COPY entrypoint.sh /usr/local/sbin/warp-entrypoint
 COPY healthcheck.sh /usr/local/bin/warp-healthcheck
