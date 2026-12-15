@@ -456,7 +456,7 @@ cd "$COMPOSE_DIR"
 docker compose config -q || fail "Docker Compose configuration validation failed."
 SERVICES="$(docker compose config --services)"
 for REQUIRED_SERVICE in warp dns-cache vpn admin docker-proxy caddy; do
-  printf "%s\\n" "$SERVICES" | grep -Fxq "$REQUIRED_SERVICE" || fail "Docker Compose is missing required service: $REQUIRED_SERVICE."
+  printf "%s\n" "$SERVICES" | grep -Fxq "$REQUIRED_SERVICE" || fail "Docker Compose is missing required service: $REQUIRED_SERVICE."
 done
 [ -s "$WARP_TARGET" ] || fail "The mandatory WARP profile is missing."
 say "Validated all six services and required WARP/DNS files."
