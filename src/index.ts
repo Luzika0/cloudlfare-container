@@ -164,7 +164,7 @@ export class MyContainer extends DurableObject<Bindings> {
   private sessions = new Map<string, LiveSession>();
   private sessionsBySocket = new WeakMap<WebSocket, LiveSession>();
   private pendingTrafficByUuid = new Map<string, number>();
-  private trafficFlushes = new Map<string, Promise<void>>();
+  private trafficFlushes = new Map<string, Promise<boolean>>();
 
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
@@ -352,9 +352,9 @@ export class MyContainer extends DurableObject<Bindings> {
   private async flushTraffic(uuid: string, force = false): Promise<void> {
     const activeFlush = this.trafficFlushes.get(uuid);
     if (activeFlush) {
-      await activeFlush;
+      const succeeded = await activeFlush;
       const remaining = this.pendingTrafficByUuid.get(uuid) ?? 0;
-      if (remaining >= 256 * 1024 || (force && remaining > 0)) return this.flushTraffic(uuid, force);
+      if (succeeded && (remaining >= 256 * 1024 || (force && remaining > 0))) return this.flushTraffic(uuid, force);
       return;
     }
     const bytes = this.pendingTrafficByUuid.get(uuid) ?? 0;
@@ -372,15 +372,16 @@ export class MyContainer extends DurableObject<Bindings> {
       for (const session of this.sessions.values()) {
         if (session.uuid === uuid) session.usedBytesAtStart = account.usedBytes;
       }
-    }).catch((error: unknown) => {
+    }).then(() => true).catch((error: unknown) => {
       console.error("Unable to persist VPN bandwidth usage:", error);
+      return false;
     }).finally(() => {
       this.trafficFlushes.delete(uuid);
     });
     this.trafficFlushes.set(uuid, flush);
-    await flush;
+    const succeeded = await flush;
     const remaining = this.pendingTrafficByUuid.get(uuid) ?? 0;
-    if (remaining >= 256 * 1024 || (force && remaining > 0)) return this.flushTraffic(uuid, force);
+    if (succeeded && (remaining >= 256 * 1024 || (force && remaining > 0))) return this.flushTraffic(uuid, force);
   }
 
   private async getAccounts(): Promise<Record<string, Account>> {
