@@ -16,7 +16,9 @@
 	@websocket path /ws
 	handle @websocket {
 		reverse_proxy admin:8082 {
-			header_up X-Real-IP {remote_host}
+			# Match the main Worker: forward Cloudflare's original visitor IP, not the proxy TCP peer.
+			header_up X-PNCAM-Client-IP {http.request.header.CF-Connecting-IP}
+			header_up X-Real-IP {http.request.header.CF-Connecting-IP}
 		}
 	}
 
