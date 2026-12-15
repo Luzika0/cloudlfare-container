@@ -17,6 +17,7 @@ IFS= read -r CHOICE
 
 case "$CHOICE" in
   y|Y|yes|YES)
+    WARP_VALUE=1
     printf 'WireGuard profile path [%s]: ' "$PROFILE_DEFAULT"
     IFS= read -r PROFILE_SOURCE
     [ -n "$PROFILE_SOURCE" ] || PROFILE_SOURCE="$PROFILE_DEFAULT"
@@ -86,6 +87,7 @@ case "$CHOICE" in
     }
     ;;
   n|N|no|NO)
+    WARP_VALUE=0
     mkdir -p "$COMPOSE_DIR/warp"
     TARGET="$COMPOSE_DIR/warp/wg0.conf"
     if [ -d "$TARGET" ]; then
@@ -104,9 +106,9 @@ case "$CHOICE" in
 esac
 
 if grep -q '^WARP_ENABLED=' "$ENV_FILE"; then
-  sed -i "s/^WARP_ENABLED=.*/WARP_ENABLED=$([ "$CHOICE" = "n" ] || [ "$CHOICE" = "N" ] || [ "$CHOICE" = "no" ] || [ "$CHOICE" = "NO" ] && printf 0 || printf 1)/" "$ENV_FILE"
+  sed -i "s/^WARP_ENABLED=.*/WARP_ENABLED=$WARP_VALUE/" "$ENV_FILE"
 else
-  case "$CHOICE" in n|N|no|NO) printf 'WARP_ENABLED=0\n' >> "$ENV_FILE" ;; *) printf 'WARP_ENABLED=1\n' >> "$ENV_FILE" ;; esac
+  printf 'WARP_ENABLED=%s\n' "$WARP_VALUE" >> "$ENV_FILE"
 fi
 chmod 600 "$ENV_FILE"
 echo "[PN-CAM] WARP profile prepared; private key was not displayed."
