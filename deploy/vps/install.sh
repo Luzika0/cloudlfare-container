@@ -52,7 +52,6 @@ install_docker_systemd() {
 
 case "$OS_ID" in
   ubuntu)
-    case "$OS_VERSION" in 22.04|24.04) ;; *) fail "Supported Ubuntu versions: 22.04/24.04. Found $OS_VERSION." ;; esac
     say "Installing Docker prerequisites for Ubuntu $OS_VERSION..."
     apt_run -o DPkg::Lock::Timeout=600 update
     DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y ca-certificates curl tar python3
@@ -60,7 +59,6 @@ case "$OS_ID" in
     install_docker_systemd
     ;;
   debian)
-    case "$OS_VERSION" in 11*|12*|13*) ;; *) fail "Supported Debian versions: 11, 12, and 13. Found $OS_VERSION." ;; esac
     say "Installing Docker prerequisites for Debian $OS_VERSION..."
     apt_run -o DPkg::Lock::Timeout=600 update
     DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y ca-certificates curl tar python3
@@ -68,8 +66,7 @@ case "$OS_ID" in
     install_docker_systemd
     ;;
   almalinux|rocky|rhel|ol|oracle)
-    case "${OS_VERSION%%.*}" in 8|9|10) ;; *) fail "Supported AlmaLinux/Rocky/Oracle Linux major versions: 8, 9, and 10. Found $OS_VERSION." ;; esac
-    say "Installing Docker on $PRETTY_NAME..."
+    say "Installing Docker on ${PRETTY_NAME:-$OS_ID}..."
     if command -v dnf >/dev/null 2>&1; then
       dnf -y install ca-certificates curl tar python3
     elif command -v yum >/dev/null 2>&1; then
@@ -81,7 +78,7 @@ case "$OS_ID" in
     install_docker_systemd
     ;;
   centos)
-    case "$PRETTY_NAME" in *"Stream"*) ;; *) fail "CentOS Stream is supported; classic CentOS is not in the supported list." ;; esac
+    case "${PRETTY_NAME:-}" in *"Stream"*) ;; *) fail "CentOS Stream is supported; classic CentOS is not in the supported list." ;; esac
     say "Installing Docker on $PRETTY_NAME..."
     dnf -y install ca-certificates curl tar python3
     curl -fsSL https://get.docker.com | sh
@@ -100,7 +97,7 @@ case "$OS_ID" in
     rc-service docker start || rc-service docker status
     ;;
   arch|archarm|manjaro)
-    say "Installing Docker and Compose on $PRETTY_NAME..."
+    say "Installing Docker and Compose on ${PRETTY_NAME:-$OS_ID}..."
     pacman -Sy --noconfirm --needed ca-certificates curl tar python docker docker-compose
     install_docker_systemd
     ;;
