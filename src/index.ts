@@ -304,7 +304,7 @@ export class MyContainer extends DurableObject<Bindings> {
         return true;
       });
       if (!admitted) {
-        closeBoth(1013, "account unauthorized or device limit reached");
+        closeBoth(1013, "account busy; retry connection shortly");
         return;
       }
       // The edge enforces account status and simultaneous sessions. The exact
@@ -344,8 +344,24 @@ export class MyContainer extends DurableObject<Bindings> {
     const session = this.sessionsBySocket.get(socket);
     if (!session) return;
     if (this.sessions.get(session.id) === session) this.sessions.delete(session.id);
-    // Delete even if an admin disconnect already removed the in-memory map entry.
-    await this.ctx.storage.delete(ACTIVE_SESSIONS_PREFIX + session.id);
+    this.sessionsBySocket.delete(session.client);
+    this.sessionsBySocket.delete(session.upstream);
+    // Release the IP slot immediately after its last active connection closes.
+    // Serialize with admission to prevent a reconnect racing slot cleanup.
+    await this.ctx.blockConcurrencyWhile(async () => {
+      await this.ctx.storage.delete(ACTIVE_SESSIONS_PREFIX + session.id);
+      const anotherSessionFromIp = Array.from(this.sessions.values()).some(
+        (active) => active.uuid === session.uuid && active.clientIp === session.clientIp,
+      );
+      if (!anotherSessionFromIp && session.clientIp) {
+        const accounts = await this.getAccounts();
+        const account = accounts[session.uuid];
+        if (account && Array.isArray(account.clientIps) && account.clientIps.includes(session.clientIp)) {
+          account.clientIps = account.clientIps.filter((ip) => ip !== session.clientIp);
+          await this.saveAccounts(accounts);
+        }
+      }
+    });
     await this.flushTraffic(session.uuid, true);
   }
 
