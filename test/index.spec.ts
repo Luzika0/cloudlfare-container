@@ -127,7 +127,7 @@ describe("Worker routes", () => {
 		const { env, fetch, getByName } = createEnv();
 		const response = await worker.request(
 			"http://example.com/ws",
-			{ headers: { Upgrade: "websocket", "CF-Connecting-IP": "203.0.113.24" } },
+			{ headers: { Upgrade: "websocket", "CF-Connecting-IP": "203.0.113.24", "X-PNCAM-Client-IP": "198.51.100.99" } },
 			env,
 		);
 		expect(response.status).toBe(200);
