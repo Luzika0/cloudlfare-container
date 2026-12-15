@@ -80,8 +80,8 @@ services:
     expose:
       - "8081"
       - "8082"
-    mem_limit: 96m
-    cpus: "0.25"
+    mem_limit: 256m
+    cpus: "1.00"
     pids_limit: 32
     read_only: true
     tmpfs:
@@ -151,8 +151,8 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    mem_limit: 64m
-    cpus: "0.10"
+    mem_limit: 96m
+    cpus: "0.50"
     networks:
       - private
 
