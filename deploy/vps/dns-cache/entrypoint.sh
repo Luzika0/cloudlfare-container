@@ -16,7 +16,7 @@ trap shutdown INT TERM
 
 # Wait for the local resolver before warming common app/CDN names.
 attempt=0
-until drill @127.0.0.1 cloudflare.com A >/dev/null 2>&1; do
+until dig +time=2 +tries=1 @127.0.0.1 cloudflare.com A >/dev/null 2>&1; do
   attempt=$((attempt + 1))
   if [ "$attempt" -ge 20 ]; then
     echo "[dns-cache] resolver did not become ready" >&2
@@ -31,7 +31,7 @@ warm_cache() {
     googlevideo.com ytimg.com googleapis.com \
     facebook.com www.facebook.com fbcdn.net \
     fbsbx.com instagram.com cdninstagram.com whatsapp.net; do
-    drill @127.0.0.1 "$domain" A >/dev/null 2>&1 || true
+    dig +time=2 +tries=1 @127.0.0.1 "$domain" A >/dev/null 2>&1 || true
   done
 }
 
