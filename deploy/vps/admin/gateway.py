@@ -8,6 +8,7 @@ DB = os.path.join(os.environ.get("DATA_DIR", "/data"), "pncam.sqlite3")
 UPSTREAM = os.environ.get("VPN_WS_UPSTREAM", "ws://vpn:8080/ws")
 sessions = {}
 pending_traffic = {}
+traffic_locks = {}
 
 def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")
@@ -129,16 +130,18 @@ def _flush_traffic_sync(client_uuid, amount):
         con.close()
 
 async def flush_traffic(client_uuid):
-    # Keep SQLite disk I/O off the gateway event loop. Update in-memory counters
-    # only after the durable write succeeds.
-    amount = pending_traffic.get(client_uuid, 0)
-    if amount <= 0:
-        return
-    await asyncio.to_thread(_flush_traffic_sync, client_uuid, amount)
-    pending_traffic[client_uuid] = max(0, pending_traffic.get(client_uuid, 0) - amount)
-    for session in sessions.values():
-        if session["uuid"] == client_uuid:
-            session["used_bytes"] += amount
+    # Serialize flushes per account: two relay directions may hit the threshold
+    # together. Keep SQLite disk I/O off the gateway event loop.
+    lock = traffic_locks.setdefault(client_uuid, asyncio.Lock())
+    async with lock:
+        amount = pending_traffic.get(client_uuid, 0)
+        if amount <= 0:
+            return
+        await asyncio.to_thread(_flush_traffic_sync, client_uuid, amount)
+        pending_traffic[client_uuid] = max(0, pending_traffic.get(client_uuid, 0) - amount)
+        for session in sessions.values():
+            if session["uuid"] == client_uuid:
+                session["used_bytes"] += amount
 
 def _read_monitor_state():
     con = db()
