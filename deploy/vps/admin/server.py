@@ -297,6 +297,7 @@ class Handler(BaseHTTPRequestHandler):
         send_json(self, 404, {"error":"Not found"})
 
     def do_PATCH(self):
+        import datetime
         path = urllib.parse.urlsplit(self.path).path
         if not self.auth(): send_json(self, 401, {"error":"Unauthorized"}); return
         match = re.fullmatch(r"/api/accounts/([0-9a-f-]+)",path,re.I)
