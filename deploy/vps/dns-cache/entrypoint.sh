@@ -31,10 +31,21 @@ warm_cache() {
   done
 }
 
+INTERVAL="${DNS_WARM_INTERVAL:-300}"
+case "$INTERVAL" in
+  ''|*[!0-9]*) INTERVAL=300 ;;
+esac
+[ "$INTERVAL" -gt 0 ] || INTERVAL=300
+
 while kill -0 "$UNBOUND_PID" 2>/dev/null; do
   warm_cache
-  sleep "${DNS_WARM_INTERVAL:-300}" &
-  wait "$!" || true
+  elapsed=0
+  while [ "$elapsed" -lt "$INTERVAL" ]; do
+    kill -0 "$UNBOUND_PID" 2>/dev/null || break
+    sleep 5
+    elapsed=$((elapsed + 5))
+  done
 done
 
 wait "$UNBOUND_PID"
+exit 1
