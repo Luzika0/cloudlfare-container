@@ -503,7 +503,7 @@ export class MyContainer extends DurableObject<Bindings> {
       const body = await request.json().catch(() => ({})) as { addressHost?: string; sniHost?: string };
       const addressHost = typeof body.addressHost === "string" ? body.addressHost.trim().toLowerCase() : "";
       const sniHost = typeof body.sniHost === "string" ? body.sniHost.trim().toLowerCase() : "";
-      const validAddressHost = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(addressHost);
+      const validAddressHost = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(addressHost);
       if (!validAddressHost) return json({ error: "Enter a valid VPN address hostname or IPv4 address" }, 400);
       let domains: string[];
       try {
