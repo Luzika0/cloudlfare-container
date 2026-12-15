@@ -61,16 +61,19 @@ After the installer finishes, open the admin URL it prints. Enter the one-time s
 ## Admin panel features
 
 - Create accounts with generated or supplied VLESS UUIDs.
-- Set simultaneous connection limits (1–100) and registered HWID limits (0 = unlimited).
+- Set simultaneous connection limits, registered HWID limits, active client IP limits, validity days, and bandwidth quotas per account (0 = unlimited for the quota-style limits).
 - Enable, disable, rename, and delete accounts.
 - View current WebSocket sessions and disconnect all sessions for an account.
 - Register device fingerprints when the client sends an `X-HWID`, `X-Device-Fingerprint`, or `X-Device-ID` WebSocket handshake header (with optional `X-Device-Model`/`X-Device-Name`, `X-Device-OS`/`X-OS`, and client-name/version metadata).
+- Limit simultaneous active client IPs per account; connections from the same IP share one slot, which is released after its last session closes.
+- Set validity in days; the countdown starts on first use, and expiry disconnects/rejects sessions.
+- Set upload + download bandwidth quotas in decimal GB and view persisted usage.
 - Inspect device metadata, ban/unban fingerprints, and clear registrations while retaining bans.
 - Generate VLESS links and QR codes.
 
-The VPS admin container runs a small WebSocket admission gateway in front of the Rust engine. It validates the UUID from the initial VLESS request, enforces account status and simultaneous-session limits, and records device metadata when a client supplies a fingerprint header. SQLite stores account limits, device registrations, bans, and active-session rows. Account UUID changes are synchronized to the Rust engine's allow-list; account creation, enable/disable, and deletion restart the VPN container so its UUID allow-list is refreshed.
+The VPS admin container runs a small WebSocket admission gateway in front of the Rust engine. It validates the UUID from the initial VLESS request, enforces account status and simultaneous-session limits, and records device metadata when a client supplies a fingerprint header. SQLite stores account limits, first-use expiry, bandwidth usage, active client-IP leases, device registrations, bans, and active-session rows. Client IP slots are shared by all sessions from the same IP and released when the last session from that IP disconnects. A validity countdown begins on the first accepted VPN connection. Changing validity on an already-used account can restart the countdown from the current time. Bandwidth counts both upload and download WebSocket payload bytes; usage is persisted in batches and flushed when sessions close. Account creation, enable/disable, expiry changes, bandwidth changes, and deletion are enforced by the gateway and synchronized with the VPN engine as needed.
 
-**Client compatibility note:** standard VLESS clients do not all send device fingerprint headers. Simultaneous connection limits and online-session counts work without those headers; HWID registration and HWID-limit enforcement require a client that sends one of the supported headers. This VPS build does not include traffic/bandwidth accounting.
+**Client compatibility note:** standard VLESS clients do not all send device fingerprint headers. Simultaneous connection limits, client-IP limits, expiry, bandwidth accounting, and online-session counts work without those headers; HWID registration and HWID-limit enforcement require a client that sends one of the supported headers.
 
 ## VLESS client settings
 
