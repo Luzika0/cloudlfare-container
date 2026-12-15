@@ -178,6 +178,7 @@ export class MyContainer extends DurableObject<Bindings> {
   // and refresh it after every write to avoid a storage read on each VPN handshake.
   private accountsCache: Record<string, Account> | undefined;
   private accountsLoading: Promise<Record<string, Account>> | undefined;
+  private adminTokens = new Map<string, number>();
   private customDomainsCache: { domains: string[]; expiresAt: number } | undefined;
   private customDomainsLoading: Promise<string[]> | undefined;
 
@@ -481,8 +482,14 @@ export class MyContainer extends DurableObject<Bindings> {
     }
   }
   private async saveAccounts(accounts: Record<string, Account>): Promise<void> {
-    await this.ctx.storage.put(ACCOUNTS_KEY, accounts);
-    this.accountsCache = accounts;
+    try {
+      await this.ctx.storage.put(ACCOUNTS_KEY, accounts);
+      this.accountsCache = accounts;
+    } catch (error) {
+      // Do not keep uncommitted in-memory mutations after a failed storage write.
+      this.accountsCache = undefined;
+      throw error;
+    }
   }
   private async getWorkerCustomDomains(): Promise<string[]> {
     const now = Date.now();
@@ -509,14 +516,21 @@ export class MyContainer extends DurableObject<Bindings> {
       if (body.password !== this.env.PNCAM_ADMIN_PASSWORD) return json({ error: "Invalid password" }, 401);
       const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
       const expiresAt = Date.now() + 8 * 60 * 60 * 1000;
+      for (const [cachedToken, cachedExpiry] of this.adminTokens) {
+        if (cachedExpiry <= Date.now()) this.adminTokens.delete(cachedToken);
+      }
       await this.ctx.storage.put(`${ADMIN_TOKEN_PREFIX}${token}`, expiresAt);
+      this.adminTokens.set(token, expiresAt);
       return json({ token, expiresIn: 28800 });
     }
     const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-    const expiry = token
-      ? await this.ctx.storage.get<number>(`${ADMIN_TOKEN_PREFIX}${token}`)
-      : undefined;
+    let expiry = token ? this.adminTokens.get(token) : undefined;
+    if (token && expiry === undefined) {
+      expiry = await this.ctx.storage.get<number>(`${ADMIN_TOKEN_PREFIX}${token}`);
+      if (typeof expiry === "number" && expiry > Date.now()) this.adminTokens.set(token, expiry);
+    }
     if (!token || typeof expiry !== "number" || expiry <= Date.now()) {
+      if (token) this.adminTokens.delete(token);
       if (token && typeof expiry === "number") {
         await this.ctx.storage.delete(`${ADMIN_TOKEN_PREFIX}${token}`);
       }
@@ -663,6 +677,7 @@ export class MyContainer extends DurableObject<Bindings> {
     }
     if (url.pathname === "/api/logout" && request.method === "POST") {
       await this.ctx.storage.delete(`${ADMIN_TOKEN_PREFIX}${token}`);
+      this.adminTokens.delete(token);
       return json({ ok: true });
     }
     return json({ error: "Not found" }, 404);
