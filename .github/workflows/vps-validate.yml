@@ -28,7 +28,6 @@ jobs:
           sh -n deploy/vps/update.sh
           sh -n container_src/entrypoint-rust.sh
           sh -n deploy/vps/dns-cache/entrypoint.sh
-          sh -n deploy/vps/warp/install.sh
           sh -n deploy/vps/warp/entrypoint.sh
           sh -n deploy/vps/warp/healthcheck.sh
       - name: Install gateway test dependency
