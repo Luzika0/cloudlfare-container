@@ -6,7 +6,8 @@ RUN apk add --no-cache unbound bind-tools ca-certificates \
 COPY unbound.conf /etc/unbound/unbound.conf
 COPY entrypoint.sh /usr/local/bin/dns-cache-entrypoint
 
-RUN chmod 0755 /usr/local/bin/dns-cache-entrypoint
+RUN chmod 0755 /usr/local/bin/dns-cache-entrypoint \
+    && unbound-checkconf /etc/unbound/unbound.conf
 
 EXPOSE 53/udp 53/tcp
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
