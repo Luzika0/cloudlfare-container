@@ -27,6 +27,8 @@ jobs:
           sh -n deploy/vps/install.sh
           sh -n container_src/entrypoint-rust.sh
           sh -n deploy/vps/dns-cache/entrypoint.sh
+          sh -n deploy/vps/warp/entrypoint.sh
+          sh -n deploy/vps/warp/healthcheck.sh
       - name: Install gateway test dependency
         run: python3 -m pip install --disable-pip-version-check websockets==15.0.1
       - name: Test VPS account IP, expiry and bandwidth enforcement
@@ -48,6 +50,8 @@ jobs:
         run: docker compose config --quiet
       - name: Build and validate VPS DNS cache image
         run: docker build -f deploy/vps/dns-cache/Dockerfile -t pncam-dns-cache-ci deploy/vps/dns-cache
+      - name: Build WARP sidecar image
+        run: docker build -f deploy/vps/warp/Dockerfile -t pncam-warp-ci deploy/vps/warp
       - name: Build standalone admin image
         run: docker build -f deploy/vps/admin/Dockerfile -t pncam-admin-ci deploy/vps/admin
       - name: Smoke-test admin API and WebSocket gateway
