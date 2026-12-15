@@ -1,4 +1,48 @@
 services:
+  # WARP owns the VPN network namespace. Rust VLESS shares it.
+  warp:
+    build:
+      context: ./warp
+    image: pncam-vps-warp:local
+    container_name: pncam-vps-warp
+    restart: unless-stopped
+    environment:
+      WARP_ENABLED: "${WARP_ENABLED:-0}"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      net.ipv4.conf.all.src_valid_mark: "1"
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /run:size=8m,mode=755
+      - /tmp:size=8m,mode=1777
+    volumes:
+      - ./warp/wg0.conf:/etc/wireguard/wg0.conf:ro
+    dns:
+      - 172.20.0.53
+    mem_limit: 64m
+    cpus: "0.10"
+    pids_limit: 32
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/warp-healthcheck"]
+      interval: 20s
+      timeout: 12s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      dns-cache:
+        condition: service_healthy
+    networks:
+      private:
+        aliases:
+          - vpn
+
   vpn:
     image: ghcr.io/luzika0/pncam-vless:latest
     container_name: pncam-vless
@@ -10,8 +54,8 @@ services:
       PNCAM_SERVER_MAX_TLS_HANDSHAKES: "${PNCAM_SERVER_MAX_TLS_HANDSHAKES:-6}"
       PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: "${PNCAM_SERVER_MAX_CONNECTIONS_PER_IP:-3200}"
       PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "${PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS:-10}"
-    expose:
-      - "8080"
+    # Shares the WARP namespace; the warp service provides private DNS alias "vpn".
+    network_mode: "service:warp"
     cpus: "${VPN_CPUS:-1}"
     mem_limit: "${VPN_MEMORY_LIMIT:-512m}"
     pids_limit: 64
@@ -28,15 +72,13 @@ services:
       - no-new-privileges:true
     volumes:
       - vless_data:/data:ro
-    dns:
-      - 172.20.0.53
     depends_on:
       admin:
         condition: service_healthy
       dns-cache:
         condition: service_healthy
-    networks:
-      - private
+      warp:
+        condition: service_healthy
 
   dns-cache:
     build:
