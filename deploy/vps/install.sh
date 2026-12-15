@@ -147,7 +147,9 @@ EOF
   fi
 }
 
-configure_tcp_bbr\n\nsay "Cloudflare DNS setup (DNS-only / grey cloud)."
+configure_tcp_bbr
+
+say "Cloudflare DNS setup (DNS-only / grey cloud)."
 printf 'Create an API token with Zone:Read, DNS:Read, and DNS:Edit permissions.\n'
 printf 'The token is used only now and is not written to disk.\n'
 printf 'Cloudflare API token: '
