@@ -56,7 +56,7 @@ The installer detects your Linux distribution, installs Docker and Compose, asks
 
 > ⚠️ The first Rust image build can use substantial RAM. A 512 MiB VPS may run out of memory while compiling; 1 GiB or more is recommended. The setup token is sensitive—do not share it.
 
-**VPS client connection:** the admin panel generates the connection link. The profile uses VLESS + WebSocket + TLS on TCP 443 with path `/ws`. For architecture, management, backups, operations, and troubleshooting, read the [VPS deployment guide](deploy/vps/README.md).
+**VPS server defaults:** the VPS image uses 1024 maximum connections, 2 concurrent TLS handshakes, 1024 connections per IP, and an 8-second shutdown timeout. The enabled account UUID list is required at runtime and is supplied by the admin service. See the [VPS resource defaults](deploy/vps/README.md#resource-defaults). The admin panel generates the client connection link using VLESS + WebSocket + TLS on TCP 443 with path `/ws`. For architecture, management, backups, operations, and troubleshooting, read the [VPS deployment guide](deploy/vps/README.md).
 
 ---
 
