@@ -132,8 +132,7 @@ command -v docker >/dev/null 2>&1 || fail "Docker CLI was not installed."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is unavailable. Check Docker installation."
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for the Cloudflare DNS setup step."
 
-# Create a WARP profile automatically when one is not already available.
-# wgcf is pinned to a release and its published checksum is verified before execution.
+# Create or reuse a WARP profile. New registrations require explicit ToS acceptance.
 prepare_warp_profile() {
   PROFILE_DEFAULT="/root/warp-setup/wg0.conf"
   PROFILE_SOURCE="${PNCAM_WARP_PROFILE:-$PROFILE_DEFAULT}"
@@ -142,19 +141,10 @@ prepare_warp_profile() {
   WGCF_PROFILE="$WGCF_DIR/wgcf-profile.conf"
   WGCF_BIN="$WGCF_DIR/wgcf"
   WGCF_VERSION="2.3.1"
-
   mkdir -p "$WGCF_DIR"
   chmod 700 "$WGCF_DIR"
-
-  if [ -n "${PNCAM_WARP_PROFILE:-}" ] && [ ! -r "$PROFILE_SOURCE" ]; then
-    fail "PNCAM_WARP_PROFILE does not point to a readable WireGuard profile."
-  fi
-
-  if [ ! -r "$PROFILE_SOURCE" ] && [ -r "$WGCF_PROFILE" ]; then
-    PROFILE_SOURCE="$WGCF_PROFILE"
-    say "Reusing the existing wgcf-generated WARP profile."
-  fi
-
+  if [ -n "${PNCAM_WARP_PROFILE:-}" ] && [ ! -r "$PROFILE_SOURCE" ]; then fail "PNCAM_WARP_PROFILE is not readable."; fi
+  if [ ! -r "$PROFILE_SOURCE" ] && [ -r "$WGCF_PROFILE" ]; then PROFILE_SOURCE="$WGCF_PROFILE"; fi
   if [ ! -r "$PROFILE_SOURCE" ]; then
     case "$(uname -m)" in
       x86_64|amd64) WGCF_ARCH="amd64" ;;
@@ -162,45 +152,34 @@ prepare_warp_profile() {
       armv7l|armv7*) WGCF_ARCH="armv7" ;;
       *) fail "Automatic wgcf setup does not support CPU architecture $(uname -m)." ;;
     esac
-
     WGCF_ASSET="wgcf_${WGCF_VERSION}_linux_${WGCF_ARCH}"
     WGCF_RELEASE_URL="https://github.com/ViRb3/wgcf/releases/download/v${WGCF_VERSION}"
     if [ ! -x "$WGCF_BIN" ]; then
       say "Downloading wgcf v$WGCF_VERSION for $WGCF_ARCH..."
       WGCF_CHECKSUMS="$(mktemp)"
       WGCF_DOWNLOAD="$(mktemp)"
-      curl -fsSL "$WGCF_RELEASE_URL/checksums.txt" -o "$WGCF_CHECKSUMS" ||
-        fail "Could not download the official wgcf checksums."
-      curl -fL "$WGCF_RELEASE_URL/$WGCF_ASSET" -o "$WGCF_DOWNLOAD" ||
-        fail "Could not download the official wgcf binary for $WGCF_ARCH."
+      curl -fsSL "$WGCF_RELEASE_URL/checksums.txt" -o "$WGCF_CHECKSUMS" || fail "Could not download wgcf checksums."
+      curl -fL "$WGCF_RELEASE_URL/$WGCF_ASSET" -o "$WGCF_DOWNLOAD" || fail "Could not download wgcf for $WGCF_ARCH."
       WGCF_EXPECTED="$(awk -v asset="$WGCF_ASSET" '$2 == asset {print $1}' "$WGCF_CHECKSUMS")"
       rm -f "$WGCF_CHECKSUMS"
       [ -n "$WGCF_EXPECTED" ] || { rm -f "$WGCF_DOWNLOAD"; fail "No published SHA-256 checksum found for $WGCF_ASSET."; }
-      printf '%s  %s\n' "$WGCF_EXPECTED" "$WGCF_DOWNLOAD" | sha256sum -c - >/dev/null ||
-        { rm -f "$WGCF_DOWNLOAD"; fail "wgcf binary checksum verification failed."; }
+      printf '%s  %s\n' "$WGCF_EXPECTED" "$WGCF_DOWNLOAD" | sha256sum -c - >/dev/null || { rm -f "$WGCF_DOWNLOAD"; fail "wgcf checksum verification failed."; }
       install -m 700 "$WGCF_DOWNLOAD" "$WGCF_BIN"
       rm -f "$WGCF_DOWNLOAD"
     fi
-
     if [ ! -s "$WGCF_ACCOUNT" ]; then
       printf '\nCloudflare WARP registration requires accepting Cloudflare Terms of Service:\n'
       printf 'https://www.cloudflare.com/application/terms/\n'
-      printf 'Do you accept these terms and want this installer to register a WARP device? [y/N] '
+      printf 'Accept these terms and register a WARP device? [y/N] '
       IFS= read -r WARP_TOS_ACCEPT
-      case "$WARP_TOS_ACCEPT" in y|Y|yes|YES) ;; *) fail "Cloudflare Terms of Service were not accepted; WARP registration was cancelled." ;; esac
-      say "Registering a new Cloudflare WARP device..."
-      (cd "$WGCF_DIR" && ./wgcf register --accept-tos) ||
-        fail "wgcf registration failed. Check outbound connectivity or Cloudflare registration rate limits, then rerun the installer."
+      case "$WARP_TOS_ACCEPT" in y|Y|yes|YES) ;; *) fail "Cloudflare Terms of Service were not accepted; registration cancelled." ;; esac
+      (cd "$WGCF_DIR" && ./wgcf register --accept-tos) || fail "wgcf registration failed; check connectivity or registration rate limits."
     else
-      say "Found an existing wgcf account; reusing it without registering another device."
+      say "Reusing the existing wgcf account; no new device registration is needed."
     fi
-
-    say "Generating the WARP WireGuard profile..."
-    (cd "$WGCF_DIR" && ./wgcf generate) ||
-      fail "wgcf could not generate a WireGuard profile from the existing account."
+    (cd "$WGCF_DIR" && ./wgcf generate) || fail "wgcf could not generate the WireGuard profile."
     PROFILE_SOURCE="$WGCF_PROFILE"
   fi
-
   [ -r "$PROFILE_SOURCE" ] || fail "No readable WARP WireGuard profile was created or supplied."
   grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PrivateKey."
   grep -Eq '^[[:space:]]*Address[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Address."
@@ -486,11 +465,9 @@ printf '\nUseful commands:\n  cd %s\n  docker compose ps\n  docker compose logs 
   grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PublicKey."
   grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Endpoint."
   chmod 600 "$PROFILE_SOURCE"
-  say "WARP profile is ready (private key will not be displayed)."
+  say "WARP profile is ready; its private key will not be displayed."
 }
-
 prepare_warp_profile
-
 # Persist BBR + fair queueing when the running kernel provides BBR.
 # This is a host TCP setting; it does not change VLESS or Docker service limits.
 configure_tcp_bbr() {
