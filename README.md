@@ -56,7 +56,7 @@ The installer detects your Linux distribution, installs Docker and Compose, asks
 
 > ⚠️ The first Rust image build can use substantial RAM. A 512 MiB VPS may run out of memory while compiling; 1 GiB or more is recommended. The setup token is sensitive—do not share it.
 
-**VPS server defaults:** the VPS image uses 1024 maximum connections, 2 concurrent TLS handshakes, 1024 connections per IP, and an 8-second shutdown timeout. The enabled account UUID list is required at runtime and is supplied by the admin service. See the [VPS resource defaults](deploy/vps/README.md#resource-defaults). The admin panel generates the client connection link using VLESS + WebSocket + TLS on TCP 443 with path `/ws`. For architecture, management, backups, operations, and troubleshooting, read the [VPS deployment guide](deploy/vps/README.md).
+**VPS server defaults:** the VPS image uses 3200 maximum connections, 2 concurrent TLS handshakes, 3200 connections per IP, and a 10-second shutdown timeout. The enabled account UUID list is required at runtime and is supplied by the admin service. See the [VPS resource defaults](deploy/vps/README.md#resource-defaults). The admin panel generates the client connection link using VLESS + WebSocket + TLS on TCP 443 with path `/ws`. For architecture, management, backups, operations, and troubleshooting, read the [VPS deployment guide](deploy/vps/README.md).
 
 ---
 
@@ -168,10 +168,10 @@ For example, set `PNCAM_CONTAINER_VCPU=0.5`, `PNCAM_CONTAINER_MEMORY_MIB=2048`, 
 
 | Worker variable | Rust `[server]` setting | Default |
 |---|---|---:|
-| `PNCAM_SERVER_MAX_CONNECTIONS` | `max_connections` | `512` |
-| `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `max_tls_handshakes` | `32` |
-| `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `max_connections_per_ip` | `48` |
-| `PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS` | `shutdown_timeout_secs` | `25` |
+| `PNCAM_SERVER_MAX_CONNECTIONS` | `max_connections` | `1024` |
+| `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `max_tls_handshakes` | `2` |
+| `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `max_connections_per_ip` | `1024` |
+| `PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS` | `shutdown_timeout_secs` | `8` |
 
 All four values must be integers. Limits accept `1–65535`; shutdown timeout accepts `1–3600` seconds. Unset or blank values use defaults. Invalid values prevent container startup.
 
