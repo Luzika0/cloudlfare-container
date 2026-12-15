@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# Initialize the mutable DNSSEC trust anchor as the unbound service user.
+su-exec unbound unbound-anchor -a /tmp/root.key
+
 unbound -d -c /etc/unbound/unbound.conf &
 UNBOUND_PID=$!
 
