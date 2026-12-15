@@ -623,7 +623,7 @@ export class MyContainer extends DurableObject<Bindings> {
       const account = accounts[uuid];
       if (!account) return json({ error: "Account not found" }, 404);
       if (request.method === "PATCH") {
-        const body = (await request.json().catch(() => ({}))) as { deviceLimit?: number; name?: string; enabled?: boolean; validityDays?: number; bandwidthLimitGb?: number; clientIpLimit?: number; resetClientIps?: boolean };
+        const body = (await request.json().catch(() => ({}))) as { deviceLimit?: number; name?: string; enabled?: boolean; validityDays?: number; bandwidthLimitGb?: number; clientIpLimit?: number; resetClientIps?: boolean; restartValidity?: boolean };
         if (body.deviceLimit !== undefined) {
           if (!Number.isSafeInteger(body.deviceLimit) || body.deviceLimit < 1) {
             return json({ error: "Simultaneous connection limit must be a positive whole number" }, 400);
@@ -633,6 +633,12 @@ export class MyContainer extends DurableObject<Bindings> {
         if (body.validityDays !== undefined) {
           if (!Number.isInteger(body.validityDays) || body.validityDays < 0 || body.validityDays > 36500) {
             return json({ error: "Validity days must be between 0 and 36500 (0 = unlimited)" }, 400);
+          }
+          if (body.restartValidity !== undefined && typeof body.restartValidity !== "boolean") {
+            return json({ error: "restartValidity must be boolean" }, 400);
+          }
+          if (body.restartValidity === true && account.firstUsedAt) {
+            account.firstUsedAt = new Date().toISOString();
           }
           account.validityDays = body.validityDays;
           account.expiresAt = account.firstUsedAt && body.validityDays > 0
