@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Focused SQLite/gateway tests for account IP, expiry and bandwidth controls."""
+"""Focused SQLite/gateway tests for account IP, expiry and bandwidth controls.
+
+The test runs without starting Docker or opening a public listener.
+"""
 import importlib.util
 import os
 import pathlib
