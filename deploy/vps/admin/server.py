@@ -351,7 +351,7 @@ class Handler(BaseHTTPRequestHandler):
                     (uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")))
             updated = con.execute("""SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices,validity_days,
                 first_used_at,expires_at,bandwidth_limit_bytes,used_bytes,client_ip_limit FROM accounts WHERE uuid=?""",(uuid,)).fetchone()
-        if "enabled" in body or "validityDays" in body or "bandwidthLimitGb" in body:
+        if "enabled" in body or (("validityDays" in body or "bandwidthLimitGb" in body) and body.get("resetClientIps") is not True):
             try:
                 if "enabled" in body: sync_uuids(); restart_vpn()
                 else:
