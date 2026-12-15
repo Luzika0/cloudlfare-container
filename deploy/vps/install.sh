@@ -363,18 +363,19 @@ while [ "$ATTEMPT" -le 60 ]; do
   ADMIN_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-admin 2>/dev/null || true)"
   VPN_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vless 2>/dev/null || true)"
   CADDY_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vps-caddy 2>/dev/null || true)"
-  if [ "$ADMIN_STATE" = "healthy" ] && [ "$VPN_STATE" = "running" ] && [ "$CADDY_STATE" = "running" ]; then
+  WARP_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-warp 2>/dev/null || true)"
+  if [ "$ADMIN_STATE" = "healthy" ] && [ "$VPN_STATE" = "running" ] && [ "$CADDY_STATE" = "running" ] && { [ "$WARP_ENABLED" = "0" ] || [ "$WARP_STATE" = "healthy" ]; }; then
     READY=1
     break
   fi
-  say "Waiting ($ATTEMPT/60): admin=$ADMIN_STATE vpn=$VPN_STATE caddy=$CADDY_STATE"
+  say "Waiting ($ATTEMPT/60): admin=$ADMIN_STATE vpn=$VPN_STATE warp=$WARP_STATE caddy=$CADDY_STATE"
   sleep 3
   ATTEMPT=$((ATTEMPT + 1))
 done
 
 if [ "$READY" -ne 1 ]; then
   docker compose ps || true
-  docker compose logs --tail=80 admin vpn docker-proxy caddy || true
+  docker compose logs --tail=80 warp admin vpn docker-proxy caddy || true
   fail "Services did not become ready within 180 seconds. Review the logs above, fix the reported issue, then run: docker compose up -d --build"
 fi
 
@@ -423,6 +424,14 @@ printf '\nUseful commands:\n  cd %s\n  docker compose ps\n  docker compose logs 
     else
       printf 'WARP_ENABLED=0\n' >> "$COMPOSE_DIR/.env"
     fi
+    # The bind mount must exist even when WARP is disabled; create an empty,
+    # root-only placeholder so Docker does not create a directory at this path.
+    mkdir -p "$COMPOSE_DIR/warp"
+    if [ -d "$COMPOSE_DIR/warp/wg0.conf" ]; then
+      rmdir "$COMPOSE_DIR/warp/wg0.conf" 2>/dev/null || fail "Unexpected non-empty directory at $COMPOSE_DIR/warp/wg0.conf"
+    fi
+    [ -f "$COMPOSE_DIR/warp/wg0.conf" ] || : > "$COMPOSE_DIR/warp/wg0.conf"
+    chmod 600 "$COMPOSE_DIR/warp/wg0.conf"
     say "WARP is disabled; the wrapper retains normal IPv4 routing."
     ;;
   *)
