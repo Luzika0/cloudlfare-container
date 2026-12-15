@@ -1,0 +1,140 @@
+services:
+  vpn:
+    image: ghcr.io/luzika0/pncam-vless:latest
+    container_name: pncam-vless
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      VLESS_UUIDS_FILE: /data/vless-uuids
+      PNCAM_SERVER_MAX_CONNECTIONS: "${PNCAM_SERVER_MAX_CONNECTIONS:-3200}"
+      PNCAM_SERVER_MAX_TLS_HANDSHAKES: "${PNCAM_SERVER_MAX_TLS_HANDSHAKES:-32}"
+      PNCAM_SERVER_MAX_CONNECTIONS_PER_IP: "${PNCAM_SERVER_MAX_CONNECTIONS_PER_IP:-3200}"
+      PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "${PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS:-10}"
+    expose:
+      - "8080"
+    cpus: "${VPN_CPUS:-1}"
+    mem_limit: "${VPN_MEMORY_LIMIT:-750m}"
+    pids_limit: 64
+    ulimits:
+      nofile:
+        soft: 32768
+        hard: 32768
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - vless_data:/data:ro
+    depends_on:
+      admin:
+        condition: service_healthy
+    networks:
+      - private
+
+  admin:
+    build:
+      context: ./admin
+    image: pncam-vps-admin:local
+    container_name: pncam-vps-admin
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      VPN_ADDRESS: ${VPN_ADDRESS:-}
+      BOOTSTRAP_UUID: ${BOOTSTRAP_UUID:?Set BOOTSTRAP_UUID in .env}
+      SETUP_TOKEN: ${SETUP_TOKEN:?Set SETUP_TOKEN in .env}
+      PNCAM_SERVER_MAX_CONNECTIONS: ${PNCAM_SERVER_MAX_CONNECTIONS:-3200}
+      DATA_DIR: /data
+      VLESS_UUID_FILE: /data-vpn/vless-uuids
+      DOCKER_HOST: tcp://docker-proxy:2375
+    expose:
+      - "8081"
+      - "8082"
+    mem_limit: 128m
+    cpus: "0.25"
+    pids_limit: 32
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - admin_data:/data
+      - vless_data:/data-vpn
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import socket,urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=4); socket.create_connection(('127.0.0.1',8082), timeout=3).close()"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    depends_on:
+      docker-proxy:
+        condition: service_started
+    networks:
+      - private
+      - docker-control
+
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: pncam-vps-docker-proxy
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"
+      POST: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    mem_limit: 32m
+    cpus: "0.10"
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp:size=8m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - docker-control
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: pncam-vps-caddy
+    restart: unless-stopped
+    depends_on:
+      vpn:
+        condition: service_started
+      admin:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 128m
+    cpus: "0.10"
+    networks:
+      - private
+
+networks:
+  private:
+  docker-control:
+
+volumes:
+  admin_data:
+  vless_data:
+  caddy_data:
+  caddy_config:

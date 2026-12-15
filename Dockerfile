@@ -15,7 +15,7 @@ COPY container_src/trojan-rs-multi-uuid.patch /tmp/trojan-rs-multi-uuid.patch
 RUN git apply --check /tmp/trojan-rs-multi-uuid.patch \
     && git apply /tmp/trojan-rs-multi-uuid.patch \
     && rm /tmp/trojan-rs-multi-uuid.patch
-RUN cargo build --release --locked \
+RUN cargo build --release --locked -j 1 \
     && strip --strip-unneeded /src/target/release/trojan-rs
 
 FROM alpine:3.22

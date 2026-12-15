@@ -1,0 +1,152 @@
+# PN-CAM VPS deployment
+
+This is a standalone VPS deployment of the Rust VLESS-over-WebSocket engine. It does not use Cloudflare Workers, Durable Objects, or Cloudflare Containers.
+
+## Supported host operating systems
+
+- Ubuntu 22.04 LTS
+- Ubuntu 24.04 LTS
+- Alpine Linux 3.25 (OpenRC)
+
+The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container.
+
+## What Compose runs
+
+| Service | Purpose |
+|---|---|
+| `vpn` | Rust VLESS WebSocket engine; private port 8080 |
+| `admin` | Admin API and web panel; SQLite database stored on a persistent volume |
+| `docker-proxy` | Private, restricted Docker API proxy used to restart the VPN after account changes |
+| `caddy` | Public HTTPS reverse proxy and automatic certificate renewal |
+
+Caddy routes `/admin` and `/api/*` to the admin service and `/ws` to the Rust VPN service. Port 8080 is not published publicly.
+
+## DNS and certificates
+
+The installer uses your Cloudflare API token to list active zones and create or update an A record pointing to the VPS public IPv4 address. It explicitly sets `proxied=false` (DNS-only / grey cloud).
+
+Required Cloudflare API token permissions:
+
+- Zone → Zone → Read
+- Zone → DNS → Read
+- Zone → DNS → Edit
+
+The token is used by the installer only and is not written to the deployment files.
+
+Because this deployment is DNS-only, Caddy obtains a normal publicly trusted Let's Encrypt certificate. A Cloudflare Origin CA certificate is not trusted by ordinary VPN clients when they connect directly to a DNS-only VPS; Origin CA is intended for the Cloudflare-proxy-to-origin connection.
+
+Before installation, allow inbound **TCP 80 and TCP 443** in the VPS provider firewall and host firewall. UDP 443 is optional for HTTP/3; the VLESS WebSocket connection uses TCP 443. The DNS record must resolve to this VPS.
+
+## One-command installation
+
+Run as root:
+
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/vps/deploy/vps/install.sh)"
+```
+
+The interactive installer:
+
+1. Detects Ubuntu 22.04/24.04 or Alpine 3.25 and installs Docker/Compose using the host's package manager.
+2. Requests your Cloudflare API token without echoing it. Use a token scoped to the intended zone with Zone → Zone → Read, Zone → DNS → Read, and Zone → DNS → Edit. The token is used for setup and is not written to disk.
+3. Prints active zones as a numbered list, for example `1) kh-host.site`. Enter the number for your zone.
+4. Prompts for a hostname, for example `vpn.kh-host.site`, or `@` to use the zone apex.
+5. Creates or updates a DNS-only A record to the VPS public IPv4 address.
+6. Downloads the VPS deployment into `/opt/pncam-vps`.
+7. Generates a bootstrap VPN UUID and a one-time admin setup token.
+8. Validates the Compose configuration, then builds and starts the stack using Docker Compose.
+
+After the installer finishes, open the admin URL it prints. Enter the one-time setup token shown in the terminal and create an administrator password of at least 12 characters. Keep the token and password private. The admin password is stored as a salted PBKDF2 hash in SQLite.
+
+## Admin panel features
+
+- Create accounts with generated or supplied VLESS UUIDs.
+- Set simultaneous connection limits, registered HWID limits, active client IP limits, validity days, and bandwidth quotas per account (0 = unlimited for the quota-style limits).
+- Enable, disable, rename, and delete accounts.
+- View current WebSocket sessions and disconnect all sessions for an account.
+- Register device fingerprints when the client sends an `X-HWID`, `X-Device-Fingerprint`, or `X-Device-ID` WebSocket handshake header (with optional `X-Device-Model`/`X-Device-Name`, `X-Device-OS`/`X-OS`, and client-name/version metadata).
+- Limit simultaneous active client IPs per account; connections from the same IP share one slot, which is released after its last session closes. The dashboard's **Reset IPs** action disconnects the account's active sessions and releases all its IP slots.
+- Set validity in days; the countdown starts on first use, and expiry disconnects/rejects sessions.
+- Set upload + download bandwidth quotas in decimal GB and view persisted usage.
+- Inspect device metadata, ban/unban fingerprints, and clear registrations while retaining bans.
+- Generate VLESS links and QR codes.
+
+The VPS admin container runs a small WebSocket admission gateway in front of the Rust engine. It validates the UUID from the initial VLESS request, enforces account status and simultaneous-session limits, and records device metadata when a client supplies a fingerprint header. SQLite stores account limits, first-use expiry, bandwidth usage, active client-IP leases, device registrations, bans, and active-session rows. Client IP slots are shared by all sessions from the same IP and released when the last session from that IP disconnects. A validity countdown begins on the first accepted VPN connection. Changing validity on an already-used account can restart the countdown from the current time. Bandwidth counts both upload and download WebSocket payload bytes; usage is persisted in batches and flushed when sessions close. Account creation, enable/disable, expiry changes, bandwidth changes, and deletion are enforced by the gateway and synchronized with the VPN engine as needed.
+
+**Client compatibility note:** standard VLESS clients do not all send device fingerprint headers. Simultaneous connection limits, client-IP limits, expiry, bandwidth accounting, and online-session counts work without those headers; HWID registration and HWID-limit enforcement require a client that sends one of the supported headers.
+
+## VLESS client settings
+
+| Setting | Value |
+|---|---|
+| Protocol | VLESS |
+| Address | The Fixed VPN address: 104.18.36.89 |
+| Port | 443 |
+| UUID | Copy from the admin panel |
+| Encryption | none |
+| Transport | WebSocket |
+| WebSocket path | `/ws` |
+| TLS | Enabled |
+| SNI | The hostname selected during installation |
+| WebSocket Host | The hostname selected during installation |
+
+The admin panel generates a share link using the fixed VPN address `104.18.36.89` as the connection address and the installed hostname for TLS SNI and WebSocket Host:
+
+```text
+vless://UUID@104.18.36.89:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&host=vpn.example.com&path=%2Fws#PN-CAM-VPS
+```
+
+## Operations
+
+Run these commands on the VPS:
+
+```sh
+cd /opt/pncam-vps/deploy/vps
+
+# Status
+docker compose ps
+
+# Logs
+docker compose logs -f
+
+# Rebuild and update from the checked-out deployment files
+docker compose up -d --build
+
+# Stop containers but keep persistent data
+docker compose down
+```
+
+Persistent SQLite account data, the VLESS UUID list, and Caddy certificates are stored in named Docker volumes. **Do not run `docker compose down -v`** unless you intend to delete those volumes and all stored data.
+
+## Resource defaults
+
+The current default profile targets a **1 vCPU / 1 GiB RAM VPS**. The VPN container receives the larger share of the available resources:
+
+| Service | CPU limit | Memory limit |
+|---|---:|---:|
+| `vpn` (Rust VLESS engine) | 1 CPU | 512 MiB |
+| `admin` (Python + SQLite + WebSocket gateway) | 0.25 CPU | 96 MiB |
+| `docker-proxy` | 0.10 CPU | 24 MiB |
+| `caddy` | 0.10 CPU | 64 MiB |
+
+The VPN server defaults are:
+
+| Environment variable | Default | Purpose |
+|---|---:|---|
+| `VPN_CPUS` | `1` | CPU limit for the VPN container |
+| `VPN_MEMORY_LIMIT` | `512m` | Memory limit for the VPN container |
+| `PNCAM_SERVER_MAX_CONNECTIONS` | `3200` | Maximum concurrent connections |
+| `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `3200` | Maximum concurrent TLS handshakes |
+| `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `3200` | Maximum connections from one IP |
+| `PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS` | `10` | Graceful shutdown timeout in seconds |
+
+These are configurable in `.env` at `/opt/pncam-vps/deploy/vps/.env`. Compose uses the defaults above when a variable is unset; explicit values in `.env` take precedence. The installer also updates the previous installer-generated resource defaults when upgrading an existing deployment, while preserving customized values.
+
+Container CPU and memory values are **limits, not reservations**. The listed service limits are independent ceilings and do not mean the VPS has that much physical memory or CPU available. The operating system, Docker Engine, filesystem cache, and image builds need additional resources. The Rust image's first build can use substantial RAM; a 512 MiB VPS may run out of memory during compilation. A 1 GiB-or-larger VPS is recommended, and temporary swap or building the image on a larger machine can help on smaller VPS plans. Measure actual usage before changing limits.
+
+## Security notes
+
+- The VPN engine is not exposed directly to the public internet.
+- The Docker API proxy is attached only to the private Compose network and is not published to a host port. It is configured for container operations and POST requests so the admin service can restart the VPN container. Access to Docker's API is highly privileged; keep the admin service and VPS patched and use a strong admin password.
+- The installer stores the generated setup token in the root-only `.env` file (mode 600) and prints it once for first-run setup.
+- Do not publish `.env`, the SQLite volume, or the one-time setup token.

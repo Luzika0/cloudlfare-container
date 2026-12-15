@@ -1,0 +1,28 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+	}
+
+	@admin path /admin* /api/*
+	handle @admin {
+		reverse_proxy admin:8081
+	}
+
+	@websocket path /ws
+	handle @websocket {
+		reverse_proxy admin:8082 {
+			# Match the main Worker: forward Cloudflare's original visitor IP, not the proxy TCP peer.
+			header_up X-PNCAM-Client-IP {http.request.header.CF-Connecting-IP}
+			header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+		}
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+}
