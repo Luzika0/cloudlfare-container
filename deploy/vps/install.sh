@@ -166,6 +166,8 @@ prepare_warp_profile() {
   mkdir -p "$WGCF_DIR"
   chmod 700 "$WGCF_DIR"
   if [ -n "${PNCAM_WARP_PROFILE:-}" ] && [ ! -r "$PROFILE_SOURCE" ]; then fail "PNCAM_WARP_PROFILE is not readable."; fi
+  # Reuse the deployed profile before generating a new identity.
+  if [ ! -r "$PROFILE_SOURCE" ] && [ -r "$COMPOSE_DIR/warp/wg0.conf" ]; then PROFILE_SOURCE="$COMPOSE_DIR/warp/wg0.conf"; fi
   if [ ! -r "$PROFILE_SOURCE" ] && [ -r "$WGCF_PROFILE" ]; then PROFILE_SOURCE="$WGCF_PROFILE"; fi
   if [ ! -r "$PROFILE_SOURCE" ]; then
     case "$(uname -m)" in
@@ -355,6 +357,14 @@ say "Downloading VPS deployment from GitHub branch $BRANCH..."
 curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" -o "$TMP_ARCHIVE"
 tar -xzf "$TMP_ARCHIVE" --strip-components=1 -C "$INSTALL_DIR"
 
+# Fail closed if the downloaded deployment is incomplete.
+[ -f "$COMPOSE_DIR/docker-compose.yml" ] || fail "Downloaded deployment is missing docker-compose.yml."
+[ -f "$COMPOSE_DIR/warp/Dockerfile" ] || fail "Downloaded deployment is missing the WARP wrapper Dockerfile."
+[ -f "$COMPOSE_DIR/warp/entrypoint.sh" ] || fail "Downloaded deployment is missing the WARP wrapper entrypoint."
+[ -f "$COMPOSE_DIR/warp/healthcheck.sh" ] || fail "Downloaded deployment is missing the WARP health check."
+[ -f "$COMPOSE_DIR/dns-cache/Dockerfile" ] || fail "Downloaded deployment is missing the DNS cache Dockerfile."
+[ -f "$COMPOSE_DIR/dns-cache/entrypoint.sh" ] || fail "Downloaded deployment is missing the DNS cache entrypoint."
+
 mkdir -p "$COMPOSE_DIR"
 if [ ! -f "$COMPOSE_DIR/.env" ]; then
   BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
@@ -444,6 +454,12 @@ WARP_ENABLED=1
 say "Validating Docker Compose configuration..."
 cd "$COMPOSE_DIR"
 docker compose config -q || fail "Docker Compose configuration validation failed."
+SERVICES="$(docker compose config --services)"
+for REQUIRED_SERVICE in warp dns-cache vpn admin docker-proxy caddy; do
+  printf "%s\\n" "$SERVICES" | grep -Fxq "$REQUIRED_SERVICE" || fail "Docker Compose is missing required service: $REQUIRED_SERVICE."
+done
+[ -s "$WARP_TARGET" ] || fail "The mandatory WARP profile is missing."
+say "Validated all six services and required WARP/DNS files."
 
 say "Pulling the prebuilt Rust VPN image from GitHub Container Registry..."
 docker compose pull vpn || fail "Could not pull the prebuilt VPN image. Check that the GitHub Actions image build completed and the GHCR package is public."
@@ -459,18 +475,19 @@ while [ "$ATTEMPT" -le 60 ]; do
   VPN_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vless 2>/dev/null || true)"
   CADDY_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vps-caddy 2>/dev/null || true)"
   WARP_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-warp 2>/dev/null || true)"
-  if [ "$ADMIN_STATE" = "healthy" ] && [ "$VPN_STATE" = "running" ] && [ "$CADDY_STATE" = "running" ] && [ "$WARP_STATE" = "healthy" ]; then
+  DNS_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-dns-cache 2>/dev/null || true)"
+  if [ "$ADMIN_STATE" = "healthy" ] && [ "$VPN_STATE" = "running" ] && [ "$CADDY_STATE" = "running" ] && [ "$WARP_STATE" = "healthy" ] && [ "$DNS_STATE" = "healthy" ]; then
     READY=1
     break
   fi
-  say "Waiting ($ATTEMPT/60): admin=$ADMIN_STATE vpn=$VPN_STATE warp=$WARP_STATE caddy=$CADDY_STATE"
+  say "Waiting ($ATTEMPT/60): admin=$ADMIN_STATE vpn=$VPN_STATE warp=$WARP_STATE dns-cache=$DNS_STATE caddy=$CADDY_STATE"
   sleep 3
   ATTEMPT=$((ATTEMPT + 1))
 done
 
 if [ "$READY" -ne 1 ]; then
   docker compose ps || true
-  docker compose logs --tail=80 warp admin vpn docker-proxy caddy || true
+  docker compose logs --tail=80 warp dns-cache admin vpn docker-proxy caddy || true
   fail "Services did not become ready within 180 seconds. Review the logs above, fix the reported issue, then run: docker compose up -d --build"
 fi
 
