@@ -1,5 +1,23 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import worker, { MyContainer } from "../src/index";
+import worker, { isClientIpAllowed, MyContainer } from "../src/index";
+
+describe("per-account client IP restrictions", () => {
+  it("allows the registered IP and blocks a different IP when the limit is one", () => {
+    const account = { clientIpLimit: 1, clientIps: ["36.37.142.95"] };
+    expect(isClientIpAllowed(account, "36.37.142.95")).toBe(true);
+    expect(isClientIpAllowed(account, "203.0.113.8")).toBe(false);
+  });
+
+  it("allows registration up to the configured distinct IP count", () => {
+    const account = { clientIpLimit: 2, clientIps: ["36.37.142.95"] };
+    expect(isClientIpAllowed(account, "203.0.113.8")).toBe(true);
+    expect(isClientIpAllowed(account, "")).toBe(false);
+  });
+
+  it("treats zero as unlimited", () => {
+    expect(isClientIpAllowed({ clientIpLimit: 0, clientIps: [] }, "203.0.113.8")).toBe(true);
+  });
+});
 
 function createEnv() {
 	const fetch = vi.fn(async (_request?: Request) => new Response("container response"));
