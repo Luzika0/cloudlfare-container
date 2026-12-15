@@ -6,18 +6,19 @@ This is a standalone VPS deployment of the Rust VLESS-over-WebSocket engine. It 
 
 The installer detects the Linux distribution from `/etc/os-release` and installs Docker Engine plus Docker Compose using the matching package manager/service manager.
 
-| Operating system | Supported versions |
+| Operating system | Version policy |
 |---|---|
-| Ubuntu | 22.04 / 24.04 LTS |
-| Debian | 11 / 12 / 13 |
-| AlmaLinux | 8 / 9 / 10 |
-| Rocky Linux | 8 / 9 / 10 |
-| CentOS Stream | Supported releases with DNF |
-| Fedora | Supported releases with DNF |
-| Oracle Linux | 8 / 9 / 10 |
-| Alpine Linux | Current supported repositories (OpenRC) |
-| Arch Linux | Rolling |
-| openSUSE | Leap / Tumbleweed |
+| Ubuntu | All releases with supported APT repositories and Docker Engine compatibility |
+| Debian | All releases with supported APT repositories and Docker Engine compatibility |
+| AlmaLinux / Rocky Linux | All releases with supported DNF/YUM repositories and Docker Engine compatibility |
+| CentOS Stream | All Stream releases with supported DNF repositories and Docker Engine compatibility |
+| Fedora | All releases with supported DNF repositories and Docker Engine compatibility |
+| Oracle Linux | All releases with supported DNF/YUM repositories and Docker Engine compatibility |
+| Alpine Linux | All releases whose APK repositories provide Docker, OpenRC integration, and Compose |
+| Arch Linux | Rolling releases with current Pacman repositories |
+| openSUSE | Leap and Tumbleweed releases with supported Zypper repositories |
+
+There are no hard-coded OS version-number allowlists in the installer for these distributions. It checks the distribution family and required package/service tools instead. Actual installation still depends on the selected release having working package repositories and being supported by the Docker Engine/Compose packages or Docker's official installation script. End-of-life releases, archived mirrors, and releases no longer supported by Docker cannot be guaranteed to install successfully.
 
 Ubuntu and Debian use APT, RHEL-family systems and Fedora use DNF/YUM with Docker's installation repository, Alpine uses APK/OpenRC, Arch uses Pacman/systemd, and openSUSE uses Zypper/systemd. The installer requires root privileges, Python 3, outbound HTTPS access, and a working init system supported by the distribution. Unsupported derivatives are rejected rather than guessed.
 
