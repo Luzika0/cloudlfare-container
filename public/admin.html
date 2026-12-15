@@ -94,11 +94,84 @@ td .sub{font-size:11px;margin-top:3px}td button{padding:8px 10px;font-size:11px}
 .card:has(#rows) tbody#rows tr:has(td[colspan]){display:block;grid-column:1/-1;text-align:center;padding:26px;color:#718581}
 @media(max-width:850px){.card:has(#rows) tbody#rows{grid-template-columns:1fr}}
 @media(max-width:520px){.card:has(#rows) tbody#rows tr{padding:13px;gap:10px}.card:has(#rows) tbody#rows td:nth-child(6) .actions button{flex:1 1 auto}}
+
+/* PN-CAM dashboard visual refresh */
+:root{color-scheme:light;--bg:#f4f7fb;--surface:#fff;--mint:#10b981;--mint-dark:#087f63;--mint-soft:#e8f8f1;--ink:#172b3a;--muted:#708294;--line:#e5edf3;--danger:#c2414d;--danger-soft:#fff0f1;--shadow:0 8px 28px rgba(22,43,62,.055);--shadow-hover:0 14px 34px rgba(22,43,62,.09)}
+body{background:linear-gradient(180deg,#edf5f4 0,#f5f7fa 260px,#f5f7fa 100%);font-family:'DM Sans',system-ui,sans-serif;color:var(--ink)}
+.wrap{max-width:1260px;padding:34px 28px 72px}
+.top{padding:0 0 23px;border-bottom:1px solid #dfe9ed;margin-bottom:28px}
+.brand{font-size:25px;letter-spacing:-.8px}.brand span{color:#0b9b75}
+.top .sub{color:#8193a2;letter-spacing:2.2px}
+.card{border:1px solid #e3ebf0;border-radius:17px;background:#fff;box-shadow:var(--shadow);backdrop-filter:none}
+.card h2{color:#1b3445}
+.grid{gap:16px;margin-bottom:18px}
+.grid .card{min-height:122px;padding:21px 23px}
+.grid .card:after{width:100px;height:100px;right:-35px;top:-40px;background:#e9f8f2}
+.label{color:#738799;font-size:10px;letter-spacing:1.3px}
+.stat{font-size:32px;color:#18384a;margin-top:8px}
+.domain-card{padding:24px 26px;margin-bottom:18px}
+.domain-card h2{font-size:18px}
+.domain-card p{max-width:760px}
+.domain-controls{gap:14px}
+.domain-controls .field{max-width:390px}
+input{border-color:#dbe5ec;border-radius:10px;background:#fbfcfd;color:#20394a}
+input:focus{border-color:#0b9b75;box-shadow:0 0 0 3px rgba(16,185,129,.13)}
+button{background:#0b9b75;color:#fff;border-radius:10px;box-shadow:none;font-weight:700}
+button:hover{background:#087f63;box-shadow:0 5px 14px rgba(8,127,99,.16);filter:none}
+button.secondary{background:#f4f7f9;color:#385367;border:1px solid #e1e9ee;box-shadow:none}
+button.secondary:hover{background:#eaf4f1;color:#087f63;border-color:#cce9dd;box-shadow:none}
+button.danger{background:#fff3f3;color:#b43e4b;border-color:#f7dede}
+button.danger:hover{background:#ffe8e9}
+.create-card{border:1px solid #dcebe5;border-top:3px solid #0b9b75;background:#fff;box-shadow:var(--shadow);padding:27px 29px 24px}
+.create-card:hover{border-color:#c9e6da;box-shadow:var(--shadow-hover)}
+.create-heading{margin-bottom:22px}
+.create-heading h2{font-size:22px!important;color:#18384a}
+.create-heading p{color:#748797;font-size:13px}
+.eyebrow{color:#0b9471;letter-spacing:1.5px}
+.create-icon{width:46px;height:46px;flex-basis:46px;border-radius:13px;background:#e8f8f1;color:#0b9471;box-shadow:none;font-size:27px}
+.create-form{gap:18px 19px}
+.create-form label{color:#334e60;font-size:12px}
+.create-form input{min-height:46px;padding:11px 13px;border:1px solid #dbe5ec;border-radius:10px;font-size:14px}
+.create-form input:focus{border-color:#0b9b75;box-shadow:0 0 0 3px rgba(16,185,129,.13)}
+.create-form small{color:#8191a0;font-size:11px}
+.generate-btn{min-height:46px!important;background:#eff8f4!important;color:#087f63!important;border:1px solid #d4eee2!important;border-radius:10px!important}
+.generate-btn:hover{background:#e4f5ed!important}
+.create-btn{min-height:48px;min-width:210px;padding:0 20px!important;background:#0b9b75!important;border-radius:10px!important;box-shadow:none!important;font-size:13px!important}
+.create-btn:hover{background:#087f63!important;box-shadow:0 6px 16px rgba(8,127,99,.16)!important}
+.helper-note{color:#7a8d9a;font-size:12px;font-weight:500}
+.create-message{font-size:13px}
+.card:has(#rows){padding:24px 25px}
+.card:has(#rows) .row h2{font-size:18px}
+.card:has(#rows) .row .sub{margin-top:4px;color:#7a8d9a}
+.card:has(#rows) tbody#rows{gap:11px}
+.card:has(#rows) tbody#rows tr{padding:16px;border-color:#e6edf1;border-radius:13px;box-shadow:none}
+.card:has(#rows) tbody#rows tr:hover{background:#fbfdfc;border-color:#cfe8dd}
+.card:has(#rows) tbody#rows td:nth-child(2){background:#f7f9fb;border-color:#edf1f4}
+.card:has(#rows) tbody#rows td:nth-child(3):before,.card:has(#rows) tbody#rows td:nth-child(2):before{color:#8a9aa7;font-size:9px}
+.card:has(#rows) tbody#rows td:nth-child(3) .metric{color:#1b3b4d;font-size:16px}
+.pill{padding:5px 9px;font-size:10px;letter-spacing:.15px}
+.online{background:#e8f8f1;color:#087f63}
+.online:before{background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.12)}
+.offline{background:#f1f4f6;color:#748594}
+.disabled{background:#fff5e9;color:#a76519}
+.actions{gap:6px}
+.card:has(#rows) tbody#rows td:nth-child(6) .actions button{padding:7px 9px;font-size:10px}
+.login{max-width:440px;margin:10vh auto;padding:32px}
+.login h2{font-size:22px}
+.login form{margin-top:24px}
+.login form button{width:100%;min-height:46px}
+.config-box{border:1px solid #e4edf1;box-shadow:0 24px 70px #102b3b35}
+.config-box h2{color:#1b3445}
+.config-link{background:#f5f8fa;border-color:#e4ebef}
+@media(max-width:760px){.wrap{padding:23px 16px 50px}.top{margin-bottom:20px}.grid{gap:11px}.grid .card{padding:17px;min-height:100px}.domain-card,.create-card,.card:has(#rows){padding:19px}.domain-controls .field{max-width:none}.create-heading h2{font-size:20px!important}}
+@media(max-width:520px){.wrap{padding:17px 12px 38px}.brand{font-size:23px}.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.grid .card{padding:12px 10px;min-height:88px;border-radius:12px}.label{font-size:8px;letter-spacing:.55px}.stat{font-size:24px;margin-top:5px}.domain-card,.create-card,.card:has(#rows){padding:16px;border-radius:14px}.create-heading h2{font-size:19px!important}.create-heading p{font-size:12px}.create-icon{width:39px;height:39px;flex-basis:39px}.create-form{gap:15px}.card:has(#rows) tbody#rows tr{padding:13px}.card:has(#rows) tbody#rows td:nth-child(6) .actions button{flex:1 1 30%}}
+@media(prefers-reduced-motion:reduce){.card{transition:none}}
+
 </style></head><body><main class="wrap">
 <header class="top"><div><div class="brand">PN-<span>CAM</span></div><div class="sub">VPN CONTROL PANEL</div></div><button id="logout" class="secondary hidden">Sign out</button></header>
 <section id="login" class="card login"><h2>Administrator login</h2><p class="muted">Sign in to manage VPN accounts and simultaneous device limits.</p><form id="loginForm"><label>Admin password</label><input id="password" type="password" autocomplete="current-password" required><p><button>Sign in</button></p></form><div id="loginError" class="error"></div></section>
 <section id="panel" class="hidden"><div class="grid"><div class="card"><div class="label">TOTAL ACCOUNTS</div><div class="stat" id="total">0</div></div><div class="card"><div class="label">ONLINE CONNECTIONS</div><div class="stat" id="online">0</div></div><div class="card"><div class="label">ENABLED ACCOUNTS</div><div class="stat" id="enabled">0</div></div></div>
-<section class="card domain-card"><div><h2>VPN Connection Settings</h2><p class="muted">The server IP and port are fixed. Set your Cloudflare custom domain for TLS SNI and WebSocket Host.</p></div><div class="domain-controls"><div class="field"><label for="vpnAddress">VPN Address</label><input id="vpnAddress" type="text" value="104.18.36.89" readonly aria-readonly="true"></div><div class="field"><label for="vpnSniHost">TLS SNI / WebSocket Host</label><select id="vpnSniHost" required><option value="">Loading Worker custom domains…</option></select><small>Choose an enabled custom domain attached to this Worker. SNI and WebSocket Host will use the same domain.</small></div><button type="button" id="saveVpnHost">Save settings</button></div><p id="vpnHostMessage" class="muted" role="status" aria-live="polite">Port 443 · TLS · WebSocket /ws. These values are used for every generated VLESS link and QR code.</p></section>
+<section class="card domain-card"><div><h2>VPN Connection Settings</h2><p class="muted">Manually assign the VPN server address and choose the Cloudflare custom domain for TLS SNI and WebSocket Host.</p></div><div class="domain-controls"><div class="field"><label for="vpnAddress">VPN Address</label><input id="vpnAddress" type="text" value="104.18.36.89" placeholder="VPN server IP or hostname" autocomplete="off" spellcheck="false" required></div><div class="field"><label for="vpnSniHost">TLS SNI / WebSocket Host</label><select id="vpnSniHost" required><option value="">Loading Worker custom domains…</option></select><small>Choose an enabled custom domain attached to this Worker. SNI and WebSocket Host will use the same domain.</small></div><button type="button" id="saveVpnHost">Save settings</button></div><p id="vpnHostMessage" class="muted" role="status" aria-live="polite">Port 443 · TLS · WebSocket /ws. These values are used for every generated VLESS link and QR code.</p></section>
 <section class="card create-card"><div class="create-heading"><div><span class="eyebrow">ACCOUNT MANAGEMENT</span><h2>Create VPN account</h2><p>Set up a new VPN identity and choose the maximum simultaneous connections.</p></div><span class="create-icon" aria-hidden="true">＋</span></div><form id="createForm" class="create-form"><div class="field uuid-field"><label for="uuid">VPN UUID</label><div class="uuid-control"><input id="uuid" placeholder="A UUID will be generated automatically" autocomplete="off" spellcheck="false"><button type="button" class="secondary generate-btn" id="generateUuid">↻ Generate UUID</button></div><small>Unique identifier used by the VPN client.</small></div><div class="field"><label for="deviceLimit">Simultaneous connection limit</label><input id="deviceLimit" type="number" min="1" step="1" value="1" required><small>Enter a positive whole number.</small></div><div class="field"><label for="clientIpLimit">Allowed client IPs</label><input id="clientIpLimit" type="number" min="0" max="65535" step="1" value="0"><small>0 = unlimited. 1 = lock to the first public IP.</small></div><div class="field"><label for="name">Account name</label><input id="name" placeholder="e.g. User 01" maxlength="64"></div><div class="field"><label for="validityDays">Validity (days)</label><input id="validityDays" type="number" min="0" max="36500" step="1" value="0"><small>0 = unlimited. Countdown starts on first successful VPN use.</small></div><div class="field"><label for="bandwidthLimitGb">Bandwidth quota (GB)</label><input id="bandwidthLimitGb" type="number" min="0" max="1000000" step="0.1" value="0"><small>0 = unlimited. Total upload + download.</small></div><div class="create-submit"><button type="submit" class="create-btn">Create VPN account <span aria-hidden="true">→</span></button><p class="helper-note">Connection, expiry and bandwidth limits are enforced by the Worker.</p></div></form><p id="message" class="create-message" role="status" aria-live="polite"></p></section>
 <div class="card" style="margin-top:18px"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">Accounts</h2><div class="sub">Online sessions are counted against each account's connection limit.</div></div><button class="secondary" id="refresh">Refresh</button></div><div class="table-wrap"><table><thead><tr><th>Account</th><th>UUID</th><th>Connections</th><th>Status</th><th>Online</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div></div><div id="configModal" class="config-modal hidden" role="dialog" aria-modal="true" aria-labelledby="configTitle"><div class="config-box"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2 id="configTitle">VLESS client configuration</h2><button class="secondary" id="closeConfig">Close</button></div><p id="configAccount" class="sub"></p><div id="configQr" class="config-qr"></div><a id="configLink" class="config-link" href="#" target="_blank" rel="noopener"></a><div class="config-actions"><button id="copyConfig">Copy VLESS link</button><button id="copyUuid" class="secondary">Copy UUID</button></div><p class="config-note">Scan the QR code or import the VLESS share link in a compatible client. The link contains the account UUID; keep it private. Disabled accounts cannot connect.</p></div></div></section></main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" referrerpolicy="no-referrer"></script>
@@ -113,7 +186,7 @@ function showPanel(){$("login").classList.add("hidden");$("panel").classList.rem
 $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="";try{const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:$("password").value})});const d=await r.json();if(!r.ok)throw Error(d.error||"Login failed");token=d.token;sessionStorage.setItem("pncam-token",token);$("password").value="";showPanel()}catch(e){$("loginError").textContent=e.message}};
 $("logout").onclick=async()=>{try{await api("/api/logout",{method:"POST"})}catch{}token="";sessionStorage.removeItem("pncam-token");loginView()};
 $("createForm").onsubmit=async e=>{e.preventDefault();$("message").textContent="";try{if(!$("uuid").value.trim())generateUuid();const d=await api("/api/accounts",{method:"POST",body:JSON.stringify({uuid:$("uuid").value,name:$("name").value,deviceLimit:Number($("deviceLimit").value),clientIpLimit:Number($("clientIpLimit").value||0),validityDays:Number($("validityDays").value||0),bandwidthLimitGb:Number($("bandwidthLimitGb").value||0)})});$("message").textContent="Account created. UUID: "+d.account.uuid;load()}catch(e){$("message").textContent=e.message}};
-$("refresh").onclick=load;$("vpnSniHost").onchange=()=>{vpnSniHost=$("vpnSniHost").value};$("saveVpnHost").onclick=async()=>{const sni=$("vpnSniHost").value;if(!sni){$("vpnHostMessage").textContent="No enabled custom domain is available for this Worker.";return}try{const d=await api("/api/settings",{method:"PATCH",body:JSON.stringify({sniHost:sni})});vpnAddress="104.18.36.89";vpnSniHost=d.sniHost;$("vpnAddress").value=vpnAddress;$("vpnSniHost").value=vpnSniHost;$("vpnHostMessage").textContent="Saved. New links use 104.18.36.89:443 with SNI and WebSocket Host "+vpnSniHost+"."}catch(e){$("vpnHostMessage").textContent=e.message}};
+$("refresh").onclick=load;$("vpnSniHost").onchange=()=>{vpnSniHost=$("vpnSniHost").value};$("saveVpnHost").onclick=async()=>{const sni=$("vpnSniHost").value;if(!sni){$("vpnHostMessage").textContent="No enabled custom domain is available for this Worker.";return}try{const d=await api("/api/settings",{method:"PATCH",body:JSON.stringify({addressHost:$("vpnAddress").value,sniHost:sni})});vpnAddress=d.addressHost;vpnSniHost=d.sniHost;$("vpnAddress").value=vpnAddress;$("vpnSniHost").value=vpnSniHost;$("vpnHostMessage").textContent="Saved. New links use "+vpnAddress+":443 with SNI and WebSocket Host "+vpnSniHost+"."}catch(e){$("vpnHostMessage").textContent=e.message}};
 async function change(uuid,body){try{await api("/api/accounts/"+uuid,{method:"PATCH",body:JSON.stringify(body)});load()}catch(e){alert(e.message)}}
 async function remove(uuid){if(!confirm("Delete this account and disconnect it?"))return;try{await api("/api/accounts/"+uuid,{method:"DELETE"});load()}catch(e){alert(e.message)}}
 async function disconnect(uuid){try{await api("/api/disconnect",{method:"POST",body:JSON.stringify({uuid})});load()}catch(e){alert(e.message)}}
@@ -128,7 +201,7 @@ function accountStatusText(a){if(!a.enabled)return "Disabled";if(a.expiresAt&&Da
 function accountStatusClass(a){return accountStatusText(a)==="Enabled"?"online":"disabled"}
 let activeConfigUuid="";
 function validHost(host){return /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)}
-function makeVlessLink(uuid){const sni=vpnSniHost.trim().toLowerCase();if(!validHost(sni))throw new Error("Set a valid Cloudflare custom domain for TLS SNI / WebSocket Host.");return "vless://"+uuid+"@104.18.36.89:443?encryption=none&security=tls&sni="+encodeURIComponent(sni)+"&type=ws&host="+encodeURIComponent(sni)+"&path=%2Fws#PN-CAM-Production"}
+function makeVlessLink(uuid){const sni=vpnSniHost.trim().toLowerCase();if(!validHost(sni))throw new Error("Set a valid Cloudflare custom domain for TLS SNI / WebSocket Host.");return "vless://"+uuid+"@"+vpnAddress.trim()+":443?encryption=none&security=tls&sni="+encodeURIComponent(sni)+"&type=ws&host="+encodeURIComponent(sni)+"&path=%2Fws#PN-CAM-Production"}
 function openConfig(uuid,name,enabled){activeConfigUuid=uuid;$("configAccount").textContent=name+(enabled?"":" · DISABLED");let link;try{link=makeVlessLink(uuid)}catch(e){alert(e.message);return}$("configLink").textContent=link;$("configLink").href=link;$("configQr").innerHTML="";if(typeof QRCode!=="undefined"){new QRCode($("configQr"),{text:link,width:220,height:220,colorDark:"#102b2b",colorLight:"#ffffff",correctLevel:QRCode.CorrectLevel.M})}else{$("configQr").textContent="QR code library unavailable. Copy the link below."}$("configModal").classList.remove("hidden")}
 function closeConfig(){$("configModal").classList.add("hidden")}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
@@ -136,9 +209,8 @@ async function load(){
  $("message").textContent="";
  let d;
  try{d=await api("/api/accounts")}catch(e){if(e.status===401||e.message==="Unauthorized"){token="";sessionStorage.removeItem("pncam-token");loginView()}else $("message").textContent=e.message;return}
- vpnAddress="104.18.36.89";$("vpnAddress").value=vpnAddress;
  let selectedSni="";
- try{const settings=await api("/api/settings");selectedSni=settings.sniHost||settings.vpnHost||""}
+ try{const settings=await api("/api/settings");vpnAddress=settings.addressHost||"104.18.36.89";$("vpnAddress").value=vpnAddress;selectedSni=settings.sniHost||settings.vpnHost||""}
  catch(e){$("vpnHostMessage").textContent="VPN settings could not be loaded: "+e.message}
  try{const domainData=await api("/api/domains");workerDomains=Array.isArray(domainData.domains)?domainData.domains:[];renderWorkerDomains(selectedSni);$("vpnHostMessage").textContent=workerDomains.length?"Choose a Worker custom domain. SNI and WebSocket Host will match automatically. Port 443 · TLS · WebSocket /ws.":"No enabled custom domains are attached to this Worker.";$("saveVpnHost").disabled=!workerDomains.length}
  catch(domainError){workerDomains=[];renderWorkerDomains();$("saveVpnHost").disabled=true;$("vpnHostMessage").textContent="Custom domains could not be loaded: "+domainError.message}
