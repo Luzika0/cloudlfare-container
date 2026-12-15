@@ -26,6 +26,8 @@ jobs:
         run: |
           sh -n deploy/vps/install.sh
           sh -n container_src/entrypoint-rust.sh
+      - name: Test VPS account IP, expiry and bandwidth enforcement
+        run: python3 deploy/vps/admin/test_account_limits.py
       - name: Prepare CI-only environment
         working-directory: deploy/vps
         run: |
