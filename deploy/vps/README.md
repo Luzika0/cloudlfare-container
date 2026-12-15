@@ -201,7 +201,7 @@ The VPN server defaults are:
 | `VPN_CPUS` | `1` | CPU limit for the VPN container |
 | `VPN_MEMORY_LIMIT` | `512m` | Memory limit for the VPN container |
 | `PNCAM_SERVER_MAX_CONNECTIONS` | `3200` | Maximum concurrent connections |
-| `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `2` | Maximum concurrent TLS handshakes |
+| `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `512` | Maximum concurrent TLS handshakes |
 | `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `3200` | Maximum connections from one IP |
 | `PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS` | `10` | Graceful shutdown timeout in seconds |
 
