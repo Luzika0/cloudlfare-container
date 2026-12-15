@@ -2,7 +2,7 @@
 set -eu
 
 REPO="Luzika0/cloudlfare-container"
-BRANCH="vps"
+BRANCH="feature/vps-fast-start-burst"
 INSTALL_DIR="/opt/pncam-vps"
 COMPOSE_DIR="$INSTALL_DIR/deploy/vps"
 
@@ -120,7 +120,34 @@ command -v docker >/dev/null 2>&1 || fail "Docker CLI was not installed."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is unavailable. Check Docker installation."
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for the Cloudflare DNS setup step."
 
-say "Cloudflare DNS setup (DNS-only / grey cloud)."
+# Persist BBR + fair queueing when the running kernel provides BBR.
+# This is a host TCP setting; it does not change VLESS or Docker service limits.
+configure_tcp_bbr() {
+  if ! command -v modprobe >/dev/null 2>&1; then
+    say "modprobe is unavailable; keeping the host TCP congestion settings unchanged."
+    return 0
+  fi
+  modprobe tcp_bbr >/dev/null 2>&1 || true
+  if ! sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | tr ' ' '\\n' | grep -qx bbr; then
+    say "This kernel does not expose TCP BBR; keeping existing TCP settings."
+    return 0
+  fi
+  mkdir -p /etc/sysctl.d /etc/modules-load.d
+  printf 'tcp_bbr\\n' > /etc/modules-load.d/pncam-bbr.conf
+  cat > /etc/sysctl.d/99-pncam-network.conf <<'EOF'
+net.core.default_qdisc=fq
+net.ipv4.tcp_congestion_control=bbr
+EOF
+  if command -v sysctl >/dev/null 2>&1; then
+    sysctl -w net.core.default_qdisc=fq >/dev/null
+    sysctl -w net.ipv4.tcp_congestion_control=bbr >/dev/null
+    say "Enabled TCP BBR + fq and saved the settings across reboots."
+  else
+    say "BBR is available, but sysctl is missing; saved settings for a later boot."
+  fi
+}
+
+configure_tcp_bbr\n\nsay "Cloudflare DNS setup (DNS-only / grey cloud)."
 printf 'Create an API token with Zone:Read, DNS:Read, and DNS:Edit permissions.\n'
 printf 'The token is used only now and is not written to disk.\n'
 printf 'Cloudflare API token: '
