@@ -128,12 +128,12 @@ configure_tcp_bbr() {
     return 0
   fi
   modprobe tcp_bbr >/dev/null 2>&1 || true
-  if ! sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | tr ' ' '\\n' | grep -qx bbr; then
+  if ! sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | tr ' ' '\n' | grep -qx bbr; then
     say "This kernel does not expose TCP BBR; keeping existing TCP settings."
     return 0
   fi
   mkdir -p /etc/sysctl.d /etc/modules-load.d
-  printf 'tcp_bbr\\n' > /etc/modules-load.d/pncam-bbr.conf
+  printf 'tcp_bbr\n' > /etc/modules-load.d/pncam-bbr.conf
   cat > /etc/sysctl.d/99-pncam-network.conf <<'EOF'
 net.core.default_qdisc=fq
 net.ipv4.tcp_congestion_control=bbr
@@ -265,7 +265,7 @@ mkdir -p "$COMPOSE_DIR"
 if [ ! -f "$COMPOSE_DIR/.env" ]; then
   BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
   SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-  printf 'DOMAIN=%s\nVPN_ADDRESS=104.18.36.89\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nVPN_CPUS=1\nVPN_MEMORY_LIMIT=512m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=2\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=3200\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" > "$COMPOSE_DIR/.env"
+  printf 'DOMAIN=%s\nVPN_ADDRESS=104.18.36.89\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nVPN_CPUS=1\nVPN_MEMORY_LIMIT=512m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=6\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=3200\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" > "$COMPOSE_DIR/.env"
 else
   if ! grep -q '^DOMAIN=' "$COMPOSE_DIR/.env"; then printf '\nDOMAIN=%s\n' "$DOMAIN" >> "$COMPOSE_DIR/.env"; fi
   sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN/" "$COMPOSE_DIR/.env"
@@ -297,10 +297,10 @@ set_resource_default VPN_CPUS 0.5 1
 set_resource_default VPN_MEMORY_LIMIT 128m 512m
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS 128 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS 512 3200
-set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 8 2
-set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 256 2
-set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 32 2
-set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 6 2
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 8 6
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 256 6
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 32 6
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 2 6
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 16 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 40 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 42 3200
