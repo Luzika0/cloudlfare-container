@@ -33,7 +33,7 @@ with sqlite3.connect(db_path) as con:
 
 ok, reason, _, _ = gateway.admit(
     account_uuid, "", {}, "missing-ip", "")
-assert not ok and "client IP" in reason.lower(), "IP-limited accounts must reject connections without a verified client IP"
+assert not ok and "client ip" in reason.lower(), "IP-limited accounts must reject connections without a verified client IP"
 
 ok, reason, connected_at, quota = gateway.admit(
     account_uuid, "", {}, "session-one", "192.0.2.10")
