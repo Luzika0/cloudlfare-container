@@ -79,7 +79,7 @@ Before installation, allow inbound **TCP 80 and TCP 443** in the VPS provider fi
 ### 1. Run the installer as root
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/multi-os-vps-installer/deploy/vps/install.sh)"
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/main/deploy/vps/install.sh)"
 ```
 
 ### 2. Follow the installer prompts
