@@ -41,32 +41,78 @@ apt_run() {
 [ -r /etc/os-release ] || fail "Cannot identify this Linux distribution."
 . /etc/os-release
 
-case "${ID:-}" in
+OS_ID="${ID:-unknown}"
+OS_VERSION="${VERSION_ID:-unknown}"
+OS_LIKE="${ID_LIKE:-}"
+
+install_docker_systemd() {
+  command -v systemctl >/dev/null 2>&1 || fail "This distribution requires systemd for Docker service management."
+  systemctl enable --now docker
+}
+
+case "$OS_ID" in
   ubuntu)
-    case "${VERSION_ID:-}" in
-      22.04|24.04) ;;
-      *) fail "Supported Ubuntu versions are 22.04 LTS and 24.04 LTS. Found ${VERSION_ID:-unknown}." ;;
-    esac
-    say "Installing Docker prerequisites for Ubuntu ${VERSION_ID}..."
+    say "Installing Docker prerequisites for Ubuntu $OS_VERSION..."
     apt_run -o DPkg::Lock::Timeout=600 update
     DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y ca-certificates curl tar python3
-    if ! command -v docker >/dev/null 2>&1; then
-      curl -fsSL https://get.docker.com | sh
+    curl -fsSL https://get.docker.com | sh
+    install_docker_systemd
+    ;;
+  debian)
+    say "Installing Docker prerequisites for Debian $OS_VERSION..."
+    apt_run -o DPkg::Lock::Timeout=600 update
+    DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y ca-certificates curl tar python3
+    curl -fsSL https://get.docker.com | sh
+    install_docker_systemd
+    ;;
+  almalinux|rocky|rhel|ol|oracle)
+    say "Installing Docker on ${PRETTY_NAME:-$OS_ID}..."
+    if command -v dnf >/dev/null 2>&1; then
+      dnf -y install ca-certificates curl tar python3
+    elif command -v yum >/dev/null 2>&1; then
+      yum -y install ca-certificates curl tar python3
+    else
+      fail "Neither dnf nor yum is available."
     fi
-    systemctl enable --now docker
+    curl -fsSL https://get.docker.com | sh
+    install_docker_systemd
+    ;;
+  centos)
+    case "${PRETTY_NAME:-}" in *"Stream"*) ;; *) fail "CentOS Stream is supported; classic CentOS is not in the supported list." ;; esac
+    say "Installing Docker on $PRETTY_NAME..."
+    dnf -y install ca-certificates curl tar python3
+    curl -fsSL https://get.docker.com | sh
+    install_docker_systemd
+    ;;
+  fedora)
+    say "Installing Docker on Fedora $OS_VERSION..."
+    dnf -y install ca-certificates curl tar python3
+    curl -fsSL https://get.docker.com | sh
+    install_docker_systemd
     ;;
   alpine)
-    case "$(cut -d. -f1,2 /etc/alpine-release)" in
-      3.25) ;;
-      *) fail "Supported Alpine version is 3.25. Found $(cat /etc/alpine-release)." ;;
-    esac
-    say "Installing Docker and Compose for Alpine 3.25..."
+    say "Installing Docker and Compose on Alpine Linux..."
     apk add --no-cache ca-certificates curl tar python3 docker docker-openrc docker-cli-compose
     rc-update add docker default
     rc-service docker start || rc-service docker status
     ;;
+  arch|archarm|manjaro)
+    say "Installing Docker and Compose on ${PRETTY_NAME:-$OS_ID}..."
+    pacman -Sy --noconfirm --needed ca-certificates curl tar python docker docker-compose
+    install_docker_systemd
+    ;;
+  opensuse*|opensuse-tumbleweed|opensuse-leap|sles)
+    say "Installing Docker and Compose on $PRETTY_NAME..."
+    zypper --non-interactive refresh
+    zypper --non-interactive install -y ca-certificates curl tar python3 docker docker-compose
+    install_docker_systemd
+    ;;
   *)
-    fail "Supported operating systems: Ubuntu 22.04/24.04 LTS or Alpine 3.25. Found ${ID:-unknown}."
+    case " $OS_LIKE " in
+      *" debian "*) fail "Debian-derived distribution '$OS_ID' is not explicitly supported. Use Ubuntu or Debian." ;;
+      *" rhel "*) fail "RHEL-derived distribution '$OS_ID' is not explicitly supported. Use AlmaLinux, Rocky Linux, Oracle Linux, or CentOS Stream." ;;
+      *) fail "Unsupported Linux distribution: $OS_ID ($OS_VERSION). Supported: Ubuntu, Debian, AlmaLinux, Rocky, CentOS Stream, Fedora, Oracle Linux, Alpine, Arch, and openSUSE." ;;
+    esac
     ;;
 esac
 
@@ -190,7 +236,7 @@ mkdir -p "$COMPOSE_DIR"
 if [ ! -f "$COMPOSE_DIR/.env" ]; then
   BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
   SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-  printf 'DOMAIN=%s\nVPN_ADDRESS=104.18.36.89\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nVPN_CPUS=1\nVPN_MEMORY_LIMIT=512m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=32\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=3200\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" > "$COMPOSE_DIR/.env"
+  printf 'DOMAIN=%s\nVPN_ADDRESS=104.18.36.89\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nVPN_CPUS=1\nVPN_MEMORY_LIMIT=512m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=2\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=3200\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" > "$COMPOSE_DIR/.env"
 else
   if ! grep -q '^DOMAIN=' "$COMPOSE_DIR/.env"; then printf '\nDOMAIN=%s\n' "$DOMAIN" >> "$COMPOSE_DIR/.env"; fi
   sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN/" "$COMPOSE_DIR/.env"
@@ -222,8 +268,10 @@ set_resource_default VPN_CPUS 0.5 1
 set_resource_default VPN_MEMORY_LIMIT 128m 512m
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS 128 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS 512 3200
-set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 8 32
-set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 256 32
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 8 2
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 256 2
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 32 2
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 6 2
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 16 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 40 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 42 3200
