@@ -275,9 +275,9 @@ export class MyContainer extends DurableObject<Bindings> {
 
   private async removeSession(socket: WebSocket): Promise<void> {
     const session = this.sessionsBySocket.get(socket);
-    if (!session || this.sessions.get(session.id) !== session) return;
-    this.sessions.delete(session.id);
-    // Remove the persisted online record as soon as either side closes.
+    if (!session) return;
+    if (this.sessions.get(session.id) === session) this.sessions.delete(session.id);
+    // Delete even if an admin disconnect already removed the in-memory map entry.
     await this.ctx.storage.delete(ACTIVE_SESSIONS_PREFIX + session.id);
   }
 
@@ -353,9 +353,18 @@ export class MyContainer extends DurableObject<Bindings> {
       return json({ ok: true, addressHost: "104.18.36.89", sniHost });
     }
     if (url.pathname === "/api/accounts" && request.method === "GET") {
-      const accounts = await this.getAccounts();
-      const storedSessions = await this.ctx.storage.list<StoredLiveSession>({ prefix: ACTIVE_SESSIONS_PREFIX });
-      const online = Array.from(storedSessions.values()).sort((a, b) => a.connectedAt.localeCompare(b.connectedAt));
+      const { accounts, online } = await this.ctx.blockConcurrencyWhile(async () => {
+        const accounts = await this.getAccounts();
+        const storedSessions = await this.ctx.storage.list<StoredLiveSession>({ prefix: ACTIVE_SESSIONS_PREFIX });
+        const online: StoredLiveSession[] = [];
+        for (const [key, session] of storedSessions) {
+          // A persisted row without a live socket belongs to a closed/restarted session.
+          if (this.sessions.has(session.id)) online.push(session);
+          else await this.ctx.storage.delete(key);
+        }
+        online.sort((a, b) => a.connectedAt.localeCompare(b.connectedAt));
+        return { accounts, online };
+      });
       return json({ accounts: Object.values(accounts), online });
     }
     if (url.pathname === "/api/disconnect" && request.method === "POST") {
