@@ -159,9 +159,17 @@ class Handler(BaseHTTPRequestHandler):
         if not self.auth(): send_json(self, 401, {"error":"Unauthorized"}); return
         if path == "/api/accounts":
             with db() as con:
-                rows = con.execute("SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices,(SELECT COUNT(*) FROM devices d WHERE d.uuid=accounts.uuid) AS registered_devices FROM accounts ORDER BY created_at").fetchall()
-                online = [dict(r) for r in con.execute("SELECT uuid,connected_at AS connectedAt,fingerprint FROM active_sessions")]
-            send_json(self, 200, {"accounts":[{"uuid":r["uuid"],"name":r["name"],"enabled":bool(r["enabled"]),"createdAt":r["created_at"],"deviceLimit":r["device_limit"],"hwidLimit":r["hwid_limit"],"peakDevices":r["peak_devices"],"registeredDevices":r["registered_devices"]} for r in rows], "online":online})
+                rows = con.execute("""SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices,
+                    validity_days,first_used_at,expires_at,bandwidth_limit_bytes,used_bytes,client_ip_limit,
+                    (SELECT COUNT(*) FROM devices d WHERE d.uuid=accounts.uuid) AS registered_devices,
+                    COALESCE((SELECT GROUP_CONCAT(DISTINCT client_ip) FROM active_sessions s WHERE s.uuid=accounts.uuid AND s.client_ip<>''),'') AS client_ips
+                    FROM accounts ORDER BY created_at""").fetchall()
+                online = [dict(r) for r in con.execute("SELECT uuid,connected_at AS connectedAt,fingerprint,client_ip AS clientIp FROM active_sessions")]
+            send_json(self, 200, {"accounts":[{"uuid":r["uuid"],"name":r["name"],"enabled":bool(r["enabled"]),"createdAt":r["created_at"],"deviceLimit":r["device_limit"],"hwidLimit":r["hwid_limit"],"peakDevices":r["peak_devices"],"registeredDevices":r["registered_devices"],
+                "validityDays":r["validity_days"],"firstUsedAt":r["first_used_at"],"expiresAt":r["expires_at"],
+                "bandwidthLimitBytes":r["bandwidth_limit_bytes"],"bandwidthLimitGb":r["bandwidth_limit_bytes"]/1000000000,
+                "usedBytes":r["used_bytes"],"clientIpLimit":r["client_ip_limit"],
+                "clientIps":[ip for ip in r["client_ips"].split(",") if ip]} for r in rows], "online":online})
             return
         if path == "/api/settings":
             send_json(self, 200, {"domain":DOMAIN,"vpnAddress":VPN_ADDRESS,"addressHost":VPN_ADDRESS or DOMAIN,"sniHost":DOMAIN,"wsHost":DOMAIN,"port":443,"transport":"ws","path":"/ws","maxConnections":MAX_CONNECTION_LIMIT}); return
@@ -232,19 +240,30 @@ class Handler(BaseHTTPRequestHandler):
             requested = str(body.get("uuid") or uuid.uuid4()).lower()
             device_limit = body.get("deviceLimit", 1)
             hwid_limit = body.get("hwidLimit", 0)
+            validity_days = body.get("validityDays", 0)
+            bandwidth_gb = body.get("bandwidthLimitGb", 0)
+            client_ip_limit = body.get("clientIpLimit", 0)
             if (not UUID_RE.fullmatch(requested) or not isinstance(name,str) or len(name.strip()) > 64
                 or not isinstance(device_limit,int) or isinstance(device_limit,bool) or not 1 <= device_limit <= MAX_CONNECTION_LIMIT
-                or not isinstance(hwid_limit,int) or isinstance(hwid_limit,bool) or not 0 <= hwid_limit <= 1000):
-                send_json(self, 400, {"error":"Invalid UUID/name or limits (connections 1–%s; HWID 0–1000)" % MAX_CONNECTION_LIMIT}); return
+                or not isinstance(hwid_limit,int) or isinstance(hwid_limit,bool) or not 0 <= hwid_limit <= 1000
+                or not isinstance(validity_days,int) or isinstance(validity_days,bool) or not 0 <= validity_days <= 36500
+                or not isinstance(bandwidth_gb,(int,float)) or isinstance(bandwidth_gb,bool) or not 0 <= bandwidth_gb <= 1000000
+                or not isinstance(client_ip_limit,int) or isinstance(client_ip_limit,bool) or not 0 <= client_ip_limit <= 65535):
+                send_json(self, 400, {"error":"Invalid UUID/name or account limits"}); return
             with db() as con:
                 try:
-                    con.execute("INSERT INTO accounts(uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices) VALUES(?,?,1,?,?,?,0)",
-                        (requested,name.strip() or "VPN user",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds"),device_limit,hwid_limit))
+                    con.execute("""INSERT INTO accounts(uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices,
+                        validity_days,bandwidth_limit_bytes,used_bytes,client_ip_limit)
+                        VALUES(?,?,1,?,?,?,0,?,?,0,?)""",
+                        (requested,name.strip() or "VPN user",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds"),
+                         device_limit,hwid_limit,validity_days,int(round(bandwidth_gb*1000000000)),client_ip_limit))
                 except sqlite3.IntegrityError:
                     send_json(self, 409, {"error":"UUID already exists"}); return
             try: sync_uuids(); restart_vpn()
             except Exception as e: send_json(self, 503, {"error":str(e),"saved":True}); return
-            send_json(self, 201, {"account":{"uuid":requested,"name":name.strip() or "VPN user","enabled":True,"deviceLimit":device_limit,"hwidLimit":hwid_limit,"peakDevices":0}}); return
+            send_json(self, 201, {"account":{"uuid":requested,"name":name.strip() or "VPN user","enabled":True,"deviceLimit":device_limit,"hwidLimit":hwid_limit,"peakDevices":0,"validityDays":validity_days,"firstUsedAt":None,"expiresAt":None,
+                "bandwidthLimitGb":bandwidth_gb,"bandwidthLimitBytes":int(round(bandwidth_gb*1000000000)),
+                "usedBytes":0,"clientIpLimit":client_ip_limit,"clientIps":[]}}); return
         if path == "/api/devices/ban" or path == "/api/devices/unban":
             account_uuid = str(body.get("uuid","")).lower()
             fingerprint = str(body.get("fingerprint","")).lower()
@@ -296,19 +315,51 @@ class Handler(BaseHTTPRequestHandler):
                 send_json(self,400,{"error":"Connection limit must be an integer from 1 to %s" % MAX_CONNECTION_LIMIT}); return
             if "hwidLimit" in body and (not isinstance(body["hwidLimit"],int) or isinstance(body["hwidLimit"],bool) or not 0<=body["hwidLimit"]<=1000):
                 send_json(self,400,{"error":"HWID limit must be an integer from 0 to 1000"}); return
+            if "validityDays" in body and (not isinstance(body["validityDays"],int) or isinstance(body["validityDays"],bool) or not 0<=body["validityDays"]<=36500):
+                send_json(self,400,{"error":"Validity days must be an integer from 0 to 36500 (0 = unlimited)"}); return
+            if "bandwidthLimitGb" in body and (not isinstance(body["bandwidthLimitGb"],(int,float)) or isinstance(body["bandwidthLimitGb"],bool) or not 0<=body["bandwidthLimitGb"]<=1000000):
+                send_json(self,400,{"error":"Bandwidth limit must be between 0 and 1000000 GB (0 = unlimited)"}); return
+            if "clientIpLimit" in body and (not isinstance(body["clientIpLimit"],int) or isinstance(body["clientIpLimit"],bool) or not 0<=body["clientIpLimit"]<=65535):
+                send_json(self,400,{"error":"Client IP limit must be an integer from 0 to 65535 (0 = unlimited)"}); return
+            if "restartValidity" in body and not isinstance(body["restartValidity"],bool):
+                send_json(self,400,{"error":"restartValidity must be boolean"}); return
             if "enabled" in body: con.execute("UPDATE accounts SET enabled=? WHERE uuid=?",(int(body["enabled"]),uuid))
             if "name" in body: con.execute("UPDATE accounts SET name=? WHERE uuid=?",(body["name"].strip(),uuid))
             if "deviceLimit" in body: con.execute("UPDATE accounts SET device_limit=? WHERE uuid=?",(body["deviceLimit"],uuid))
             if "hwidLimit" in body: con.execute("UPDATE accounts SET hwid_limit=? WHERE uuid=?",(body["hwidLimit"],uuid))
+            if "validityDays" in body:
+                current = con.execute("SELECT first_used_at FROM accounts WHERE uuid=?",(uuid,)).fetchone()
+                first_used = current["first_used_at"]
+                if body.get("restartValidity") is True and first_used:
+                    first_used = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")
+                expires = None
+                if first_used and body["validityDays"] > 0:
+                    expires = (datetime.datetime.fromisoformat(first_used) + datetime.timedelta(days=body["validityDays"])).isoformat(timespec="microseconds")
+                con.execute("UPDATE accounts SET validity_days=?,first_used_at=?,expires_at=? WHERE uuid=?",
+                    (body["validityDays"],first_used,expires,uuid))
+            if "bandwidthLimitGb" in body:
+                con.execute("UPDATE accounts SET bandwidth_limit_bytes=? WHERE uuid=?",
+                    (int(round(body["bandwidthLimitGb"]*1000000000)),uuid))
+            if "clientIpLimit" in body:
+                con.execute("UPDATE accounts SET client_ip_limit=? WHERE uuid=?",(body["clientIpLimit"],uuid))
             if body.get("enabled") is False:
                 import datetime
                 con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
                     (uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")))
-            updated = con.execute("SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices FROM accounts WHERE uuid=?",(uuid,)).fetchone()
-        if "enabled" in body:
-            try: sync_uuids(); restart_vpn()
+            updated = con.execute("""SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices,validity_days,
+                first_used_at,expires_at,bandwidth_limit_bytes,used_bytes,client_ip_limit FROM accounts WHERE uuid=?""",(uuid,)).fetchone()
+        if "enabled" in body or "validityDays" in body or "bandwidthLimitGb" in body:
+            try:
+                if "enabled" in body: sync_uuids(); restart_vpn()
+                else:
+                    import datetime
+                    with db() as con: con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
+                        (uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")))
             except Exception as e: send_json(self,503,{"error":str(e),"saved":True}); return
-        send_json(self,200,{"account":{"uuid":updated["uuid"],"name":updated["name"],"enabled":bool(updated["enabled"]),"createdAt":updated["created_at"],"deviceLimit":updated["device_limit"],"hwidLimit":updated["hwid_limit"],"peakDevices":updated["peak_devices"]}})
+        send_json(self,200,{"account":{"uuid":updated["uuid"],"name":updated["name"],"enabled":bool(updated["enabled"]),"createdAt":updated["created_at"],"deviceLimit":updated["device_limit"],"hwidLimit":updated["hwid_limit"],"peakDevices":updated["peak_devices"],"validityDays":updated["validity_days"],
+            "firstUsedAt":updated["first_used_at"],"expiresAt":updated["expires_at"],
+            "bandwidthLimitBytes":updated["bandwidth_limit_bytes"],"bandwidthLimitGb":updated["bandwidth_limit_bytes"]/1000000000,
+            "usedBytes":updated["used_bytes"],"clientIpLimit":updated["client_ip_limit"]}})
 
     def do_DELETE(self):
         path = urllib.parse.urlsplit(self.path).path
