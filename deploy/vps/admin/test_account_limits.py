@@ -3,6 +3,7 @@
 
 The test runs without starting Docker or opening a public listener.
 """
+import asyncio
 import importlib.util
 import os
 import pathlib
@@ -66,7 +67,7 @@ ok, reason, _, _ = gateway.admit(account_uuid, "", {}, "quota-session", "192.0.2
 assert not ok and "quota" in reason.lower(), "accounts at their bandwidth quota must be rejected"
 
 gateway.pending_traffic[account_uuid] = 12345
-gateway.flush_traffic(account_uuid)
+asyncio.run(gateway.flush_traffic(account_uuid))
 with sqlite3.connect(db_path) as con:
     used = con.execute("SELECT used_bytes FROM accounts WHERE uuid=?", (account_uuid,)).fetchone()[0]
 assert used == 1000012345, "traffic flush must persist usage to SQLite"
