@@ -8,6 +8,13 @@ describe("per-account client IP restrictions", () => {
     expect(isClientIpAllowed(account, "203.0.113.8")).toBe(false);
   });
 
+  it("allows a waiting IP to claim a released slot after the active IP is removed", () => {
+    const account = { clientIpLimit: 1, clientIps: ["36.37.142.95"] };
+    expect(isClientIpAllowed(account, "203.0.113.8")).toBe(false);
+    account.clientIps = [];
+    expect(isClientIpAllowed(account, "203.0.113.8")).toBe(true);
+  });
+
   it("allows registration up to the configured distinct IP count", () => {
     const account = { clientIpLimit: 2, clientIps: ["36.37.142.95"] };
     expect(isClientIpAllowed(account, "203.0.113.8")).toBe(true);
