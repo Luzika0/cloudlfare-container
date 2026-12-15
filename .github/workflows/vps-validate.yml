@@ -22,9 +22,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate Python admin API
         run: python3 -m py_compile deploy/vps/admin/server.py deploy/vps/admin/gateway.py deploy/vps/admin/healthcheck.py
-      - name: Validate POSIX installer and VPN entrypoint
+      - name: Validate POSIX installer and VPN entrypoints
         run: |
           sh -n deploy/vps/install.sh
+          sh -n deploy/vps/update.sh
           sh -n container_src/entrypoint-rust.sh
           sh -n deploy/vps/dns-cache/entrypoint.sh
           sh -n deploy/vps/warp/install.sh
@@ -41,7 +42,7 @@ jobs:
       - name: Prepare CI-only environment
         working-directory: deploy/vps
         run: |
-          printf 'DOMAIN=vpn.example.com\\nBOOTSTRAP_UUID=00000000-0000-4000-8000-000000000001\\nSETUP_TOKEN=ci-only-test-token\\n' > .env
+          printf 'DOMAIN=vpn.example.com\nBOOTSTRAP_UUID=00000000-0000-4000-8000-000000000001\nSETUP_TOKEN=ci-only-test-token\n' > .env
       - name: Validate Docker Compose
         working-directory: deploy/vps
         env:
