@@ -114,6 +114,7 @@ function createContainer(running = false, seedAccount = true, resourceEnv: Recor
 		container,
 		readiness,
 		forward,
+		storage,
 		waitUntil,
 		exit: () => {
 			container.running = false;
@@ -186,6 +187,40 @@ it("routes admin API requests from the Worker to the Durable Object", async () =
   expect(getByName).toHaveBeenCalledWith("vless-ws-apac-se", { locationHint: "apac-se" });
   expect(fetch).toHaveBeenCalledOnce();
   expect(response.status).toBe(200);
+});
+
+describe("Durable Object storage caching", () => {
+  it("loads account storage once for repeated VPN handshakes in the same Durable Object instance", async () => {
+    const { object, storage } = createContainer();
+    await object.fetch(wsRequest());
+    await object.fetch(wsRequest("https://example.com/ws?session=2"));
+    expect(storage.get.mock.calls.filter(([key]) => key === "pncam-accounts")).toHaveLength(1);
+  });
+
+  it("reuses cached custom domains for repeated dashboard lookups", async () => {
+    const apiFetch = vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      result: [{ hostname: "container.kh-host.site", service: "white-violet-2541", enabled: true }],
+      result_info: { total_pages: 1 },
+    }), { headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", apiFetch);
+    const { object } = createContainer(false, false, {
+      CF_ACCOUNT_ID: "test-account",
+      CF_API_TOKEN: "test-token",
+    });
+    const login = await object.fetch(new Request("https://example.com/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "test-admin-password" }),
+    }));
+    const { token } = await login.json() as { token: string };
+    const headers = { Authorization: `Bearer ${token}` };
+    const first = await object.fetch(new Request("https://example.com/api/domains", { headers }));
+    const second = await object.fetch(new Request("https://example.com/api/domains", { headers }));
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(apiFetch).toHaveBeenCalledOnce();
+  });
 });
 
 describe("Container lifecycle and WebSocket forwarding", () => {
