@@ -242,7 +242,7 @@ async def relay(client):
             pending_traffic[client_uuid] = total
             limit = session["bandwidth_limit_bytes"]
             if limit > 0 and session["used_bytes"] + total >= limit:
-                flush_traffic(client_uuid)
+                await flush_traffic(client_uuid)
                 return False
             if total >= 262144:
                 await flush_traffic(client_uuid)
