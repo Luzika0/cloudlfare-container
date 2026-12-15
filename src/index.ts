@@ -8,16 +8,12 @@ const READINESS_INTERVAL_MS = 200;
 const UUIDS_FINGERPRINT_KEY = "vless-uuids-fingerprint";
 const ACCOUNTS_KEY = "pncam-accounts";
 const VPN_SETTINGS_KEY = "pncam-vpn-settings";
-const DEVICES_KEY_PREFIX = "pncam-devices:";
-const DEVICE_BANS_KEY_PREFIX = "pncam-device-bans:";
 const ADMIN_TOKEN_PREFIX = "pncam-admin-token:";
 const ACTIVE_SESSIONS_PREFIX = "pncam-active-session:";
 
 interface Account {
   uuid: string;
   deviceLimit: number;
-  hwidLimit: number;
-  peakDevices: number;
   name: string;
   enabled: boolean;
   createdAt: string;
@@ -43,37 +39,17 @@ interface LiveSession {
   uuid: string;
   connectedAt: string;
   clientIp: string;
-  fingerprint?: string;
 }
 interface StoredLiveSession {
   id: string;
   uuid: string;
   connectedAt: string;
   clientIp: string;
-  fingerprint: string | null;
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function bytesUuid(value: Uint8Array): string {
   const h = Array.from(value, (b) => b.toString(16).padStart(2, "0")).join("");
   return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
-}
-interface RegisteredDevice {
-  fingerprint: string; model: string; os: string; client: string;
-  firstSeen: string; lastSeen: string; lastIp: string;
-}
-interface DeviceBan { fingerprint: string; reason: string; bannedAt: string; }
-function safeHeader(request: Request, names: string[], max = 120): string {
-  for (const name of names) {
-    const value = request.headers.get(name)?.trim();
-    if (value) return value.replace(/[\r\n\0]/g, "").slice(0, max);
-  }
-  return "";
-}
-async function deviceFingerprint(request: Request): Promise<string> {
-  const raw = safeHeader(request, ["X-HWID", "X-Device-Fingerprint", "X-Device-ID"], 256);
-  if (!raw || raw.length < 8) return "";
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
 }
 function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -246,42 +222,19 @@ export class MyContainer extends DurableObject<Bindings> {
       if (pending[0] !== 0) { closeBoth(1008, "invalid VLESS request"); return; }
       authenticating = true;
       const uuid = bytesUuid(pending.slice(1, 17));
-      const fingerprint = await deviceFingerprint(request);
-      const metadata = {
-        model: safeHeader(request, ["X-Device-Model", "X-Device-Name"], 80) || "Unknown device",
-        os: safeHeader(request, ["X-Device-OS", "X-OS"], 80) || "Unknown OS",
-        client: [safeHeader(request, ["X-Client-Name"], 60), safeHeader(request, ["X-Client-Version"], 40)].filter(Boolean).join("/") || safeHeader(request, ["User-Agent"], 120) || "Unknown client",
-      };
       const admitted = await this.ctx.blockConcurrencyWhile(async () => {
         const accounts = await this.getAccounts();
         const account = accounts[uuid];
         if (!account || !account.enabled) return false;
         const activeCount = Array.from(this.sessions.values()).filter(session => session.uuid === uuid).length;
         if (activeCount >= account.deviceLimit) return false;
-        if (fingerprint) {
-          const bans = await this.getDeviceBans(uuid);
-          if (bans[fingerprint]) return false;
-          const devices = await this.getDevices(uuid);
-          if (!devices[fingerprint] && account.hwidLimit > 0 && Object.keys(devices).length >= account.hwidLimit) return false;
-          const now = new Date().toISOString();
-          const previous = devices[fingerprint];
-          devices[fingerprint] = {
-            fingerprint, model: metadata.model, os: metadata.os, client: metadata.client,
-            firstSeen: previous?.firstSeen ?? now, lastSeen: now,
-            lastIp: request.headers.get("CF-Connecting-IP") ?? "",
-          };
-          await this.ctx.storage.put(DEVICES_KEY_PREFIX + uuid, devices);
-          account.peakDevices = Math.max(account.peakDevices ?? 0, Object.keys(devices).length);
-          accounts[uuid] = account;
-          await this.saveAccounts(accounts);
-        }
         const session: LiveSession = { client: server, upstream, id: crypto.randomUUID(), uuid,
-          connectedAt: new Date().toISOString(), clientIp: request.headers.get("CF-Connecting-IP") ?? "", ...(fingerprint ? { fingerprint } : {}) };
+          connectedAt: new Date().toISOString(), clientIp: request.headers.get("X-PNCAM-Client-IP") ?? request.headers.get("CF-Connecting-IP") ?? "" };
         // Persist admission before exposing the session as online. Durable Object SQLite storage
         // makes the API/dashboard read the same committed session record.
         await this.ctx.storage.put(ACTIVE_SESSIONS_PREFIX + session.id, {
           id: session.id, uuid: session.uuid, connectedAt: session.connectedAt,
-          clientIp: session.clientIp, fingerprint: session.fingerprint ?? null,
+          clientIp: session.clientIp,
         } satisfies StoredLiveSession);
         // A peer can close while the SQLite write is pending. Do not publish a ghost session.
         if (closed || server.readyState !== WebSocket.OPEN || upstream.readyState !== WebSocket.OPEN) {
@@ -322,14 +275,14 @@ export class MyContainer extends DurableObject<Bindings> {
 
   private async removeSession(socket: WebSocket): Promise<void> {
     const session = this.sessionsBySocket.get(socket);
-    if (!session || this.sessions.get(session.id) !== session) return;
-    this.sessions.delete(session.id);
-    // Remove the persisted online record as soon as either side closes.
+    if (!session) return;
+    if (this.sessions.get(session.id) === session) this.sessions.delete(session.id);
+    // Delete even if an admin disconnect already removed the in-memory map entry.
     await this.ctx.storage.delete(ACTIVE_SESSIONS_PREFIX + session.id);
   }
 
   private async getAccounts(): Promise<Record<string, Account>> {
-    const stored = await this.ctx.storage.get<Record<string, Account & { hwid?: string }>>(ACCOUNTS_KEY);
+    const stored = await this.ctx.storage.get<Record<string, Account & { hwidLimit?: number; peakDevices?: number; hwid?: string }>>(ACCOUNTS_KEY);
     const accounts = stored ?? {};
     let migrated = false;
     for (const account of Object.values(accounts)) {
@@ -337,27 +290,16 @@ export class MyContainer extends DurableObject<Bindings> {
         account.deviceLimit = 1;
         migrated = true;
       }
-      if (!Number.isInteger(account.hwidLimit) || account.hwidLimit < 0) {
-        account.hwidLimit = 0;
-        migrated = true;
-      }
-      if (!Number.isInteger(account.peakDevices) || account.peakDevices < 0) {
-        account.peakDevices = 0;
-        migrated = true;
-      }
-      if ("hwid" in account) {
-        delete account.hwid;
-        migrated = true;
+      // Remove obsolete device-registry fields while preserving VPN account settings.
+      for (const field of ["hwidLimit", "peakDevices", "hwid"] as const) {
+        if (field in account) {
+          delete (account as Account & Record<string, unknown>)[field];
+          migrated = true;
+        }
       }
     }
     if (migrated) await this.ctx.storage.put(ACCOUNTS_KEY, accounts);
     return accounts;
-  }
-  private async getDevices(uuid: string): Promise<Record<string, RegisteredDevice>> {
-    return (await this.ctx.storage.get<Record<string, RegisteredDevice>>(DEVICES_KEY_PREFIX + uuid)) ?? {};
-  }
-  private async getDeviceBans(uuid: string): Promise<Record<string, DeviceBan>> {
-    return (await this.ctx.storage.get<Record<string, DeviceBan>>(DEVICE_BANS_KEY_PREFIX + uuid)) ?? {};
   }
   private async saveAccounts(accounts: Record<string, Account>): Promise<void> {
     await this.ctx.storage.put(ACCOUNTS_KEY, accounts);
@@ -411,56 +353,19 @@ export class MyContainer extends DurableObject<Bindings> {
       return json({ ok: true, addressHost: "104.18.36.89", sniHost });
     }
     if (url.pathname === "/api/accounts" && request.method === "GET") {
-      const accounts = await this.getAccounts();
-      const storedSessions = await this.ctx.storage.list<StoredLiveSession>({ prefix: ACTIVE_SESSIONS_PREFIX });
-      const online = Array.from(storedSessions.values()).sort((a, b) => a.connectedAt.localeCompare(b.connectedAt));
+      const { accounts, online } = await this.ctx.blockConcurrencyWhile(async () => {
+        const accounts = await this.getAccounts();
+        const storedSessions = await this.ctx.storage.list<StoredLiveSession>({ prefix: ACTIVE_SESSIONS_PREFIX });
+        const online: StoredLiveSession[] = [];
+        for (const [key, session] of storedSessions) {
+          // A persisted row without a live socket belongs to a closed/restarted session.
+          if (this.sessions.has(session.id)) online.push(session);
+          else await this.ctx.storage.delete(key);
+        }
+        online.sort((a, b) => a.connectedAt.localeCompare(b.connectedAt));
+        return { accounts, online };
+      });
       return json({ accounts: Object.values(accounts), online });
-    }
-    if (url.pathname === "/api/devices" && request.method === "GET") {
-      const uuid = url.searchParams.get("uuid")?.toLowerCase() ?? "";
-      if (!UUID_RE.test(uuid)) return json({ error: "Invalid UUID" }, 400);
-      const accounts = await this.getAccounts();
-      if (!accounts[uuid]) return json({ error: "Account not found" }, 404);
-      const [devices, bans] = await Promise.all([this.getDevices(uuid), this.getDeviceBans(uuid)]);
-      const onlineFingerprints = new Set(Array.from(this.sessions.values()).filter(session => session.uuid === uuid && session.fingerprint).map(session => session.fingerprint));
-      return json({ devices: Object.values(devices).map(device => ({ ...device, online: onlineFingerprints.has(device.fingerprint) })), bans: Object.values(bans), peakDevices: accounts[uuid].peakDevices ?? 0, hwidLimit: accounts[uuid].hwidLimit ?? 0 });
-    }
-    if (url.pathname === "/api/devices/ban" && request.method === "POST") {
-      const body = await request.json().catch(() => ({})) as { uuid?: string; fingerprint?: string; reason?: string };
-      const uuid = typeof body.uuid === "string" ? body.uuid.toLowerCase() : "";
-      const fingerprint = typeof body.fingerprint === "string" ? body.fingerprint.toLowerCase() : "";
-      if (!UUID_RE.test(uuid) || !/^[a-f0-9]{64}$/.test(fingerprint)) return json({ error: "Invalid UUID or device fingerprint" }, 400);
-      const accounts = await this.getAccounts();
-      if (!accounts[uuid]) return json({ error: "Account not found" }, 404);
-      const bans = await this.getDeviceBans(uuid);
-      bans[fingerprint] = { fingerprint, reason: typeof body.reason === "string" ? body.reason.slice(0, 160) : "Blocked by administrator", bannedAt: new Date().toISOString() };
-      await this.ctx.storage.put(DEVICE_BANS_KEY_PREFIX + uuid, bans);
-      for (const session of this.sessions.values()) if (session.uuid === uuid && session.fingerprint === fingerprint) {
-        this.sessions.delete(session.id);
-        try { session.client.close(4003, "device banned"); } catch {}
-        try { session.upstream.close(4003, "device banned"); } catch {}
-      }
-      return json({ ok: true, ban: bans[fingerprint] });
-    }
-    if (url.pathname === "/api/devices/unban" && request.method === "POST") {
-      const body = await request.json().catch(() => ({})) as { uuid?: string; fingerprint?: string };
-      const uuid = typeof body.uuid === "string" ? body.uuid.toLowerCase() : "";
-      const fingerprint = typeof body.fingerprint === "string" ? body.fingerprint.toLowerCase() : "";
-      if (!UUID_RE.test(uuid) || !/^[a-f0-9]{64}$/.test(fingerprint)) return json({ error: "Invalid UUID or device fingerprint" }, 400);
-      const accounts = await this.getAccounts();
-      if (!accounts[uuid]) return json({ error: "Account not found" }, 404);
-      const bans = await this.getDeviceBans(uuid);
-      delete bans[fingerprint];
-      await this.ctx.storage.put(DEVICE_BANS_KEY_PREFIX + uuid, bans);
-      return json({ ok: true });
-    }
-    if (url.pathname === "/api/devices" && request.method === "DELETE") {
-      const uuid = url.searchParams.get("uuid")?.toLowerCase() ?? "";
-      if (!UUID_RE.test(uuid)) return json({ error: "Invalid UUID" }, 400);
-      const accounts = await this.getAccounts();
-      if (!accounts[uuid]) return json({ error: "Account not found" }, 404);
-      await this.ctx.storage.put(DEVICES_KEY_PREFIX + uuid, {});
-      return json({ ok: true, bansPreserved: true });
     }
     if (url.pathname === "/api/disconnect" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as { uuid?: string };
@@ -469,18 +374,17 @@ export class MyContainer extends DurableObject<Bindings> {
       return json({ ok: true });
     }
     if (url.pathname === "/api/accounts" && request.method === "POST") {
-      const body = (await request.json().catch(() => ({}))) as { uuid?: string; name?: string; deviceLimit?: number; hwidLimit?: number };
+      const body = (await request.json().catch(() => ({}))) as { uuid?: string; name?: string; deviceLimit?: number };
       const requestedUuid = typeof body.uuid === "string" ? body.uuid.trim().toLowerCase() : "";
       const uuid = requestedUuid || crypto.randomUUID().toLowerCase();
       const deviceLimit = body.deviceLimit ?? 1;
-      const hwidLimit = body.hwidLimit ?? 0;
-      if (!UUID_RE.test(uuid) || !Number.isInteger(deviceLimit) || deviceLimit < 1 || deviceLimit > 100 || !Number.isInteger(hwidLimit) || hwidLimit < 0 || hwidLimit > 1000) {
-        return json({ error: "Provide a valid UUID, simultaneous limit 1–100, and HWID limit 0–1000 (0 = unlimited)" }, 400);
+      if (!UUID_RE.test(uuid) || !Number.isInteger(deviceLimit) || deviceLimit < 1 || deviceLimit > 100) {
+        return json({ error: "Provide a valid UUID and simultaneous connection limit 1–100" }, 400);
       }
       const accounts = await this.getAccounts();
       if (accounts[uuid]) return json({ error: "UUID already exists" }, 409);
       const name = typeof body.name === "string" ? body.name.trim().slice(0, 64) : "";
-      accounts[uuid] = { uuid, deviceLimit, hwidLimit, peakDevices: 0, name: name || "VPN user", enabled: true, createdAt: new Date().toISOString() };
+      accounts[uuid] = { uuid, deviceLimit, name: name || "VPN user", enabled: true, createdAt: new Date().toISOString() };
       await this.saveAccounts(accounts);
       return json({ account: accounts[uuid] }, 201);
     }
@@ -491,16 +395,12 @@ export class MyContainer extends DurableObject<Bindings> {
       const account = accounts[uuid];
       if (!account) return json({ error: "Account not found" }, 404);
       if (request.method === "PATCH") {
-        const body = (await request.json().catch(() => ({}))) as { deviceLimit?: number; hwidLimit?: number; name?: string; enabled?: boolean };
+        const body = (await request.json().catch(() => ({}))) as { deviceLimit?: number; name?: string; enabled?: boolean };
         if (body.deviceLimit !== undefined) {
           if (!Number.isInteger(body.deviceLimit) || body.deviceLimit < 1 || body.deviceLimit > 100) {
             return json({ error: "Device limit must be an integer from 1 to 100" }, 400);
           }
           account.deviceLimit = body.deviceLimit;
-        }
-        if (body.hwidLimit !== undefined) {
-          if (!Number.isInteger(body.hwidLimit) || body.hwidLimit < 0 || body.hwidLimit > 1000) return json({ error: "HWID limit must be an integer from 0 to 1000 (0 = unlimited)" }, 400);
-          account.hwidLimit = body.hwidLimit;
         }
         if (body.name !== undefined) {
           if (typeof body.name !== "string") return json({ error: "Invalid account name" }, 400);
@@ -622,7 +522,10 @@ app.get("/admin/", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { loc
 app.all("/api/*", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw));
 app.get("/ws", (c) => {
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.text("Expected Upgrade: websocket", 426);
-  return c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw);
+  const forwarded = new Request(c.req.raw);
+  const clientIp = c.req.header("CF-Connecting-IP");
+  if (clientIp) forwarded.headers.set("X-PNCAM-Client-IP", clientIp);
+  return c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(forwarded);
 });
 app.notFound((c) => c.text("Not found. Use /ws or /admin.", 404));
 app.onError((error, c) => {

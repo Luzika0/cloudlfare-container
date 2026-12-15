@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { MyContainer } from "../src/index";
 
 function createEnv() {
-	const fetch = vi.fn(async () => new Response("container response"));
+	const fetch = vi.fn(async (_request?: Request) => new Response("container response"));
 	const getByName = vi.fn(() => ({ fetch }));
 	const env = {
 		MY_CONTAINER: { getByName },
@@ -78,7 +78,7 @@ function createContainer(running = false, seedAccount = true, resourceEnv: Recor
 	const object: MyContainer = Object.create(MyContainer.prototype);
 	Object.defineProperty(object, "sessions", { value: new Map(), configurable: true });
 	Object.defineProperty(object, "ctx", {
-		value: { container, storage, waitUntil, id: { toString: () => "test-instance" } },
+		value: { container, storage, waitUntil, blockConcurrencyWhile: vi.fn(async (callback: () => Promise<unknown>) => callback()), id: { toString: () => "test-instance" } },
 	});
 	Object.defineProperty(object, "env", {
 		configurable: true,
@@ -123,16 +123,18 @@ describe("Worker routes", () => {
 		expect(getByName).not.toHaveBeenCalled();
 	});
 
-	it("routes WebSocket upgrades to one stable VLESS container", async () => {
+	it("routes WebSocket upgrades and forwards Cloudflare's trusted client IP", async () => {
 		const { env, fetch, getByName } = createEnv();
 		const response = await worker.request(
 			"http://example.com/ws",
-			{ headers: { Upgrade: "websocket" } },
+			{ headers: { Upgrade: "websocket", "CF-Connecting-IP": "203.0.113.24" } },
 			env,
 		);
 		expect(response.status).toBe(200);
 		expect(getByName).toHaveBeenCalledWith("vless-ws-apac-se", { locationHint: "apac-se" });
 		expect(fetch).toHaveBeenCalledOnce();
+		const forwarded = fetch.mock.calls[0][0];
+		expect(forwarded?.headers.get("X-PNCAM-Client-IP")).toBe("203.0.113.24");
 	});
 
 	it("rejects a request to /ws without a WebSocket upgrade", async () => {
@@ -353,45 +355,6 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 	});
 
 
-  it("persists device bans separately from the registered device list", async () => {
-    const { object } = createContainer(false, true);
-    const login = await object.fetch(new Request("https://example.com/api/login", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: "test-admin-password" }),
-    }));
-    const { token } = await login.json() as { token: string };
-    const headers = { "Content-Type": "application/json", Authorization: "Bearer " + token };
-    const uuid = "de305d54-75b4-431b-adb2-eb6b9e546014";
-    const fingerprint = "a".repeat(64);
-    const ban = await object.fetch(new Request("https://example.com/api/devices/ban", {
-      method: "POST", headers, body: JSON.stringify({ uuid, fingerprint, reason: "test ban" }),
-    }));
-    expect(ban.status).toBe(200);
-    const clear = await object.fetch(new Request("https://example.com/api/devices?uuid=" + uuid, {
-      method: "DELETE", headers,
-    }));
-    expect(clear.status).toBe(200);
-    expect(await clear.json()).toMatchObject({ ok: true, bansPreserved: true });
-    const listed = await object.fetch(new Request("https://example.com/api/devices?uuid=" + uuid, { headers }));
-    expect(await listed.json()).toMatchObject({ devices: [], bans: [{ fingerprint, reason: "test ban" }] });
-  });
-
-  it("accepts unlimited registered HWIDs when hwidLimit is zero", async () => {
-    const { object } = createContainer(false, false);
-    const login = await object.fetch(new Request("https://example.com/api/login", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: "test-admin-password" }),
-    }));
-    const { token } = await login.json() as { token: string };
-    const created = await object.fetch(new Request("https://example.com/api/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({ name: "Unlimited devices", hwidLimit: 0 }),
-    }));
-    expect(created.status).toBe(201);
-    expect((await created.json() as { account: { hwidLimit: number } }).account.hwidLimit).toBe(0);
-  });
-
 it("rejects non-WebSocket requests before starting the container", async () => {
 		const { object, container } = createContainer();
 		const response = await object.fetch(new Request("https://example.com/ws"));
@@ -526,25 +489,6 @@ it("rejects non-WebSocket requests before starting the container", async () => {
     }));
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ error: expect.stringContaining("CF_ACCOUNT_ID") });
-  });
-
-  it("rejects unbanning a device for an account that does not exist", async () => {
-    const { object } = createContainer(false, false);
-    const login = await object.fetch(new Request("https://example.com/api/login", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: "test-admin-password" }),
-    }));
-    const { token } = await login.json() as { token: string };
-    const response = await object.fetch(new Request("https://example.com/api/devices/unban", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({
-        uuid: "00000000-0000-4000-8000-000000000099",
-        fingerprint: "a".repeat(64),
-      }),
-    }));
-    expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({ error: "Account not found" });
   });
 
   it("returns a JSON 404 for an unknown authenticated API endpoint", async () => {
