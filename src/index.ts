@@ -174,6 +174,12 @@ export class MyContainer extends DurableObject<Bindings> {
   private sessionsBySocket = new WeakMap<WebSocket, LiveSession>();
   private pendingTrafficByUuid = new Map<string, number>();
   private trafficFlushes = new Map<string, Promise<boolean>>();
+  // Durable Objects are single-writer instances; cache persisted account data locally
+  // and refresh it after every write to avoid a storage read on each VPN handshake.
+  private accountsCache: Record<string, Account> | undefined;
+  private accountsLoading: Promise<Record<string, Account>> | undefined;
+  private customDomainsCache: { domains: string[]; expiresAt: number } | undefined;
+  private customDomainsLoading: Promise<string[]> | undefined;
 
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
@@ -421,9 +427,12 @@ export class MyContainer extends DurableObject<Bindings> {
   }
 
   private async getAccounts(): Promise<Record<string, Account>> {
-    const stored = await this.ctx.storage.get<Record<string, Account & { hwidLimit?: number; peakDevices?: number; hwid?: string }>>(ACCOUNTS_KEY);
-    const accounts = stored ?? {};
-    let migrated = false;
+    if (this.accountsCache) return this.accountsCache;
+    if (this.accountsLoading) return this.accountsLoading;
+    const loading = (async () => {
+      const stored = await this.ctx.storage.get<Record<string, Account & { hwidLimit?: number; peakDevices?: number; hwid?: string }>>(ACCOUNTS_KEY);
+      const accounts = stored ?? {};
+      let migrated = false;
     for (const account of Object.values(accounts)) {
       if (!Number.isSafeInteger(account.deviceLimit) || account.deviceLimit < 1) {
         account.deviceLimit = 1;
@@ -460,11 +469,37 @@ export class MyContainer extends DurableObject<Bindings> {
         }
       }
     }
-    if (migrated) await this.ctx.storage.put(ACCOUNTS_KEY, accounts);
-    return accounts;
+      if (migrated) await this.ctx.storage.put(ACCOUNTS_KEY, accounts);
+      this.accountsCache = accounts;
+      return accounts;
+    })();
+    this.accountsLoading = loading;
+    try {
+      return await loading;
+    } finally {
+      if (this.accountsLoading === loading) this.accountsLoading = undefined;
+    }
   }
   private async saveAccounts(accounts: Record<string, Account>): Promise<void> {
     await this.ctx.storage.put(ACCOUNTS_KEY, accounts);
+    this.accountsCache = accounts;
+  }
+  private async getWorkerCustomDomains(): Promise<string[]> {
+    const now = Date.now();
+    if (this.customDomainsCache && this.customDomainsCache.expiresAt > now) {
+      return this.customDomainsCache.domains;
+    }
+    if (this.customDomainsLoading) return this.customDomainsLoading;
+    const loading = fetchWorkerCustomDomains(this.env).then((domains) => {
+      this.customDomainsCache = { domains, expiresAt: Date.now() + 60_000 };
+      return domains;
+    });
+    this.customDomainsLoading = loading;
+    try {
+      return await loading;
+    } finally {
+      if (this.customDomainsLoading === loading) this.customDomainsLoading = undefined;
+    }
   }
   private async handleAdminApi(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -489,7 +524,7 @@ export class MyContainer extends DurableObject<Bindings> {
     }
     if (url.pathname === "/api/domains" && request.method === "GET") {
       try {
-        const domains = await fetchWorkerCustomDomains(this.env);
+        const domains = await this.getWorkerCustomDomains();
         return json({ domains });
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : "Unable to load Cloudflare custom domains" }, 503);
@@ -507,7 +542,7 @@ export class MyContainer extends DurableObject<Bindings> {
       if (!validAddressHost) return json({ error: "Enter a valid VPN address hostname or IPv4 address" }, 400);
       let domains: string[];
       try {
-        domains = await fetchWorkerCustomDomains(this.env);
+        domains = await this.getWorkerCustomDomains();
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : "Unable to verify custom domain" }, 503);
       }
