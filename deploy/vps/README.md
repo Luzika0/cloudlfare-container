@@ -65,7 +65,7 @@ After the installer finishes, open the admin URL it prints. Enter the one-time s
 - Enable, disable, rename, and delete accounts.
 - View current WebSocket sessions and disconnect all sessions for an account.
 - Register device fingerprints when the client sends an `X-HWID`, `X-Device-Fingerprint`, or `X-Device-ID` WebSocket handshake header (with optional `X-Device-Model`/`X-Device-Name`, `X-Device-OS`/`X-OS`, and client-name/version metadata).
-- Limit simultaneous active client IPs per account; connections from the same IP share one slot, which is released after its last session closes.
+- Limit simultaneous active client IPs per account; connections from the same IP share one slot, which is released after its last session closes. The dashboard's **Reset IPs** action disconnects the account's active sessions and releases all its IP slots.
 - Set validity in days; the countdown starts on first use, and expiry disconnects/rejects sessions.
 - Set upload + download bandwidth quotas in decimal GB and view persisted usage.
 - Inspect device metadata, ban/unban fingerprints, and clear registrations while retaining bans.
