@@ -496,12 +496,15 @@ export class MyContainer extends DurableObject<Bindings> {
       }
     }
     if (url.pathname === "/api/settings" && request.method === "GET") {
-      const settings = await this.ctx.storage.get<{ sniHost?: string; vpnHost?: string }>(VPN_SETTINGS_KEY);
-      return json({ addressHost: "104.18.36.89", sniHost: settings?.sniHost ?? settings?.vpnHost ?? "" });
+      const settings = await this.ctx.storage.get<{ addressHost?: string; sniHost?: string; vpnHost?: string }>(VPN_SETTINGS_KEY);
+      return json({ addressHost: settings?.addressHost ?? "104.18.36.89", sniHost: settings?.sniHost ?? settings?.vpnHost ?? "" });
     }
     if (url.pathname === "/api/settings" && request.method === "PATCH") {
-      const body = await request.json().catch(() => ({})) as { sniHost?: string };
+      const body = await request.json().catch(() => ({})) as { addressHost?: string; sniHost?: string };
+      const addressHost = typeof body.addressHost === "string" ? body.addressHost.trim().toLowerCase() : "";
       const sniHost = typeof body.sniHost === "string" ? body.sniHost.trim().toLowerCase() : "";
+      const validAddressHost = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(addressHost);
+      if (!validAddressHost) return json({ error: "Enter a valid VPN address hostname or IPv4 address" }, 400);
       let domains: string[];
       try {
         domains = await fetchWorkerCustomDomains(this.env);
@@ -511,8 +514,8 @@ export class MyContainer extends DurableObject<Bindings> {
       if (!domains.includes(sniHost)) {
         return json({ error: "Select an enabled custom domain configured for this Worker" }, 400);
       }
-      await this.ctx.storage.put(VPN_SETTINGS_KEY, { sniHost });
-      return json({ ok: true, addressHost: "104.18.36.89", sniHost });
+      await this.ctx.storage.put(VPN_SETTINGS_KEY, { addressHost, sniHost });
+      return json({ ok: true, addressHost, sniHost });
     }
     if (url.pathname === "/api/accounts" && request.method === "GET") {
       const { accounts, online } = await this.ctx.blockConcurrencyWhile(async () => {
