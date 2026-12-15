@@ -243,7 +243,9 @@ describe("scheduled Container warm-up", () => {
 	});
 
 	it("refreshes the timeout on an already-running Container without restarting it", async () => {
-		const { object, container, readiness } = createContainer(true);
+		const { object, container, readiness, storage } = createContainer(true);
+		const fingerprint = await (object as any).containerConfigFingerprint(["de305d54-75b4-431b-adb2-eb6b9e546014"]);
+		await storage.put("vless-uuids-fingerprint", fingerprint);
 		await object.warm();
 		expect(container.start).not.toHaveBeenCalled();
 		expect(readiness).toHaveBeenCalledOnce();
