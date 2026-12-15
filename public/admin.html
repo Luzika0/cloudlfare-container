@@ -94,6 +94,79 @@ td .sub{font-size:11px;margin-top:3px}td button{padding:8px 10px;font-size:11px}
 .card:has(#rows) tbody#rows tr:has(td[colspan]){display:block;grid-column:1/-1;text-align:center;padding:26px;color:#718581}
 @media(max-width:850px){.card:has(#rows) tbody#rows{grid-template-columns:1fr}}
 @media(max-width:520px){.card:has(#rows) tbody#rows tr{padding:13px;gap:10px}.card:has(#rows) tbody#rows td:nth-child(6) .actions button{flex:1 1 auto}}
+
+/* PN-CAM dashboard visual refresh */
+:root{color-scheme:light;--bg:#f4f7fb;--surface:#fff;--mint:#10b981;--mint-dark:#087f63;--mint-soft:#e8f8f1;--ink:#172b3a;--muted:#708294;--line:#e5edf3;--danger:#c2414d;--danger-soft:#fff0f1;--shadow:0 8px 28px rgba(22,43,62,.055);--shadow-hover:0 14px 34px rgba(22,43,62,.09)}
+body{background:linear-gradient(180deg,#edf5f4 0,#f5f7fa 260px,#f5f7fa 100%);font-family:'DM Sans',system-ui,sans-serif;color:var(--ink)}
+.wrap{max-width:1260px;padding:34px 28px 72px}
+.top{padding:0 0 23px;border-bottom:1px solid #dfe9ed;margin-bottom:28px}
+.brand{font-size:25px;letter-spacing:-.8px}.brand span{color:#0b9b75}
+.top .sub{color:#8193a2;letter-spacing:2.2px}
+.card{border:1px solid #e3ebf0;border-radius:17px;background:#fff;box-shadow:var(--shadow);backdrop-filter:none}
+.card h2{color:#1b3445}
+.grid{gap:16px;margin-bottom:18px}
+.grid .card{min-height:122px;padding:21px 23px}
+.grid .card:after{width:100px;height:100px;right:-35px;top:-40px;background:#e9f8f2}
+.label{color:#738799;font-size:10px;letter-spacing:1.3px}
+.stat{font-size:32px;color:#18384a;margin-top:8px}
+.domain-card{padding:24px 26px;margin-bottom:18px}
+.domain-card h2{font-size:18px}
+.domain-card p{max-width:760px}
+.domain-controls{gap:14px}
+.domain-controls .field{max-width:390px}
+input{border-color:#dbe5ec;border-radius:10px;background:#fbfcfd;color:#20394a}
+input:focus{border-color:#0b9b75;box-shadow:0 0 0 3px rgba(16,185,129,.13)}
+button{background:#0b9b75;color:#fff;border-radius:10px;box-shadow:none;font-weight:700}
+button:hover{background:#087f63;box-shadow:0 5px 14px rgba(8,127,99,.16);filter:none}
+button.secondary{background:#f4f7f9;color:#385367;border:1px solid #e1e9ee;box-shadow:none}
+button.secondary:hover{background:#eaf4f1;color:#087f63;border-color:#cce9dd;box-shadow:none}
+button.danger{background:#fff3f3;color:#b43e4b;border-color:#f7dede}
+button.danger:hover{background:#ffe8e9}
+.create-card{border:1px solid #dcebe5;border-top:3px solid #0b9b75;background:#fff;box-shadow:var(--shadow);padding:27px 29px 24px}
+.create-card:hover{border-color:#c9e6da;box-shadow:var(--shadow-hover)}
+.create-heading{margin-bottom:22px}
+.create-heading h2{font-size:22px!important;color:#18384a}
+.create-heading p{color:#748797;font-size:13px}
+.eyebrow{color:#0b9471;letter-spacing:1.5px}
+.create-icon{width:46px;height:46px;flex-basis:46px;border-radius:13px;background:#e8f8f1;color:#0b9471;box-shadow:none;font-size:27px}
+.create-form{gap:18px 19px}
+.create-form label{color:#334e60;font-size:12px}
+.create-form input{min-height:46px;padding:11px 13px;border:1px solid #dbe5ec;border-radius:10px;font-size:14px}
+.create-form input:focus{border-color:#0b9b75;box-shadow:0 0 0 3px rgba(16,185,129,.13)}
+.create-form small{color:#8191a0;font-size:11px}
+.generate-btn{min-height:46px!important;background:#eff8f4!important;color:#087f63!important;border:1px solid #d4eee2!important;border-radius:10px!important}
+.generate-btn:hover{background:#e4f5ed!important}
+.create-btn{min-height:48px;min-width:210px;padding:0 20px!important;background:#0b9b75!important;border-radius:10px!important;box-shadow:none!important;font-size:13px!important}
+.create-btn:hover{background:#087f63!important;box-shadow:0 6px 16px rgba(8,127,99,.16)!important}
+.helper-note{color:#7a8d9a;font-size:12px;font-weight:500}
+.create-message{font-size:13px}
+.card:has(#rows){padding:24px 25px}
+.card:has(#rows) .row h2{font-size:18px}
+.card:has(#rows) .row .sub{margin-top:4px;color:#7a8d9a}
+.card:has(#rows) tbody#rows{gap:11px}
+.card:has(#rows) tbody#rows tr{padding:16px;border-color:#e6edf1;border-radius:13px;box-shadow:none}
+.card:has(#rows) tbody#rows tr:hover{background:#fbfdfc;border-color:#cfe8dd}
+.card:has(#rows) tbody#rows td:nth-child(2){background:#f7f9fb;border-color:#edf1f4}
+.card:has(#rows) tbody#rows td:nth-child(3):before,.card:has(#rows) tbody#rows td:nth-child(2):before{color:#8a9aa7;font-size:9px}
+.card:has(#rows) tbody#rows td:nth-child(3) .metric{color:#1b3b4d;font-size:16px}
+.pill{padding:5px 9px;font-size:10px;letter-spacing:.15px}
+.online{background:#e8f8f1;color:#087f63}
+.online:before{background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.12)}
+.offline{background:#f1f4f6;color:#748594}
+.disabled{background:#fff5e9;color:#a76519}
+.actions{gap:6px}
+.card:has(#rows) tbody#rows td:nth-child(6) .actions button{padding:7px 9px;font-size:10px}
+.login{max-width:440px;margin:10vh auto;padding:32px}
+.login h2{font-size:22px}
+.login form{margin-top:24px}
+.login form button{width:100%;min-height:46px}
+.config-box{border:1px solid #e4edf1;box-shadow:0 24px 70px #102b3b35}
+.config-box h2{color:#1b3445}
+.config-link{background:#f5f8fa;border-color:#e4ebef}
+@media(max-width:760px){.wrap{padding:23px 16px 50px}.top{margin-bottom:20px}.grid{gap:11px}.grid .card{padding:17px;min-height:100px}.domain-card,.create-card,.card:has(#rows){padding:19px}.domain-controls .field{max-width:none}.create-heading h2{font-size:20px!important}}
+@media(max-width:520px){.wrap{padding:17px 12px 38px}.brand{font-size:23px}.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.grid .card{padding:12px 10px;min-height:88px;border-radius:12px}.label{font-size:8px;letter-spacing:.55px}.stat{font-size:24px;margin-top:5px}.domain-card,.create-card,.card:has(#rows){padding:16px;border-radius:14px}.create-heading h2{font-size:19px!important}.create-heading p{font-size:12px}.create-icon{width:39px;height:39px;flex-basis:39px}.create-form{gap:15px}.card:has(#rows) tbody#rows tr{padding:13px}.card:has(#rows) tbody#rows td:nth-child(6) .actions button{flex:1 1 30%}}
+@media(prefers-reduced-motion:reduce){.card{transition:none}}
+
 </style></head><body><main class="wrap">
 <header class="top"><div><div class="brand">PN-<span>CAM</span></div><div class="sub">VPN CONTROL PANEL</div></div><button id="logout" class="secondary hidden">Sign out</button></header>
 <section id="login" class="card login"><h2>Administrator login</h2><p class="muted">Sign in to manage VPN accounts and simultaneous device limits.</p><form id="loginForm"><label>Admin password</label><input id="password" type="password" autocomplete="current-password" required><p><button>Sign in</button></p></form><div id="loginError" class="error"></div></section>
