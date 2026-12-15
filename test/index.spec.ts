@@ -334,25 +334,37 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		const created = await object.fetch(new Request("https://example.com/api/accounts", {
 			method: "POST",
 			headers,
-			body: JSON.stringify({ name: "Two devices", deviceLimit: 200, validityDays: 30, bandwidthLimitGb: 5 }),
+			body: JSON.stringify({ name: "Two devices", deviceLimit: 200, clientIpLimit: 1, validityDays: 30, bandwidthLimitGb: 5 }),
 		}));
 		expect(created.status).toBe(201);
-		const { account } = await created.json() as { account: { uuid: string; deviceLimit: number; validityDays: number; bandwidthLimitBytes: number; usedBytes: number } };
+		const { account } = await created.json() as { account: { uuid: string; deviceLimit: number; clientIpLimit: number; clientIps: string[]; validityDays: number; bandwidthLimitBytes: number; usedBytes: number } };
 		expect(account.deviceLimit).toBe(200);
+    expect(account.clientIpLimit).toBe(1);
+    expect(account.clientIps).toEqual([]);
 		expect(account.validityDays).toBe(30);
 		expect(account.bandwidthLimitBytes).toBe(5_000_000_000);
 		expect(account.usedBytes).toBe(0);
 		const updated = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
 			method: "PATCH",
 			headers,
-			body: JSON.stringify({ deviceLimit: 65535, validityDays: 60, bandwidthLimitGb: 10 }),
+			body: JSON.stringify({ deviceLimit: 65535, clientIpLimit: 2, validityDays: 60, bandwidthLimitGb: 10 }),
 		}));
 		expect(updated.status).toBe(200);
-		const updatedAccount = (await updated.json() as { account: { deviceLimit: number; validityDays: number; bandwidthLimitBytes: number } }).account;
+		const updatedAccount = (await updated.json() as { account: { deviceLimit: number; clientIpLimit: number; clientIps: string[]; validityDays: number; bandwidthLimitBytes: number } }).account;
 		expect(updatedAccount.deviceLimit).toBe(65535);
+    expect(updatedAccount.clientIpLimit).toBe(2);
+    expect(updatedAccount.clientIps).toEqual([]);
 		expect(updatedAccount.validityDays).toBe(60);
 		expect(updatedAccount.bandwidthLimitBytes).toBe(10_000_000_000);
-		const invalid = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
+		const reset = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
+      method: "PATCH", headers, body: JSON.stringify({ resetClientIps: true }),
+    }));
+    expect(reset.status).toBe(200);
+    const invalidIpLimit = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
+      method: "PATCH", headers, body: JSON.stringify({ clientIpLimit: -1 }),
+    }));
+    expect(invalidIpLimit.status).toBe(400);
+    const invalid = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
 			method: "PATCH",
 			headers,
 			body: JSON.stringify({ deviceLimit: 0 }),
