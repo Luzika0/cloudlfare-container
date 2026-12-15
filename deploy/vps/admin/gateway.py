@@ -229,7 +229,8 @@ async def relay(client):
     session = None
     try:
         upstream = await connect(UPSTREAM, additional_headers={"Host":"container"}, open_timeout=10,
-            max_size=1048576, compression=None, write_limit=65536, ping_interval=8, ping_timeout=8)
+            max_size=1048576, max_queue=4, compression=None, write_limit=65536,
+            ping_interval=8, ping_timeout=8)
         session = {"uuid":client_uuid,"fingerprint":fp,"connected_at":connected_at,"client":client,"upstream":upstream,
                    "used_bytes":quota["used_bytes"],"bandwidth_limit_bytes":quota["bandwidth_limit_bytes"],
                    "expires_at":quota["expires_at"]}
@@ -301,8 +302,8 @@ async def main():
         con.close()
     monitor = asyncio.create_task(monitor_disconnects())
     try:
-        async with serve(relay, "0.0.0.0", 8082, max_size=1048576, compression=None,
-                         write_limit=65536, ping_interval=8, ping_timeout=8):
+        async with serve(relay, "0.0.0.0", 8082, max_size=1048576, max_queue=4,
+                         compression=None, write_limit=65536, ping_interval=8, ping_timeout=8):
             await asyncio.Future()
     finally:
         monitor.cancel()
