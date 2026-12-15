@@ -314,7 +314,7 @@ say "Pulling the prebuilt Rust VPN image from GitHub Container Registry..."
 docker compose pull vpn || fail "Could not pull the prebuilt VPN image. Check that the GitHub Actions image build completed and the GHCR package is public."
 
 say "Building the small admin image and starting all services..."
-docker compose up -d --build || fail "Compose startup failed. Check: cd $COMPOSE_DIR && docker compose logs"
+docker compose up -d --build --remove-orphans || fail "Compose startup failed. Check: cd $COMPOSE_DIR && docker compose logs"
 
 say "Waiting for the admin health check, VPN container, and Caddy to become ready..."
 READY=0
