@@ -213,6 +213,86 @@ button.danger:hover{background:#ffe8e9}
  .card:has(#rows) tbody#rows tr:has(td[colspan]) td{display:block;padding:0!important}
 }
 
+
+/* Responsive layout hardening (main/Cloudflare dashboard) */
+html,body{width:100%;max-width:100%;overflow-x:hidden}
+img,svg,canvas{max-width:100%}
+button,input,select{max-width:100%;min-height:42px}
+button{touch-action:manipulation}
+:focus-visible{outline:3px solid rgba(8,127,99,.32);outline-offset:2px}
+.wrap{width:min(100%,1260px);min-width:0}
+.top{gap:14px;flex-wrap:wrap}
+.top>*{min-width:0}
+.grid>*{min-width:0}
+.card,.domain-card,.create-card{min-width:0}
+.row,.domain-controls,.create-submit,.create-heading{min-width:0}
+.field{min-width:0}
+input,select{min-width:0}
+.table-wrap{max-width:100%;overscroll-behavior-x:contain}
+.card:has(#rows) .table-wrap{width:100%;overflow:visible}
+.card:has(#rows) table{display:block;width:100%;min-width:0}
+.card:has(#rows) tbody#rows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.card:has(#rows) tbody#rows tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:12px;padding:17px;min-width:0;border:1px solid var(--line);border-radius:14px;background:#fff;box-shadow:var(--shadow)}
+.card:has(#rows) tbody#rows td{display:block;min-width:0;width:auto;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
+.card:has(#rows) tbody#rows td:before{content:attr(data-label);display:block;margin:0 0 5px;color:var(--muted);font-size:10px;font-weight:800;letter-spacing:.8px;text-transform:uppercase}
+.card:has(#rows) tbody#rows td:nth-child(1){grid-column:1/-1}
+.card:has(#rows) tbody#rows td:nth-child(2){grid-column:1/-1;padding:10px;background:#f6faf8;border-radius:8px}
+.card:has(#rows) tbody#rows td:nth-child(2) code{display:block;max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.card:has(#rows) tbody#rows td:nth-child(9){grid-column:1/-1;padding-top:11px;border-top:1px solid var(--line)}
+.card:has(#rows) tbody#rows td:nth-child(9) .actions{display:flex;flex-wrap:wrap;gap:7px}
+.card:has(#rows) tbody#rows td:nth-child(9) button{flex:1 1 auto;min-width:105px}
+.card:has(#rows) tbody#rows tr:has(td[colspan]){display:block;grid-column:1/-1}
+.config-modal{overflow-y:auto;align-items:center}
+.config-box{max-height:calc(100dvh - 36px);overflow-y:auto;min-width:0}
+.config-link{overflow-wrap:anywhere;word-break:break-word}
+@media(max-width:900px){
+ .wrap{padding:26px 18px 52px}
+ .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .domain-controls{align-items:stretch}
+ .domain-controls .field{flex:1 1 240px;max-width:none;min-width:0}
+ .create-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:640px){
+ .wrap{padding:19px 13px 38px}
+ .top{align-items:flex-start;margin-bottom:19px}
+ .brand{font-size:23px}
+ .top .sub{letter-spacing:1.4px}
+ .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .grid .card{padding:15px;min-height:94px}
+ .stat{font-size:27px;overflow-wrap:anywhere}
+ .card,.domain-card,.create-card{padding:17px;border-radius:14px}
+ .card h2{font-size:17px}
+ .domain-controls{display:grid;grid-template-columns:minmax(0,1fr);gap:11px}
+ .domain-controls .field{width:100%;max-width:none}
+ .domain-controls>button{width:100%}
+ .create-heading{gap:10px}
+ .create-heading h2{font-size:20px!important}
+ .create-form{grid-template-columns:minmax(0,1fr);gap:14px}
+ .uuid-field,.create-submit{grid-column:1}
+ .uuid-control{flex-direction:column}
+ .uuid-control input,.uuid-control button{width:100%}
+ .create-submit{align-items:stretch;flex-direction:column}
+ .create-btn{width:100%;min-width:0}
+ .row{align-items:stretch}
+ .row>.field{flex:1 1 100%}
+ .row>button{width:100%}
+ .card:has(#rows) tbody#rows{grid-template-columns:minmax(0,1fr)}
+ .card:has(#rows) tbody#rows tr{padding:14px;gap:10px}
+ .card:has(#rows) tbody#rows td:nth-child(9) button{min-width:0;flex:1 1 calc(50% - 7px)}
+ .config-modal{padding:10px;align-items:flex-start}
+ .config-box{width:100%;padding:17px;max-height:calc(100dvh - 20px);margin:auto 0}
+ .config-qr{min-width:0;max-width:100%;padding:12px}
+}
+@media(max-width:380px){
+ .wrap{padding-left:10px;padding-right:10px}
+ .grid{grid-template-columns:minmax(0,1fr)}
+ .brand{font-size:21px}
+ .card:has(#rows) tbody#rows td:nth-child(9) button{flex-basis:100%}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+
 </style></head><body><main class="wrap">
 <header class="top"><div><div class="brand">PN-<span>CAM</span></div><div class="sub">VPN CONTROL PANEL</div></div><button id="logout" class="secondary hidden">Sign out</button></header>
 <section id="login" class="card login"><h2>Administrator login</h2><p class="muted">Sign in to manage VPN accounts and simultaneous device limits.</p><form id="loginForm"><label>Admin password</label><input id="password" type="password" autocomplete="current-password" required><p><button>Sign in</button></p></form><div id="loginError" class="error"></div></section>
