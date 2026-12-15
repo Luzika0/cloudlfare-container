@@ -63,6 +63,11 @@ def admit(client_uuid, fp, headers, session_id, client_ip):
         if active >= account["device_limit"]:
             return False, "Simultaneous connection limit reached", "", None
         ip_limit = account["client_ip_limit"] or 0
+        # Match main-branch admission semantics: an IP-limited account must have
+        # a verified client address. Treating an unknown address as an empty
+        # lease would let every connection bypass the configured IP limit.
+        if ip_limit > 0 and not client_ip:
+            return False, "Unable to determine client IP; connection rejected", "", None
         active_ips = {r[0] for r in con.execute(
             "SELECT DISTINCT client_ip FROM active_sessions WHERE uuid=? AND client_ip<>''", (client_uuid,))}
         if ip_limit > 0 and client_ip not in active_ips and len(active_ips) >= ip_limit:
