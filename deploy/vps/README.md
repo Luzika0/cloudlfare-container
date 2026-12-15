@@ -37,7 +37,7 @@ Ubuntu and Debian use APT, RHEL-family systems and Fedora use DNF/YUM with Docke
 
 **Windows and macOS are not native installer targets.** Run the installer inside a supported Linux VPS or Linux virtual machine.
 
-The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container. The installer also enables persistent TCP BBR with the `fq` queue discipline when the running kernel supports BBR; unsupported kernels retain their existing TCP settings. It can import an existing wgcf WireGuard profile and enable a Cloudflare WARP sidecar for Rust VLESS outbound traffic. The profile private key is stored root-only in the deployment directory.
+The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container. The installer also enables persistent TCP BBR with the `fq` queue discipline when the running kernel supports BBR; unsupported kernels retain their existing TCP settings. Cloudflare WARP is mandatory for Rust VLESS outbound traffic. If no profile is found, the installer downloads a pinned `wgcf` release, verifies its published SHA-256 checksum, asks you to accept Cloudflare Terms of Service, registers a WARP device, and generates the WireGuard profile automatically. Existing profiles and wgcf account files are reused when available. The profile private key is stored root-only in the deployment directory.
 
 ## What Docker Compose runs
 
@@ -81,7 +81,7 @@ Before installation, allow inbound **TCP 80 and TCP 443** in the VPS provider fi
 ### 1. Run the installer as root
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/vps-fast-start-burst/deploy/vps/install.sh)"
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/main/deploy/vps/install.sh)"
 ```
 
 ### 2. Follow the installer prompts
@@ -95,8 +95,8 @@ The installer will:
 5. Creates or updates a DNS-only A record to the VPS public IPv4 address.
 6. Downloads the VPS deployment into `/opt/pncam-vps`.
 7. Generates a bootstrap VPN UUID and a one-time admin setup token.
-8. Optionally enables WARP for VLESS outbound traffic. Provide an existing wgcf-generated profile (default `/root/warp-setup/wg0.conf`). The installer stores an IPv4-only copy with mode `600` and never prints the private key.
-9. Validates Compose, builds the stack, and waits for the WARP health check before VLESS starts when WARP is enabled.
+8. Ensures a WARP profile exists. It reuses `/root/warp-setup/wg0.conf` or `/root/warp-setup/wgcf-profile.conf` when present; otherwise it downloads and checksum-verifies `wgcf`, asks you to accept Cloudflare Terms of Service, registers a WARP device, and generates the profile. You can supply another profile path with `PNCAM_WARP_PROFILE=/path/to/wg0.conf`. The installer stores an IPv4-only copy with mode `600` and never prints the private key.
+9. Validates Compose, builds the stack, and waits for the mandatory WARP health check before VLESS starts.
 
 ### 3. Create your administrator account
 
@@ -144,9 +144,9 @@ vless://UUID@104.18.36.89:443?encryption=none&security=tls&sni=vpn.example.com&t
 
 ## Cloudflare WARP outbound wrapper
 
-The installer can enable WARP for all outbound traffic created by the Rust VLESS engine. It uses a wgcf-generated WireGuard profile and an isolated Docker sidecar; the Rust container shares that sidecar's network namespace. Caddy, the admin gateway, DNS cache, account enforcement, and persistent volumes remain separate.
+WARP is mandatory for all outbound traffic created by the Rust VLESS engine. The installer uses a wgcf-generated WireGuard profile and an isolated Docker sidecar; the Rust container shares that sidecar's network namespace. Caddy, the admin gateway, DNS cache, account enforcement, and persistent volumes remain separate.
 
-Prepare a profile on the VPS with wgcf and keep it private. The installer defaults to `/root/warp-setup/wg0.conf`, but accepts another profile path. It creates an IPv4-only copy, removes DNS overrides, and sets the container-scoped `net.ipv4.conf.all.src_valid_mark=1`. It requires `/dev/net/tun` and checks Cloudflare's trace endpoint for `warp=on` before VLESS starts.
+The installer automatically reuses `/root/warp-setup/wg0.conf` or `/root/warp-setup/wgcf-profile.conf`. If neither exists, it downloads the pinned wgcf release, verifies its SHA-256 checksum, asks you to accept Cloudflare Terms of Service, registers a WARP device, and generates a profile. An existing `/root/warp-setup/wgcf-account.toml` is reused to avoid unnecessary device registrations. You may supply a profile elsewhere with `PNCAM_WARP_PROFILE=/path/to/wg0.conf`. The installer creates an IPv4-only copy, removes DNS overrides, and sets the container-scoped `net.ipv4.conf.all.src_valid_mark=1`. It requires `/dev/net/tun` and checks Cloudflare's trace endpoint for `warp=on` before VLESS starts.
 
 If the WARP check fails, VLESS will not start on a fresh deployment. Do not disable the health check to work around a failed tunnel. WARP can change routing latency and throughput; measure client performance after enabling it. To disable WARP, set `WARP_ENABLED=0` in `.env` and run `docker compose up -d`.
 

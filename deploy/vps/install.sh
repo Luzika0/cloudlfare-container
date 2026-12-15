@@ -45,18 +45,8 @@ OS_ID="${ID:-unknown}"
 OS_VERSION="${VERSION_ID:-unknown}"
 OS_LIKE="${ID_LIKE:-}"
 
-# WARP wrapper is mandatory; block installation before package changes if unavailable.
-say "Checking mandatory Cloudflare WARP wrapper prerequisites."
-PROFILE_DEFAULT="/root/warp-setup/wg0.conf"
-printf 'WireGuard profile path [%s]: ' "$PROFILE_DEFAULT"
-IFS= read -r PROFILE_SOURCE
-[ -n "$PROFILE_SOURCE" ] || PROFILE_SOURCE="$PROFILE_DEFAULT"
-[ -r "$PROFILE_SOURCE" ] || fail "WARP profile is required. Generate wgcf wg0.conf first; installation is blocked."
-grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PrivateKey."
-grep -Eq '^[[:space:]]*Address[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Address."
-grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*$' "$PROFILE_SOURCE" || fail "WARP profile is missing [Peer]."
-grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PublicKey."
-grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Endpoint."
+# WARP is mandatory for VPN egress. Check host tunnel prerequisites now.
+say "Checking mandatory Cloudflare WARP host prerequisites."
 [ -c /dev/net/tun ] || fail "/dev/net/tun is required; installation is blocked."
 command -v modprobe >/dev/null 2>&1 || fail "modprobe is required; installation is blocked."
 modprobe wireguard >/dev/null 2>&1 || fail "The host WireGuard kernel module could not be loaded; installation is blocked."
@@ -66,20 +56,28 @@ install_docker_systemd() {
   systemctl enable --now docker
 }
 
+install_docker_if_missing() {
+  if command -v docker >/dev/null 2>&1; then
+    say "Docker is already installed; skipping the Docker installer."
+  else
+    say "Docker is missing; installing Docker Engine and Compose plugin."
+    curl -fsSL https://get.docker.com | sh
+  fi
+  install_docker_systemd
+}
+
 case "$OS_ID" in
   ubuntu)
     say "Installing Docker prerequisites for Ubuntu $OS_VERSION..."
     apt_run -o DPkg::Lock::Timeout=600 update
     DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y ca-certificates curl tar python3
-    curl -fsSL https://get.docker.com | sh
-    install_docker_systemd
+    install_docker_if_missing
     ;;
   debian)
     say "Installing Docker prerequisites for Debian $OS_VERSION..."
     apt_run -o DPkg::Lock::Timeout=600 update
     DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y ca-certificates curl tar python3
-    curl -fsSL https://get.docker.com | sh
-    install_docker_systemd
+    install_docker_if_missing
     ;;
   almalinux|rocky|rhel|ol|oracle)
     say "Installing Docker on ${PRETTY_NAME:-$OS_ID}..."
@@ -90,21 +88,18 @@ case "$OS_ID" in
     else
       fail "Neither dnf nor yum is available."
     fi
-    curl -fsSL https://get.docker.com | sh
-    install_docker_systemd
+    install_docker_if_missing
     ;;
   centos)
     case "${PRETTY_NAME:-}" in *"Stream"*) ;; *) fail "CentOS Stream is supported; classic CentOS is not in the supported list." ;; esac
     say "Installing Docker on $PRETTY_NAME..."
     dnf -y install ca-certificates curl tar python3
-    curl -fsSL https://get.docker.com | sh
-    install_docker_systemd
+    install_docker_if_missing
     ;;
   fedora)
     say "Installing Docker on Fedora $OS_VERSION..."
     dnf -y install ca-certificates curl tar python3
-    curl -fsSL https://get.docker.com | sh
-    install_docker_systemd
+    install_docker_if_missing
     ;;
   alpine)
     say "Installing Docker and Compose on Alpine Linux..."
@@ -133,9 +128,92 @@ case "$OS_ID" in
 esac
 
 command -v docker >/dev/null 2>&1 || fail "Docker CLI was not installed."
-docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is unavailable. Check Docker installation."
+ensure_docker_compose() {
+  if docker compose version >/dev/null 2>&1; then return 0; fi
+  say "Docker is installed but the Compose plugin is missing; installing it."
+  case "$OS_ID" in
+    ubuntu|debian)
+      apt_run -o DPkg::Lock::Timeout=600 update
+      if ! DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y docker-compose-plugin; then
+        DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y docker-compose-v2 ||
+          fail "Could not install the Docker Compose plugin."
+      fi
+      ;;
+    almalinux|rocky|rhel|ol|oracle|centos|fedora)
+      if command -v dnf >/dev/null 2>&1; then dnf -y install docker-compose-plugin
+      elif command -v yum >/dev/null 2>&1; then yum -y install docker-compose-plugin
+      else fail "Cannot install Docker Compose: neither dnf nor yum is available."; fi
+      ;;
+    alpine) apk add --no-cache docker-cli-compose ;;
+    arch|archarm|manjaro) pacman -Sy --noconfirm --needed docker-compose ;;
+    opensuse*|opensuse-tumbleweed|opensuse-leap|sles) zypper --non-interactive install -y docker-compose ;;
+    *) fail "Docker Compose is missing and automatic installation is unsupported for $OS_ID." ;;
+  esac
+  docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is still unavailable after installation."
+}
+ensure_docker_compose
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for the Cloudflare DNS setup step."
 
+# Create or reuse a WARP profile. New registrations require explicit ToS acceptance.
+prepare_warp_profile() {
+  PROFILE_DEFAULT=/root/warp-setup/wg0.conf
+  PROFILE_SOURCE=${PNCAM_WARP_PROFILE:-$PROFILE_DEFAULT}
+  WGCF_DIR=/root/warp-setup
+  WGCF_ACCOUNT=$WGCF_DIR/wgcf-account.toml
+  WGCF_PROFILE=$WGCF_DIR/wgcf-profile.conf
+  WGCF_BIN=$WGCF_DIR/wgcf
+  WGCF_VERSION=2.3.1
+  mkdir -p "$WGCF_DIR"
+  chmod 700 "$WGCF_DIR"
+  if [ -n "${PNCAM_WARP_PROFILE:-}" ] && [ ! -r "$PROFILE_SOURCE" ]; then fail "PNCAM_WARP_PROFILE is not readable."; fi
+  if [ ! -r "$PROFILE_SOURCE" ] && [ -r "$WGCF_PROFILE" ]; then PROFILE_SOURCE="$WGCF_PROFILE"; fi
+  if [ ! -r "$PROFILE_SOURCE" ]; then
+    case "$(uname -m)" in
+      x86_64|amd64) WGCF_ARCH=amd64 ;;
+      aarch64|arm64) WGCF_ARCH=arm64 ;;
+      armv7l|armv7*) WGCF_ARCH=armv7 ;;
+      *) fail "Automatic wgcf setup does not support CPU architecture $(uname -m)." ;;
+    esac
+    WGCF_ASSET=wgcf_${WGCF_VERSION}_linux_${WGCF_ARCH}
+    WGCF_RELEASE_URL=https://github.com/ViRb3/wgcf/releases/download/v${WGCF_VERSION}
+    if [ ! -x "$WGCF_BIN" ]; then
+      say "Downloading wgcf v$WGCF_VERSION for $WGCF_ARCH..."
+      WGCF_CHECKSUMS=$(mktemp)
+      WGCF_DOWNLOAD=$(mktemp)
+      curl -fsSL "$WGCF_RELEASE_URL/checksums.txt" -o "$WGCF_CHECKSUMS" || fail "Could not download wgcf checksums."
+      curl -fL "$WGCF_RELEASE_URL/$WGCF_ASSET" -o "$WGCF_DOWNLOAD" || fail "Could not download wgcf for $WGCF_ARCH."
+      WGCF_EXPECTED=$(awk -v asset="$WGCF_ASSET" '$2 == asset {print $1}' "$WGCF_CHECKSUMS")
+      rm -f "$WGCF_CHECKSUMS"
+      [ -n "$WGCF_EXPECTED" ] || { rm -f "$WGCF_DOWNLOAD"; fail "No published SHA-256 checksum found for $WGCF_ASSET."; }
+      printf '%s  %s\n' "$WGCF_EXPECTED" "$WGCF_DOWNLOAD" | sha256sum -c - >/dev/null || { rm -f "$WGCF_DOWNLOAD"; fail "wgcf checksum verification failed."; }
+      install -m 700 "$WGCF_DOWNLOAD" "$WGCF_BIN"
+      rm -f "$WGCF_DOWNLOAD"
+    fi
+    if [ ! -s "$WGCF_ACCOUNT" ]; then
+      printf '\nCloudflare WARP registration requires accepting Cloudflare Terms of Service:\n'
+      printf 'https://www.cloudflare.com/application/terms/\n'
+      printf 'Accept these terms and register a WARP device? [y/N] '
+      IFS= read -r WARP_TOS_ACCEPT
+      case "$WARP_TOS_ACCEPT" in y|Y|yes|YES) ;; *) fail "Cloudflare Terms of Service were not accepted; registration cancelled." ;; esac
+      (cd "$WGCF_DIR" && ./wgcf register --accept-tos) || fail "wgcf registration failed; check connectivity or registration rate limits."
+    else
+      say "Reusing the existing wgcf account; no new device registration is needed."
+    fi
+    (cd "$WGCF_DIR" && ./wgcf generate) || fail "wgcf could not generate the WireGuard profile."
+    [ ! -f "$WGCF_ACCOUNT" ] || chmod 600 "$WGCF_ACCOUNT"
+    [ ! -f "$WGCF_PROFILE" ] || chmod 600 "$WGCF_PROFILE"
+    PROFILE_SOURCE=$WGCF_PROFILE
+  fi
+  [ -r "$PROFILE_SOURCE" ] || fail "No readable WARP WireGuard profile was created or supplied."
+  grep -Eq 'PrivateKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PrivateKey."
+  grep -Eq 'Address[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Address."
+  grep -Fq '[Peer]' "$PROFILE_SOURCE" || fail "WARP profile is missing [Peer]."
+  grep -Eq 'PublicKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PublicKey."
+  grep -Eq 'Endpoint[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Endpoint."
+  chmod 600 "$PROFILE_SOURCE"
+  say "WARP profile is ready; its private key will not be displayed."
+}
+prepare_warp_profile
 # Persist BBR + fair queueing when the running kernel provides BBR.
 # This is a host TCP setting; it does not change VLESS or Docker service limits.
 configure_tcp_bbr() {
@@ -316,7 +394,8 @@ set_resource_default PNCAM_SERVER_MAX_CONNECTIONS 512 3200
 set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 8 512
 set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 256 512
 set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 32 512
-set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 2 512\nset_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 6 512
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 2 512
+set_resource_default PNCAM_SERVER_MAX_TLS_HANDSHAKES 6 512
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 16 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 40 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 42 3200
