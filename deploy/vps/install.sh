@@ -309,7 +309,142 @@ set_resource_default PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS 25 10
 chmod 600 "$COMPOSE_DIR/.env"
 
 # Configure the optional WARP sidecar and import the root-only WireGuard profile.
-sh "$COMPOSE_DIR/warp/install.sh" "$COMPOSE_DIR" || fail "WARP configuration failed."
+# Configure the optional WARP sidecar and import the WireGuard profile.
+# This is intentionally embedded here so fresh installs have one installer entrypoint.
+say "Configure optional Cloudflare WARP outbound."
+PROFILE_DEFAULT="/root/warp-setup/wg0.conf"
+DEFAULT_CHOICE="n"
+[ -r "$PROFILE_DEFAULT" ] && DEFAULT_CHOICE="Y"
+CURRENT_WARP="$(sed -n 's/^WARP_ENABLED=//p' "$COMPOSE_DIR/.env" | tail -n 1)"
+[ "$CURRENT_WARP" = "1" ] && DEFAULT_CHOICE="Y"
+printf '\nEnable Cloudflare WARP for all VLESS outbound traffic? [Y/n] '
+IFS= read -r WARP_CHOICE
+[ -n "$WARP_CHOICE" ] || WARP_CHOICE="$DEFAULT_CHOICE"
+
+case "$WARP_CHOICE" in
+  y|Y|yes|YES)
+    WARP_ENABLED=1
+    printf 'WireGuard profile path [%s]: ' "$PROFILE_DEFAULT"
+    IFS= read -r PROFILE_SOURCE
+    [ -n "$PROFILE_SOURCE" ] || PROFILE_SOURCE="$PROFILE_DEFAULT"
+    [ -r "$PROFILE_SOURCE" ] || fail "WARP profile not found/readable: $PROFILE_SOURCE. Generate wgcf profile first; never paste its private key into chat."
+    mkdir -p "$COMPOSE_DIR/warp"
+    WARP_TARGET="$COMPOSE_DIR/warp/wg0.conf"
+    [ ! -d "$WARP_TARGET" ] || rmdir "$WARP_TARGET" 2>/dev/null || fail "Unexpected non-empty directory at $WARP_TARGET"
+    WARP_TEMP="$WARP_TARGET.tmp"
+    awk '
+      /^\[Interface\][[:space:]]*$/ { section="interface"; print; next }
+      /^\[Peer\][[:space:]]*$/ { section="peer"; print; next }
+      section=="interface" && /^[[:space:]]*DNS[[:space:]]*=/ { next }
+      section=="interface" && /^[[:space:]]*Address[[:space:]]*=/ {
+        value=$0
+        sub(/^[^=]*=[[:space:]]*/, "", value)
+        split(value, parts, ",")
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", parts[1])
+        if (parts[1] !~ /^[0-9.]+\/[0-9]+$/) exit 2
+        print "Address = " parts[1]
+        next
+      }
+      section=="peer" && /^[[:space:]]*AllowedIPs[[:space:]]*=/ {
+        print "AllowedIPs = 0.0.0.0/0"
+        next
+      }
+      { print }
+    ' "$PROFILE_SOURCE" > "$WARP_TEMP" || {
+      rm -f "$WARP_TEMP"
+      fail "Could not prepare the IPv4-only WARP profile."
+    }
+    if ! grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$WARP_TEMP" ||
+       ! grep -Eq '^[[:space:]]*Address[[:space:]]*=[[:space:]]*[0-9.]+/[0-9]+' "$WARP_TEMP" ||
+       ! grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*
+WARP_ENABLED="$(sed -n 's/^WARP_ENABLED=//p' "$COMPOSE_DIR/.env" | tail -n 1)"
+[ "$WARP_ENABLED" = "1" ] || WARP_ENABLED=0
+
+say "Validating Docker Compose configuration..."
+cd "$COMPOSE_DIR"
+docker compose config -q || fail "Docker Compose configuration validation failed."
+
+say "Pulling the prebuilt Rust VPN image from GitHub Container Registry..."
+docker compose pull vpn || fail "Could not pull the prebuilt VPN image. Check that the GitHub Actions image build completed and the GHCR package is public."
+
+say "Building the small admin image and starting all services..."
+docker compose up -d --build --remove-orphans || fail "Compose startup failed. Check: cd $COMPOSE_DIR && docker compose logs"
+
+say "Waiting for the admin health check, VPN container, and Caddy to become ready..."
+READY=0
+ATTEMPT=1
+while [ "$ATTEMPT" -le 60 ]; do
+  ADMIN_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-admin 2>/dev/null || true)"
+  VPN_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vless 2>/dev/null || true)"
+  CADDY_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vps-caddy 2>/dev/null || true)"
+  WARP_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-warp 2>/dev/null || true)"
+  if [ "$ADMIN_STATE" = "healthy" ] && [ "$VPN_STATE" = "running" ] && [ "$CADDY_STATE" = "running" ] && { [ "$WARP_ENABLED" = "0" ] || [ "$WARP_STATE" = "healthy" ]; }; then
+    READY=1
+    break
+  fi
+  say "Waiting ($ATTEMPT/60): admin=$ADMIN_STATE vpn=$VPN_STATE warp=$WARP_STATE caddy=$CADDY_STATE"
+  sleep 3
+  ATTEMPT=$((ATTEMPT + 1))
+done
+
+if [ "$READY" -ne 1 ]; then
+  docker compose ps || true
+  docker compose logs --tail=80 warp admin vpn docker-proxy caddy || true
+  fail "Services did not become ready within 180 seconds. Review the logs above, fix the reported issue, then run: docker compose up -d --build"
+fi
+
+ADMIN_CONFIGURED="$(docker compose exec -T admin python -c 'import sqlite3; c=sqlite3.connect("/data/pncam.sqlite3"); print("yes" if c.execute("SELECT 1 FROM admin WHERE id=1").fetchone() else "no")' 2>/dev/null)" || fail "Could not verify first-run administrator setup state."
+
+say "Installation successful. All Compose services are running."
+printf '\nDomain:       https://%s\n' "$DOMAIN"
+printf 'Admin panel:  https://%s/admin\n' "$DOMAIN"
+printf 'Setup page:   https://%s/admin\n' "$DOMAIN"
+printf 'VLESS:        %s:443 (TLS + WebSocket /ws)\n' "$DOMAIN"
+if [ "$ADMIN_CONFIGURED" = "no" ]; then
+  printf '\nFIRST-RUN ADMIN SETUP\n'
+  printf 'Open the setup page above, paste this one-time setup token, then create an admin password (minimum 12 characters).\n'
+  printf 'One-time setup token: %s\n' "$(sed -n 's/^SETUP_TOKEN=//p' "$COMPOSE_DIR/.env")"
+else
+  printf '\nAdministrator is already configured. Open the admin panel and sign in with your existing password.\n'
+  printf 'The first-run setup token is not displayed again.\n'
+fi
+printf "\nCaddy will finish obtaining/renewing the public Let's Encrypt certificate automatically. If HTTPS is not ready immediately, wait for DNS propagation and check: docker compose logs -f caddy\n"
+printf 'Compose directory: %s\n' "$COMPOSE_DIR"
+printf '\nUseful commands:\n  cd %s\n  docker compose ps\n  docker compose logs -f\n' "$COMPOSE_DIR"
+ "$WARP_TEMP" ||
+       ! grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$WARP_TEMP" ||
+       ! grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$WARP_TEMP" ||
+       ! grep -Eq '^[[:space:]]*AllowedIPs[[:space:]]*=[[:space:]]*0\.0\.0\.0/0' "$WARP_TEMP"; then
+      rm -f "$WARP_TEMP"
+      fail "The profile is incomplete or not a supported wgcf WireGuard profile."
+    fi
+    chmod 600 "$WARP_TEMP"
+    mv -f "$WARP_TEMP" "$WARP_TARGET"
+    if command -v modprobe >/dev/null 2>&1; then
+      modprobe wireguard >/dev/null 2>&1 || fail "Could not load the host WireGuard kernel module."
+    fi
+    [ -c /dev/net/tun ] || fail "/dev/net/tun is missing; enable TUN support with your VPS provider."
+    ;;
+  n|N|no|NO)
+    WARP_ENABLED=0
+    mkdir -p "$COMPOSE_DIR/warp"
+    WARP_TARGET="$COMPOSE_DIR/warp/wg0.conf"
+    [ ! -d "$WARP_TARGET" ] || rmdir "$WARP_TARGET" 2>/dev/null || fail "Unexpected non-empty directory at $WARP_TARGET"
+    [ -f "$WARP_TARGET" ] || : > "$WARP_TARGET"
+    chmod 600 "$WARP_TARGET"
+    ;;
+  *)
+    fail "Please answer Y or N for WARP."
+    ;;
+esac
+
+if grep -q '^WARP_ENABLED=' "$COMPOSE_DIR/.env"; then
+  sed -i "s/^WARP_ENABLED=.*/WARP_ENABLED=$WARP_ENABLED/" "$COMPOSE_DIR/.env"
+else
+  printf 'WARP_ENABLED=%s\n' "$WARP_ENABLED" >> "$COMPOSE_DIR/.env"
+fi
+chmod 600 "$COMPOSE_DIR/.env"
+say "WARP profile prepared; private key was not displayed."
 WARP_ENABLED="$(sed -n 's/^WARP_ENABLED=//p' "$COMPOSE_DIR/.env" | tail -n 1)"
 [ "$WARP_ENABLED" = "1" ] || WARP_ENABLED=0
 
