@@ -15,7 +15,9 @@
 
 	@websocket path /ws
 	handle @websocket {
-		reverse_proxy admin:8082
+		reverse_proxy admin:8082 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 
 	handle {
