@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-# Initialize the mutable DNSSEC trust anchor in the writable /tmp mount.
+# Restore the packaged DNSSEC trust anchor because /tmp is a runtime tmpfs.
+cp /usr/share/dnssec-root/trusted-key.key /tmp/root.key
 unbound-anchor -a /tmp/root.key || [ -s /tmp/root.key ]
 
 unbound -d -c /etc/unbound/unbound.conf &
