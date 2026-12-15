@@ -12,6 +12,6 @@ RUN chmod 0755 /usr/local/bin/dns-cache-entrypoint \
 
 EXPOSE 53/udp 53/tcp
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
-  CMD drill @127.0.0.1 cloudflare.com A >/dev/null || exit 1
+  CMD dig +time=2 +tries=1 @127.0.0.1 cloudflare.com A >/dev/null || exit 1
 
 ENTRYPOINT ["/usr/local/bin/dns-cache-entrypoint"]
