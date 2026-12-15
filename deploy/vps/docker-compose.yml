@@ -13,7 +13,7 @@ services:
     expose:
       - "8080"
     cpus: "${VPN_CPUS:-1}"
-    mem_limit: "${VPN_MEMORY_LIMIT:-512m}"
+    mem_limit: "${VPN_MEMORY_LIMIT:-750m}"
     pids_limit: 64
     ulimits:
       nofile:
@@ -52,7 +52,7 @@ services:
     expose:
       - "8081"
       - "8082"
-    mem_limit: 96m
+    mem_limit: 128m
     cpus: "0.25"
     pids_limit: 32
     read_only: true
@@ -91,7 +91,7 @@ services:
       POST: "1"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    mem_limit: 24m
+    mem_limit: 32m
     cpus: "0.10"
     read_only: true
     tmpfs:
@@ -124,7 +124,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    mem_limit: 64m
+    mem_limit: 128m
     cpus: "0.10"
     networks:
       - private
