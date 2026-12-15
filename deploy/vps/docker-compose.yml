@@ -131,7 +131,9 @@ services:
 
 networks:
   private:
+    enable_ipv6: false
   docker-control:
+    enable_ipv6: false
 
 volumes:
   admin_data:
