@@ -7,7 +7,7 @@ COPY unbound.conf /etc/unbound/unbound.conf
 COPY entrypoint.sh /usr/local/bin/dns-cache-entrypoint
 
 RUN chmod 0755 /usr/local/bin/dns-cache-entrypoint \
-    && unbound-anchor -a /tmp/root.key \
+    && cp /usr/share/dnssec-root/trusted-key.key /tmp/root.key \
     && unbound-checkconf /etc/unbound/unbound.conf
 
 EXPOSE 53/udp 53/tcp
