@@ -123,16 +123,18 @@ describe("Worker routes", () => {
 		expect(getByName).not.toHaveBeenCalled();
 	});
 
-	it("routes WebSocket upgrades to one stable VLESS container", async () => {
+	it("routes WebSocket upgrades and forwards Cloudflare's trusted client IP", async () => {
 		const { env, fetch, getByName } = createEnv();
 		const response = await worker.request(
 			"http://example.com/ws",
-			{ headers: { Upgrade: "websocket" } },
+			{ headers: { Upgrade: "websocket", "CF-Connecting-IP": "203.0.113.24" } },
 			env,
 		);
 		expect(response.status).toBe(200);
 		expect(getByName).toHaveBeenCalledWith("vless-ws-apac-se", { locationHint: "apac-se" });
 		expect(fetch).toHaveBeenCalledOnce();
+		const forwarded = fetch.mock.calls[0][0];
+		expect(forwarded.headers.get("X-PNCAM-Client-IP")).toBe("203.0.113.24");
 	});
 
 	it("rejects a request to /ws without a WebSocket upgrade", async () => {
