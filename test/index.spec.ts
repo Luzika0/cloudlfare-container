@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { MyContainer } from "../src/index";
 
 function createEnv() {
-	const fetch = vi.fn(async () => new Response("container response"));
+	const fetch = vi.fn(async (_request?: Request) => new Response("container response"));
 	const getByName = vi.fn(() => ({ fetch }));
 	const env = {
 		MY_CONTAINER: { getByName },
@@ -78,7 +78,7 @@ function createContainer(running = false, seedAccount = true, resourceEnv: Recor
 	const object: MyContainer = Object.create(MyContainer.prototype);
 	Object.defineProperty(object, "sessions", { value: new Map(), configurable: true });
 	Object.defineProperty(object, "ctx", {
-		value: { container, storage, waitUntil, id: { toString: () => "test-instance" } },
+		value: { container, storage, waitUntil, blockConcurrencyWhile: vi.fn(async (callback: () => Promise<unknown>) => callback()), id: { toString: () => "test-instance" } },
 	});
 	Object.defineProperty(object, "env", {
 		configurable: true,
@@ -134,7 +134,7 @@ describe("Worker routes", () => {
 		expect(getByName).toHaveBeenCalledWith("vless-ws-apac-se", { locationHint: "apac-se" });
 		expect(fetch).toHaveBeenCalledOnce();
 		const forwarded = fetch.mock.calls[0][0];
-		expect(forwarded.headers.get("X-PNCAM-Client-IP")).toBe("203.0.113.24");
+		expect(forwarded?.headers.get("X-PNCAM-Client-IP")).toBe("203.0.113.24");
 	});
 
 	it("rejects a request to /ws without a WebSocket upgrade", async () => {
