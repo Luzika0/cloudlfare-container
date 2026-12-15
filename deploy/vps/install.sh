@@ -128,7 +128,30 @@ case "$OS_ID" in
 esac
 
 command -v docker >/dev/null 2>&1 || fail "Docker CLI was not installed."
-docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is unavailable. Check Docker installation."
+ensure_docker_compose() {
+  if docker compose version >/dev/null 2>&1; then return 0; fi
+  say "Docker is installed but the Compose plugin is missing; installing it."
+  case "$OS_ID" in
+    ubuntu|debian)
+      apt_run -o DPkg::Lock::Timeout=600 update
+      if ! DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y docker-compose-plugin; then
+        DEBIAN_FRONTEND=noninteractive apt_run -o DPkg::Lock::Timeout=600 install -y docker-compose-v2 ||
+          fail "Could not install the Docker Compose plugin."
+      fi
+      ;;
+    almalinux|rocky|rhel|ol|oracle|centos|fedora)
+      if command -v dnf >/dev/null 2>&1; then dnf -y install docker-compose-plugin
+      elif command -v yum >/dev/null 2>&1; then yum -y install docker-compose-plugin
+      else fail "Cannot install Docker Compose: neither dnf nor yum is available."; fi
+      ;;
+    alpine) apk add --no-cache docker-cli-compose ;;
+    arch|archarm|manjaro) pacman -Sy --noconfirm --needed docker-compose ;;
+    opensuse*|opensuse-tumbleweed|opensuse-leap|sles) zypper --non-interactive install -y docker-compose ;;
+    *) fail "Docker Compose is missing and automatic installation is unsupported for $OS_ID." ;;
+  esac
+  docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is still unavailable after installation."
+}
+ensure_docker_compose
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for the Cloudflare DNS setup step."
 
 # Create or reuse a WARP profile. New registrations require explicit ToS acceptance.
