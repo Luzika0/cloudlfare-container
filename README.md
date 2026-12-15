@@ -1,45 +1,126 @@
-# Rust VLESS over WebSocket
+# PN-CAM — VLESS over WebSocket
 
-This repository supports two deployment targets:
+Deploy a personal or managed VLESS VPN using **one of two deployment methods**. Choose the method that matches where you want the VPN server to run.
 
-- **Cloudflare Containers** — Worker, Durable Object Container, and PN-CAM dashboard.
-- **Linux VPS** — Docker Compose stack with the Rust VLESS engine, standalone admin panel, SQLite persistence, and Caddy HTTPS.
+## 🧭 Choose your deployment
 
-## Quick start: VPS
+| | ☁️ Cloudflare Containers | 🖥️ Linux VPS |
+|---|---|---|
+| Runs on | Cloudflare Workers + Containers | Your own Linux VPS |
+| Installation | Wrangler CLI from Windows, macOS, or Linux | One-command Linux installer |
+| Server management | Cloudflare dashboard + PN-CAM panel | VPS PN-CAM panel |
+| Domain / TLS | Cloudflare custom domain and TLS | DNS-only Cloudflare record + Let's Encrypt |
+| Best when | You want a Cloudflare-managed deployment | You want a traditional VPS deployment |
 
-Supported hosts:
+> **Important:** These are separate deployment targets. The VPS installer does not install Cloudflare Containers, and `npm run deploy` deploys the Cloudflare Worker—not the VPS Docker Compose stack.
 
-- Ubuntu 22.04 LTS
-- Ubuntu 24.04 LTS
-- Alpine Linux 3.25 (OpenRC)
+## 📚 Quick navigation
 
-Run the installer as root:
-
-```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/vps/deploy/vps/install.sh)"
-```
-
-The installer installs Docker/Compose, securely prompts for a Cloudflare API token, prints the active zones as a numbered list (for example, `1) kh-host.site`), and asks you to select a zone and enter a hostname such as `vpn.kh-host.site`. It creates or updates a DNS-only (grey-cloud) A record pointing to the VPS public IPv4 address, then downloads the deployment and starts all application services with Docker Compose.
-
-Before running it, allow inbound **TCP 80 and TCP 443** in both your VPS provider firewall and Ubuntu firewall. The first Rust image build can use substantial RAM; **512 MiB VPS plans may run out of memory during compilation**. A 1 GiB or larger VPS is recommended, or build the image elsewhere / configure temporary swap before installation.
-
-Use a Cloudflare API token with **Zone:Read**, **DNS:Read**, and **DNS:Edit** permissions. The token is used for DNS setup only and is not saved. Allow inbound TCP ports 80 and 443 in your VPS firewall.
-
-After installation, open the admin URL printed by the installer. Enter the one-time setup token shown in the terminal, then create your administrator password (at least 12 characters). The panel lets you create, enable, disable, and delete VLESS accounts and copy VLESS share links.
-
-For DNS-only operation, Caddy obtains a publicly trusted Let's Encrypt certificate. Cloudflare Origin CA certificates are not trusted by ordinary VPN clients connecting directly to a DNS-only VPS.
-
-**Current VPS panel scope:** account management and persistent SQLite storage are implemented in the VPS service. Live-session counts, per-account simultaneous connection limits, HWID registration, device bans, and bandwidth accounting from the Worker dashboard are not yet implemented on VPS.
-
-See the [VPS deployment guide](deploy/vps/README.md) for architecture, service operations, security notes, and troubleshooting.
+- [☁️ Install on Cloudflare Containers](#️-cloudflare-containers-deployment)
+- [🖥️ Install on a Linux VPS](#️-linux-vps-quick-start)
+- [🔑 VLESS client setup](#-vless-client-setup)
+- [🛠️ Cloudflare build and deploy](#-build-and-deploy)
+- [📖 Full VPS guide](deploy/vps/README.md)
 
 ---
 
-# Cloudflare Containers deployment
+## 🖥️ Linux VPS quick start
+
+**Supported distributions:** Ubuntu, Debian, AlmaLinux, Rocky Linux, CentOS Stream, Fedora, Oracle Linux, Alpine, Arch Linux, and openSUSE. The installer does not enforce fixed version-number allowlists; the selected release must still have working repositories and Docker/Compose support. See the [full OS compatibility notes](deploy/vps/README.md#-supported-linux-distributions).
+
+### Before you install
+
+- A Linux VPS with a public IPv4 address (1 vCPU / 1 GiB RAM or more recommended).
+- A domain managed in Cloudflare.
+- Root access and outbound HTTPS.
+- Inbound **TCP 80 and TCP 443** allowed in both provider and host firewalls.
+- A Cloudflare API token with **Zone:Read**, **DNS:Read**, and **DNS:Edit** for the intended zone.
+
+### 🚀 Install
+
+Run this command as `root` on the VPS:
+
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/multi-os-vps-installer/deploy/vps/install.sh)"
+```
+
+The installer detects your Linux distribution, installs Docker and Compose, asks you to select a Cloudflare zone and hostname, creates a **DNS-only (grey-cloud)** A record, then builds and starts the VPS services.
+
+### ✅ Finish setup
+
+1. Open the admin URL printed by the installer.
+2. Copy the one-time setup token from the terminal and enter it.
+3. Create an administrator password (at least 12 characters).
+4. Create a VPN account and copy its VLESS link or QR code.
+5. Import the link into a VLESS-compatible client.
+
+> ⚠️ The first Rust image build can use substantial RAM. A 512 MiB VPS may run out of memory while compiling; 1 GiB or more is recommended. The setup token is sensitive—do not share it.
+
+**VPS client connection:** the admin panel generates the connection link. The profile uses VLESS + WebSocket + TLS on TCP 443 with path `/ws`. For architecture, management, backups, operations, and troubleshooting, read the [VPS deployment guide](deploy/vps/README.md).
+
+---
+
+## ☁️ Cloudflare Containers deployment
+
+This option runs the Rust VLESS engine in a Cloudflare Durable Object Container. You deploy the Worker from your development computer using Wrangler.
+
+### Before you install
+
+- Node.js and npm.
+- Docker Desktop (or a compatible local Docker Engine).
+- A Cloudflare account with Workers and Containers enabled.
+- Wrangler authenticated to the Cloudflare account that owns the Worker.
+- A Cloudflare custom domain for the VPN hostname.
+
+### 🚀 Build and deploy
+
+Run from the repository root in PowerShell, Windows Terminal, macOS Terminal, or Linux shell:
+
+```sh
+npm ci
+npm run cf-typegen
+npm run check
+npm test
+npm run deploy
+```
+
+Then configure the required dashboard password secret:
+
+```sh
+npx wrangler secret put PNCAM_ADMIN_PASSWORD
+```
+
+Set the Worker variables and custom domain in **Cloudflare Dashboard → Workers & Pages → your Worker → Settings**. Open `https://YOUR-DOMAIN/admin`, sign in using the configured dashboard password, create a VPN account, and copy its VLESS link.
+
+> **Deployment distinction:** `npm run deploy` updates the Cloudflare Worker/Container code. It does not update or restart a separately installed Linux VPS. VPS changes are managed with Docker Compose on the VPS.
+
+---
+
+## 🔑 VLESS client setup
+
+Use the VLESS link or QR code generated by the matching PN-CAM admin panel whenever possible. If entering a profile manually, use:
+
+| Setting | Cloudflare | Linux VPS |
+|---|---|---|
+| Protocol | VLESS | VLESS |
+| Address | Your Cloudflare Worker custom domain | The address in the VPS-generated share link |
+| Port | `443` | `443` |
+| UUID | Account UUID from Cloudflare panel | Account UUID from VPS panel |
+| Encryption | `none` | `none` |
+| Transport | WebSocket | WebSocket |
+| WebSocket path | `/ws` | `/ws` |
+| TLS | Enabled | Enabled |
+| SNI / Host | Your Cloudflare custom domain | Hostname selected during VPS setup |
+
+Use a VLESS-compatible client that supports WebSocket and TLS. Do not reuse an account UUID between deployments unless you intentionally created the same account on both systems.
+
+---
+
+# ☁️ Cloudflare Containers deployment
 
 This project can also run the Rust Trojan-RS VLESS engine in a Cloudflare Durable Object Container.
 
-## Runtime
+## ⚙️ Runtime
 
 - Rust-only VPN runtime; no Go or Xray process is installed in the container.
 - Multi-stage Docker build with a minimal Alpine runtime.
@@ -51,7 +132,7 @@ This project can also run the Rust Trojan-RS VLESS engine in a Cloudflare Durabl
 - Container CPU, memory, and disk are configured at runtime from optional Worker variables: `PNCAM_CONTAINER_VCPU`, `PNCAM_CONTAINER_MEMORY_MIB`, and `PNCAM_CONTAINER_DISK_MB`. Defaults preserve the current allocation: 1 vCPU, 1000 MiB RAM, and 4000 MB disk. Supported ranges are 0.0625–4 vCPU, 256–12288 MiB memory, and 2000–20000 MB disk.
 - The Durable Object is created with Cloudflare’s `apac-se` location hint for Southeast Asia. This is best-effort; Cloudflare selects the nearest eligible location and does not relocate an already-created Durable Object.
 
-## Public WebSocket endpoint
+## 🔌 Public WebSocket endpoint
 
 `wss://<worker-host>/ws`
 
@@ -71,7 +152,7 @@ Create a VPN account at `/admin` and use its generated UUID in the client profil
 npx wrangler secret put PNCAM_ADMIN_PASSWORD
 ```
 
-### Container resource variables
+### 📦 Container resource variables
 
 Set these as **Worker Variables** in Cloudflare Dashboard → Workers & Pages → your Worker → Settings → Variables and Secrets. They are non-secret numeric settings:
 
@@ -83,7 +164,7 @@ Set these as **Worker Variables** in Cloudflare Dashboard → Workers & Pages �
 
 For example, set `PNCAM_CONTAINER_VCPU=0.5`, `PNCAM_CONTAINER_MEMORY_MIB=2048`, and `PNCAM_CONTAINER_DISK_MB=6000`. Invalid values are rejected instead of silently being changed. New resource values take effect the next time the Durable Object starts its Container; changing Worker variables does not resize an already-running Container. Cloudflare Containers do not expose GPU allocation, so there is no GPU variable.
 
-### Rust server tuning variables
+### 🧰 Rust server tuning variables
 
 | Worker variable | Rust `[server]` setting | Default |
 |---|---|---:|
@@ -96,13 +177,13 @@ All four values must be integers. Limits accept `1–65535`; shutdown timeout ac
 
 The Worker fingerprints the UUID allow-list and all resource/server settings. After changing Worker Variables and deploying, the next VPN connection detects a changed configuration, stops the old container, and starts it with the new settings. Existing sessions are interrupted during that restart; running containers cannot be resized live.
 
-## Xray-compatible client template
+## 🧩 Xray-compatible client template
 
 `config.template.json` contains the VLESS-over-WebSocket client profile and local SOCKS inbound. Replace the hostname and UUID placeholders before using it.
 
 This JSON is a client configuration template only. The container runtime uses `container_src/trojan-rs.toml.template`; it does not run Xray.
 
-## Build and deploy
+## 🛠️ Build and deploy
 
 Requirements: Docker Desktop, Node.js/npm, Wrangler authenticated to the correct Cloudflare account, and Cloudflare Containers enabled.
 
@@ -114,7 +195,7 @@ npm test
 npm run deploy
 ```
 
-## Verify
+## ✅ Verify
 
 ```powershell
 curl.exe -i https://<worker-host>/
@@ -123,18 +204,18 @@ curl.exe -i https://<worker-host>/health
 
 A browser GET to `/ws` is not a VLESS test. Verify with an Xray-compatible client using a valid VLESS UUID profile, then test TCP and UDP traffic. The Worker `/health` endpoint is not a VPN data-plane test.
 
-## Performance testing
+## 📊 Performance testing
 
 Measure cold and warm connection times separately. For each run, record client connection duration, time to first byte, download/upload throughput, ping, jitter, packet loss, container CPU, and memory. Compare results using the same client, destination, network, and instance size.
 
-## Security
+## 🔒 Security
 
 - Keep `PNCAM_ADMIN_PASSWORD` in Worker secrets; never commit it.
 - Use one dashboard-generated UUID per client/account and delete or disable it if exposed.
 - Do not expose container listener ports directly.
 - Keep the Trojan-RS upstream commit pinned and retain its license.
 
-## PN-CAM account dashboard
+## 👤 PN-CAM account dashboard
 
 The PN-CAM dashboard is available at `/admin`. Configure the Worker secret before using it:
 
@@ -147,7 +228,7 @@ The dashboard administrator login and account creation use only `PNCAM_ADMIN_PAS
 - **Connection limit** (default 1, range 1–100): simultaneous WebSocket sessions. A slot is released when the session closes.
 - **Registered HWID limit** (default 0, range 0–1000): persistent device fingerprints. **0 means unlimited.** This is separate from the connection limit.
 
-### Production VLESS WebSocket + TLS client template
+### 🔑 Production VLESS WebSocket + TLS client template
 
 Use the Cloudflare custom domain that you control for the address, TLS SNI, and WebSocket Host. Do not substitute an unrelated third-party domain.
 
@@ -171,7 +252,7 @@ vless://YOUR-UUID@container.kh-host.site:443?encryption=none&security=tls&sni=co
 
 The client must connect to the custom domain covered by your Cloudflare TLS certificate. The address, SNI, and Host above intentionally match. Optional HWID metadata headers are client-specific; use them only in clients that support custom WebSocket handshake headers.
 
-### Client-independent device metadata protocol
+### 📱 Client-independent device metadata protocol
 
 The Worker accepts these optional WebSocket handshake headers from any VLESS-over-WebSocket client that supports custom headers:
 
