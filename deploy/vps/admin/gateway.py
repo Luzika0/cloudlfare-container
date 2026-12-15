@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Lightweight VLESS WebSocket admission gateway with SQLite session/HWID tracking."""
-import asyncio, datetime, hashlib, os, sqlite3, time, uuid
+"""VLESS WebSocket admission gateway with SQLite account, IP, quota and HWID enforcement."""
+import asyncio, datetime, hashlib, ipaddress, os, sqlite3, time, uuid
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
 DB = os.path.join(os.environ.get("DATA_DIR", "/data"), "pncam.sqlite3")
 UPSTREAM = os.environ.get("VPN_WS_UPSTREAM", "ws://vpn:8080/ws")
 sessions = {}
+pending_traffic = {}
 
 def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")
@@ -30,38 +31,71 @@ def meta(headers, key, fallback, limit=80):
     value = headers.get(key, "").strip()
     return "".join(c for c in value if c >= " " and c != "\x7f")[:limit] or fallback
 
-def admit(client_uuid, fp, headers, session_id):
+def resolve_client_ip(headers, remote_address):
+    # Caddy overwrites X-Real-IP with the actual TCP peer address.
+    raw = headers.get("X-Real-IP", "").strip()
+    if not raw and remote_address:
+        raw = str(remote_address[0])
+    try:
+        return str(ipaddress.ip_address(raw.strip("[]")))
+    except ValueError:
+        return ""
+
+def admit(client_uuid, fp, headers, session_id, client_ip):
     con = db()
     try:
         con.execute("BEGIN IMMEDIATE")
-        account = con.execute("SELECT enabled,device_limit,hwid_limit FROM accounts WHERE uuid=?", (client_uuid,)).fetchone()
+        account = con.execute("""SELECT enabled,device_limit,hwid_limit,validity_days,first_used_at,
+            expires_at,client_ip_limit,bandwidth_limit_bytes,used_bytes FROM accounts WHERE uuid=?""",
+            (client_uuid,)).fetchone()
         if not account or not account["enabled"]:
-            return False, "Account disabled or not found", ""
+            return False, "Account disabled or not found", "", None
+        now_dt = datetime.datetime.now(datetime.timezone.utc)
+        now = now_dt.isoformat(timespec="microseconds")
+        expires_at = account["expires_at"]
+        if expires_at:
+            try:
+                if datetime.datetime.fromisoformat(expires_at) <= now_dt:
+                    return False, "Account expired", "", None
+            except ValueError:
+                return False, "Account expiry is invalid", "", None
         active = con.execute("SELECT COUNT(*) FROM active_sessions WHERE uuid=?", (client_uuid,)).fetchone()[0]
         if active >= account["device_limit"]:
-            return False, "Simultaneous connection limit reached", ""
+            return False, "Simultaneous connection limit reached", "", None
+        ip_limit = account["client_ip_limit"] or 0
+        active_ips = {r[0] for r in con.execute(
+            "SELECT DISTINCT client_ip FROM active_sessions WHERE uuid=? AND client_ip<>''", (client_uuid,))}
+        if ip_limit > 0 and client_ip not in active_ips and len(active_ips) >= ip_limit:
+            return False, "Client IP limit reached; retry after another IP disconnects", "", None
+        used = account["used_bytes"] or 0
+        pending = pending_traffic.get(client_uuid, 0)
+        quota = account["bandwidth_limit_bytes"] or 0
+        if quota > 0 and used + pending >= quota:
+            return False, "Bandwidth quota reached", "", None
         if fp:
             if con.execute("SELECT 1 FROM device_bans WHERE uuid=? AND fingerprint=?", (client_uuid, fp)).fetchone():
-                return False, "Device is banned", ""
+                return False, "Device is banned", "", None
             known = con.execute("SELECT 1 FROM devices WHERE uuid=? AND fingerprint=?", (client_uuid, fp)).fetchone()
             count = con.execute("SELECT COUNT(*) FROM devices WHERE uuid=?", (client_uuid,)).fetchone()[0]
             if not known and account["hwid_limit"] > 0 and count >= account["hwid_limit"]:
-                return False, "Registered HWID limit reached", ""
-            now = utc_now()
+                return False, "Registered HWID limit reached", "", None
             con.execute("""INSERT INTO devices(uuid,fingerprint,model,os,client,first_seen,last_seen,last_ip)
                 VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(uuid,fingerprint) DO UPDATE SET
                 model=excluded.model,os=excluded.os,client=excluded.client,last_seen=excluded.last_seen,last_ip=excluded.last_ip""",
                 (client_uuid, fp, meta(headers,"X-Device-Model",meta(headers,"X-Device-Name","Unknown device")),
                  meta(headers,"X-Device-OS",meta(headers,"X-OS","Unknown OS")),
-                 (meta(headers,"X-Client-Name","",60) + (("/"+meta(headers,"X-Client-Version","",40)) if headers.get("X-Client-Version") else "")) or meta(headers,"User-Agent","Unknown client",120),
-                 now, now, headers.get("X-Forwarded-For","")[:80]))
+                 (meta(headers,"X-Client-Name","",60) + (("/"+meta(headers,"X-Client-Version","",40)) if headers.get("X-Client-Version") else ""))
+                 or meta(headers,"User-Agent","Unknown client",120), now, now, client_ip))
             count = con.execute("SELECT COUNT(*) FROM devices WHERE uuid=?", (client_uuid,)).fetchone()[0]
             con.execute("UPDATE accounts SET peak_devices=MAX(peak_devices,?) WHERE uuid=?", (count,client_uuid))
-        now = utc_now()
-        con.execute("INSERT INTO active_sessions(session_id,uuid,fingerprint,connected_at) VALUES(?,?,?,?)",
-                    (session_id,client_uuid,fp,now))
+        if not account["first_used_at"]:
+            days = account["validity_days"] or 0
+            expires_at = (now_dt + datetime.timedelta(days=days)).isoformat(timespec="microseconds") if days > 0 else None
+            con.execute("UPDATE accounts SET first_used_at=?,expires_at=? WHERE uuid=?", (now,expires_at,client_uuid))
+        con.execute("INSERT INTO active_sessions(session_id,uuid,fingerprint,connected_at,client_ip) VALUES(?,?,?,?,?)",
+                    (session_id,client_uuid,fp,now,client_ip))
         con.commit()
-        return True, "", now
+        return True, "", now, {"used_bytes":used,"bandwidth_limit_bytes":quota,"expires_at":expires_at}
     except Exception:
         con.rollback()
         raise
@@ -76,12 +110,37 @@ def disconnected(session_id):
     finally:
         con.close()
 
+def flush_traffic(client_uuid):
+    amount = pending_traffic.get(client_uuid, 0)
+    if amount <= 0:
+        return
+    con = db()
+    try:
+        con.execute("UPDATE accounts SET used_bytes=used_bytes+? WHERE uuid=?", (amount,client_uuid))
+        con.commit()
+        pending_traffic[client_uuid] = max(0, pending_traffic.get(client_uuid, 0) - amount)
+        for session in sessions.values():
+            if session["uuid"] == client_uuid:
+                session["used_bytes"] += amount
+    finally:
+        con.close()
+
 async def monitor_disconnects():
     while True:
         await asyncio.sleep(0.5)
         con = db()
         try:
             requests = con.execute("SELECT id,uuid,fingerprint,created_at FROM disconnect_requests").fetchall()
+            expired = {r["uuid"] for r in con.execute(
+                "SELECT uuid FROM accounts WHERE expires_at IS NOT NULL AND expires_at<=?", (utc_now(),))}
+            for session in list(sessions.values()):
+                if session["uuid"] in expired:
+                    for socket in (session["client"], session["upstream"]):
+                        try: await socket.close(code=4003, reason="Account expired")
+                        except Exception: pass
+            for client_uuid, amount in list(pending_traffic.items()):
+                if amount >= 262144:
+                    flush_traffic(client_uuid)
             for request in requests:
                 try:
                     created = datetime.datetime.fromisoformat(request["created_at"]).timestamp()
@@ -89,13 +148,12 @@ async def monitor_disconnects():
                     created = 0
                 if time.time() - created < 1.5:
                     continue
-                for session_uuid, session_fp, connected_at, client, upstream in list(sessions.values()):
-                    if (session_uuid == request["uuid"] and request["created_at"] >= connected_at
-                        and (not request["fingerprint"] or request["fingerprint"] == session_fp)):
-                        try: await client.close(code=4002, reason="Disconnected by administrator")
-                        except Exception: pass
-                        try: await upstream.close(code=4002, reason="Disconnected by administrator")
-                        except Exception: pass
+                for session in list(sessions.values()):
+                    if (session["uuid"] == request["uuid"] and request["created_at"] >= session["connected_at"]
+                        and (not request["fingerprint"] or request["fingerprint"] == session["fingerprint"])):
+                        for socket in (session["client"], session["upstream"]):
+                            try: await socket.close(code=4002, reason="Disconnected by administrator")
+                            except Exception: pass
                 con.execute("DELETE FROM disconnect_requests WHERE id=?", (request["id"],))
             con.execute("DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')")
             con.commit()
@@ -103,8 +161,7 @@ async def monitor_disconnects():
             con.close()
 
 async def relay(client):
-    request = client.request
-    headers = request.headers
+    headers = client.request.headers
     first = await client.recv()
     if not isinstance(first, bytes):
         await client.close(code=1008, reason="Binary VLESS data required")
@@ -122,25 +179,62 @@ async def relay(client):
         return
     client_uuid = str(uuid.UUID(bytes=first[1:17]))
     fp = fingerprint(headers)
+    client_ip = resolve_client_ip(headers, getattr(client, "remote_address", None))
     session_id = str(uuid.uuid4())
-    admitted, reason, connected_at = admit(client_uuid, fp, headers, session_id)
+    admitted, reason, connected_at, quota = admit(client_uuid, fp, headers, session_id, client_ip)
     if not admitted:
         await client.close(code=1013, reason=reason)
         return
     upstream = None
+    session = None
     try:
-        upstream = await connect(UPSTREAM, additional_headers={"Host":"container"}, open_timeout=10, max_size=1048576, compression=None, write_limit=65536, ping_interval=8, ping_timeout=8)
-        sessions[session_id] = (client_uuid, fp, connected_at, client, upstream)
+        upstream = await connect(UPSTREAM, additional_headers={"Host":"container"}, open_timeout=10,
+            max_size=1048576, compression=None, write_limit=65536, ping_interval=8, ping_timeout=8)
+        session = {"uuid":client_uuid,"fingerprint":fp,"connected_at":connected_at,"client":client,"upstream":upstream,
+                   "used_bytes":quota["used_bytes"],"bandwidth_limit_bytes":quota["bandwidth_limit_bytes"],
+                   "expires_at":quota["expires_at"]}
+        sessions[session_id] = session
+
+        async def account_message(message):
+            if session["expires_at"]:
+                try:
+                    if datetime.datetime.fromisoformat(session["expires_at"]) <= datetime.datetime.now(datetime.timezone.utc):
+                        return False
+                except ValueError:
+                    return False
+            size = len(message.encode()) if isinstance(message,str) else len(message)
+            if size <= 0:
+                return True
+            total = pending_traffic.get(client_uuid, 0) + size
+            pending_traffic[client_uuid] = total
+            limit = session["bandwidth_limit_bytes"]
+            if limit > 0 and session["used_bytes"] + total >= limit:
+                flush_traffic(client_uuid)
+                return False
+            if total >= 262144:
+                flush_traffic(client_uuid)
+            return True
+
+        if not await account_message(first):
+            await client.close(code=4004, reason="Bandwidth quota reached or account expired")
+            return
         await upstream.send(first)
+
         async def forward(source, target):
             async for message in source:
+                if not await account_message(message):
+                    for socket in (client, upstream):
+                        try: await socket.close(code=4004, reason="Bandwidth quota reached or account expired")
+                        except Exception: pass
+                    return
                 await target.send(message)
+
         tasks = [asyncio.create_task(forward(client, upstream)),
                  asyncio.create_task(forward(upstream, client))]
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in pending:
+        done, pending_tasks = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in pending_tasks:
             task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
+        await asyncio.gather(*pending_tasks, return_exceptions=True)
     except Exception:
         try:
             await client.close(code=1011, reason="VPN upstream unavailable")
@@ -149,6 +243,7 @@ async def relay(client):
     finally:
         sessions.pop(session_id, None)
         disconnected(session_id)
+        flush_traffic(client_uuid)
         if upstream is not None:
             try: await upstream.close()
             except Exception: pass
@@ -166,7 +261,8 @@ async def main():
         con.close()
     monitor = asyncio.create_task(monitor_disconnects())
     try:
-        async with serve(relay, "0.0.0.0", 8082, max_size=1048576, compression=None, write_limit=65536, ping_interval=8, ping_timeout=8):
+        async with serve(relay, "0.0.0.0", 8082, max_size=1048576, compression=None,
+                         write_limit=65536, ping_interval=8, ping_timeout=8):
             await asyncio.Future()
     finally:
         monitor.cancel()
