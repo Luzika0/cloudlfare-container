@@ -324,6 +324,8 @@ class Handler(BaseHTTPRequestHandler):
                 send_json(self,400,{"error":"Client IP limit must be an integer from 0 to 65535 (0 = unlimited)"}); return
             if "restartValidity" in body and not isinstance(body["restartValidity"],bool):
                 send_json(self,400,{"error":"restartValidity must be boolean"}); return
+            if "resetClientIps" in body and not isinstance(body["resetClientIps"],bool):
+                send_json(self,400,{"error":"resetClientIps must be boolean"}); return
             if "enabled" in body: con.execute("UPDATE accounts SET enabled=? WHERE uuid=?",(int(body["enabled"]),uuid))
             if "name" in body: con.execute("UPDATE accounts SET name=? WHERE uuid=?",(body["name"].strip(),uuid))
             if "deviceLimit" in body: con.execute("UPDATE accounts SET device_limit=? WHERE uuid=?",(body["deviceLimit"],uuid))
@@ -343,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
                     (int(round(body["bandwidthLimitGb"]*1000000000)),uuid))
             if "clientIpLimit" in body:
                 con.execute("UPDATE accounts SET client_ip_limit=? WHERE uuid=?",(body["clientIpLimit"],uuid))
-            if body.get("enabled") is False:
+            if body.get("enabled") is False or body.get("resetClientIps") is True:
                 import datetime
                 con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
                     (uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")))
