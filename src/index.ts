@@ -425,7 +425,7 @@ export class MyContainer extends DurableObject<Bindings> {
     const accounts = stored ?? {};
     let migrated = false;
     for (const account of Object.values(accounts)) {
-      if (!Number.isInteger(account.deviceLimit) || account.deviceLimit < 1) {
+      if (!Number.isInteger(account.deviceLimit) || account.deviceLimit < 1 || account.deviceLimit > 100) {
         account.deviceLimit = 1;
         migrated = true;
       }
@@ -543,8 +543,8 @@ export class MyContainer extends DurableObject<Bindings> {
       const validityDays = body.validityDays ?? 0;
       const bandwidthLimitGb = body.bandwidthLimitGb ?? 0;
       const clientIpLimit = body.clientIpLimit ?? 0;
-      if (!UUID_RE.test(uuid) || !Number.isInteger(deviceLimit) || deviceLimit < 1 || deviceLimit > 65535) {
-        return json({ error: "Provide a valid UUID and simultaneous connection limit from 1 to 65535" }, 400);
+      if (!UUID_RE.test(uuid) || !Number.isInteger(deviceLimit) || deviceLimit < 1 || deviceLimit > 100) {
+        return json({ error: "Provide a valid UUID and simultaneous connection limit from 1 to 100" }, 400);
       }
       if (!Number.isInteger(validityDays) || validityDays < 0 || validityDays > 36500) {
         return json({ error: "Validity days must be between 0 and 36500 (0 = unlimited)" }, 400);
@@ -573,8 +573,8 @@ export class MyContainer extends DurableObject<Bindings> {
       if (request.method === "PATCH") {
         const body = (await request.json().catch(() => ({}))) as { deviceLimit?: number; name?: string; enabled?: boolean; validityDays?: number; bandwidthLimitGb?: number; clientIpLimit?: number; resetClientIps?: boolean };
         if (body.deviceLimit !== undefined) {
-          if (!Number.isInteger(body.deviceLimit) || body.deviceLimit < 1 || body.deviceLimit > 65535) {
-            return json({ error: "Simultaneous connection limit must be an integer from 1 to 65535" }, 400);
+          if (!Number.isInteger(body.deviceLimit) || body.deviceLimit < 1 || body.deviceLimit > 100) {
+            return json({ error: "Simultaneous connection limit must be an integer from 1 to 100" }, 400);
           }
           account.deviceLimit = body.deviceLimit;
         }
