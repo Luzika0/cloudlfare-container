@@ -4,9 +4,24 @@ This is a standalone VPS deployment of the Rust VLESS-over-WebSocket engine. It 
 
 ## Supported host operating systems
 
-- Ubuntu 22.04 LTS
-- Ubuntu 24.04 LTS
-- Alpine Linux 3.25 (OpenRC)
+The installer detects the Linux distribution from `/etc/os-release` and installs Docker Engine plus Docker Compose using the matching package manager/service manager.
+
+| Operating system | Supported versions |
+|---|---|
+| Ubuntu | 22.04 / 24.04 LTS |
+| Debian | 11 / 12 / 13 |
+| AlmaLinux | 8 / 9 / 10 |
+| Rocky Linux | 8 / 9 / 10 |
+| CentOS Stream | Supported releases with DNF |
+| Fedora | Supported releases with DNF |
+| Oracle Linux | 8 / 9 / 10 |
+| Alpine Linux | Current supported repositories (OpenRC) |
+| Arch Linux | Rolling |
+| openSUSE | Leap / Tumbleweed |
+
+Ubuntu and Debian use APT, RHEL-family systems and Fedora use DNF/YUM with Docker's installation repository, Alpine uses APK/OpenRC, Arch uses Pacman/systemd, and openSUSE uses Zypper/systemd. The installer requires root privileges, Python 3, outbound HTTPS access, and a working init system supported by the distribution. Unsupported derivatives are rejected rather than guessed.
+
+**Windows and macOS are not native installer targets.** Run the installer inside a supported Linux VPS or Linux virtual machine.
 
 The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container.
 
@@ -42,12 +57,12 @@ Before installation, allow inbound **TCP 80 and TCP 443** in the VPS provider fi
 Run as root:
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/vps/deploy/vps/install.sh)"
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/multi-os-vps-installer/deploy/vps/install.sh)"
 ```
 
 The interactive installer:
 
-1. Detects Ubuntu 22.04/24.04 or Alpine 3.25 and installs Docker/Compose using the host's package manager.
+1. Detects one of the supported Linux distributions listed above and installs Docker/Compose using its package manager and service manager.
 2. Requests your Cloudflare API token without echoing it. Use a token scoped to the intended zone with Zone → Zone → Read, Zone → DNS → Read, and Zone → DNS → Edit. The token is used for setup and is not written to disk.
 3. Prints active zones as a numbered list, for example `1) kh-host.site`. Enter the number for your zone.
 4. Prompts for a hostname, for example `vpn.kh-host.site`, or `@` to use the zone apex.
