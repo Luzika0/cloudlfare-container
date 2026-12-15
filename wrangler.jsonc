@@ -10,7 +10,10 @@
 	"compatibility_flags": [
 		"nodejs_compat"
 	],
-	"assets": { "directory": "./public/", "binding": "ASSETS" },
+	"assets": {
+		"directory": "./public/",
+		"binding": "ASSETS"
+	},
 	"observability": {
 		"enabled": true
 	},
@@ -39,6 +42,15 @@
 			"type": "durable-object",
 			"storage": "sqlite"
 		}
+	},
+	"vars": {
+		"PNCAM_CONTAINER_DISK_MB": "2000",
+		"PNCAM_CONTAINER_MEMORY_MIB": "256",
+		"PNCAM_CONTAINER_VCPU": "0.0625",
+		"PNCAM_SERVER_MAX_CONNECTIONS": "1024",
+		"PNCAM_SERVER_MAX_CONNECTIONS_PER_IP": "1024",
+		"PNCAM_SERVER_MAX_TLS_HANDSHAKES": "6\n",
+		"PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS": "10"
 	}
 	/**
 	 * Smart Placement

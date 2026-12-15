@@ -1,15 +1,15 @@
 # Copy this file to .dev.vars and set a strong, private dashboard password.
 PNCAM_ADMIN_PASSWORD=replace-with-a-long-random-password
 # Optional Cloudflare Container resources (also set these as Worker variables in Cloudflare).
-# CPU in vCPU: 0.0625 to 4. Default: 1.
-PNCAM_CONTAINER_VCPU=1
-# Memory in MiB: 256 to 12288. Default: 1000.
-PNCAM_CONTAINER_MEMORY_MIB=1000
-# Disk in MB: 2000 to 20000. Default: 4000.
-PNCAM_CONTAINER_DISK_MB=4000
+# CPU in vCPU: 0.0625 to 4. Default: 0.0625.
+PNCAM_CONTAINER_VCPU=0.0625
+# Memory in MiB: 256 to 12288. Default: 256.
+PNCAM_CONTAINER_MEMORY_MIB=256
+# Disk in MB: 2000 to 20000. Default: 2000.
+PNCAM_CONTAINER_DISK_MB=2000
 
 # Optional Rust server limits (Cloudflare Worker Variables).
-PNCAM_SERVER_MAX_CONNECTIONS=512
-PNCAM_SERVER_MAX_TLS_HANDSHAKES=32
-PNCAM_SERVER_MAX_CONNECTIONS_PER_IP=48
-PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=25
+PNCAM_SERVER_MAX_CONNECTIONS=1024
+PNCAM_SERVER_MAX_TLS_HANDSHAKES=4
+PNCAM_SERVER_MAX_CONNECTIONS_PER_IP=1024
+PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=8
