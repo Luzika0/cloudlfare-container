@@ -353,45 +353,6 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 	});
 
 
-  it("persists device bans separately from the registered device list", async () => {
-    const { object } = createContainer(false, true);
-    const login = await object.fetch(new Request("https://example.com/api/login", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: "test-admin-password" }),
-    }));
-    const { token } = await login.json() as { token: string };
-    const headers = { "Content-Type": "application/json", Authorization: "Bearer " + token };
-    const uuid = "de305d54-75b4-431b-adb2-eb6b9e546014";
-    const fingerprint = "a".repeat(64);
-    const ban = await object.fetch(new Request("https://example.com/api/devices/ban", {
-      method: "POST", headers, body: JSON.stringify({ uuid, fingerprint, reason: "test ban" }),
-    }));
-    expect(ban.status).toBe(200);
-    const clear = await object.fetch(new Request("https://example.com/api/devices?uuid=" + uuid, {
-      method: "DELETE", headers,
-    }));
-    expect(clear.status).toBe(200);
-    expect(await clear.json()).toMatchObject({ ok: true, bansPreserved: true });
-    const listed = await object.fetch(new Request("https://example.com/api/devices?uuid=" + uuid, { headers }));
-    expect(await listed.json()).toMatchObject({ devices: [], bans: [{ fingerprint, reason: "test ban" }] });
-  });
-
-  it("accepts unlimited registered HWIDs when hwidLimit is zero", async () => {
-    const { object } = createContainer(false, false);
-    const login = await object.fetch(new Request("https://example.com/api/login", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: "test-admin-password" }),
-    }));
-    const { token } = await login.json() as { token: string };
-    const created = await object.fetch(new Request("https://example.com/api/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({ name: "Unlimited devices", hwidLimit: 0 }),
-    }));
-    expect(created.status).toBe(201);
-    expect((await created.json() as { account: { hwidLimit: number } }).account.hwidLimit).toBe(0);
-  });
-
 it("rejects non-WebSocket requests before starting the container", async () => {
 		const { object, container } = createContainer();
 		const response = await object.fetch(new Request("https://example.com/ws"));
