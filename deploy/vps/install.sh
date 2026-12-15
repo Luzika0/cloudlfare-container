@@ -200,6 +200,8 @@ prepare_warp_profile() {
       say "Reusing the existing wgcf account; no new device registration is needed."
     fi
     (cd "$WGCF_DIR" && ./wgcf generate) || fail "wgcf could not generate the WireGuard profile."
+    [ ! -f "$WGCF_ACCOUNT" ] || chmod 600 "$WGCF_ACCOUNT"
+    [ ! -f "$WGCF_PROFILE" ] || chmod 600 "$WGCF_PROFILE"
     PROFILE_SOURCE=$WGCF_PROFILE
   fi
   [ -r "$PROFILE_SOURCE" ] || fail "No readable WARP WireGuard profile was created or supplied."
