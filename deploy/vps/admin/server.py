@@ -47,7 +47,8 @@ with db() as con:
         PRIMARY KEY(uuid,fingerprint)
       );
       CREATE TABLE IF NOT EXISTS active_sessions(
-        session_id TEXT PRIMARY KEY, uuid TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', connected_at TEXT NOT NULL
+        session_id TEXT PRIMARY KEY, uuid TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', connected_at TEXT NOT NULL,
+        client_ip TEXT NOT NULL DEFAULT ''
       );
       CREATE TABLE IF NOT EXISTS disconnect_requests(
         id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
@@ -59,9 +60,18 @@ with db() as con:
         ("device_limit", "INTEGER NOT NULL DEFAULT 1"),
         ("hwid_limit", "INTEGER NOT NULL DEFAULT 0"),
         ("peak_devices", "INTEGER NOT NULL DEFAULT 0"),
+        ("validity_days", "INTEGER NOT NULL DEFAULT 0"),
+        ("first_used_at", "TEXT"),
+        ("expires_at", "TEXT"),
+        ("bandwidth_limit_bytes", "INTEGER NOT NULL DEFAULT 0"),
+        ("used_bytes", "INTEGER NOT NULL DEFAULT 0"),
+        ("client_ip_limit", "INTEGER NOT NULL DEFAULT 0"),
     ):
         if column not in account_columns:
             con.execute("ALTER TABLE accounts ADD COLUMN %s %s" % (column, definition))
+    session_columns = {row[1] for row in con.execute("PRAGMA table_info(active_sessions)")}
+    if "client_ip" not in session_columns:
+        con.execute("ALTER TABLE active_sessions ADD COLUMN client_ip TEXT NOT NULL DEFAULT ''")
     bootstrap = os.environ.get("BOOTSTRAP_UUID", "").lower()
     if UUID_RE.fullmatch(bootstrap) and con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is None and con.execute("SELECT 1 FROM admin WHERE id=1").fetchone() is None:
         import datetime
