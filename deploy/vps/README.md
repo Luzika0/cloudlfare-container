@@ -1,8 +1,21 @@
-# PN-CAM VPS deployment
+# 🖥️ PN-CAM — Linux VPS deployment
+
+> **VPS only:** this guide installs the standalone Docker Compose deployment on a Linux VPS. For Cloudflare Workers + Containers, follow the [Cloudflare deployment guide](../../README.md#-cloudflare-containers-deployment).
+
+## 📚 Quick navigation
+
+- [🚀 Quick installation](#-quick-installation)
+- [🐧 Supported Linux distributions](#-supported-linux-distributions)
+- [🌐 DNS, firewall, and TLS](#-dns-firewall-and-tls)
+- [👤 Admin panel and accounts](#-admin-panel-and-account-management)
+- [🔑 Client connection settings](#-vless-client-connection)
+- [🛠️ VPS operations](#️-vps-operations)
+- [📦 Resource defaults](#-resource-defaults)
+- [🔒 Security](#-security-notes)
 
 This is a standalone VPS deployment of the Rust VLESS-over-WebSocket engine. It does not use Cloudflare Workers, Durable Objects, or Cloudflare Containers.
 
-## Supported host operating systems
+## 🐧 Supported Linux distributions
 
 The installer detects the Linux distribution from `/etc/os-release` and installs Docker Engine plus Docker Compose using the matching package manager/service manager.
 
@@ -26,7 +39,7 @@ Ubuntu and Debian use APT, RHEL-family systems and Fedora use DNF/YUM with Docke
 
 The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container.
 
-## What Compose runs
+## 🧱 What Docker Compose runs
 
 | Service | Purpose |
 |---|---|
@@ -37,7 +50,7 @@ The installer installs Docker Engine and the Docker Compose plugin on the host. 
 
 Caddy routes `/admin` and `/api/*` to the admin service and `/ws` to the Rust VPN service. Port 8080 is not published publicly.
 
-## DNS and certificates
+## 🌐 DNS, firewall, and TLS
 
 The installer uses your Cloudflare API token to list active zones and create or update an A record pointing to the VPS public IPv4 address. It explicitly sets `proxied=false` (DNS-only / grey cloud).
 
@@ -53,15 +66,25 @@ Because this deployment is DNS-only, Caddy obtains a normal publicly trusted Let
 
 Before installation, allow inbound **TCP 80 and TCP 443** in the VPS provider firewall and host firewall. UDP 443 is optional for HTTP/3; the VLESS WebSocket connection uses TCP 443. The DNS record must resolve to this VPS.
 
-## One-command installation
+## 🚀 Quick installation
 
-Run as root:
+### Before you start
+
+- A supported Linux VPS with root access and a public IPv4 address.
+- A domain/zone managed by Cloudflare.
+- Inbound **TCP 80 and TCP 443** open at both your VPS provider and host firewall.
+- A Cloudflare API token scoped to the DNS zone with Zone Read, DNS Read, and DNS Edit permissions.
+- Recommended: at least 1 vCPU and 1 GiB RAM. The initial Rust image build may need more memory than the running VPN service.
+
+### 1. Run the installer as root
 
 ```sh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/multi-os-vps-installer/deploy/vps/install.sh)"
 ```
 
-The interactive installer:
+### 2. Follow the installer prompts
+
+The installer will:
 
 1. Detects one of the supported Linux distributions listed above and installs Docker/Compose using its package manager and service manager.
 2. Requests your Cloudflare API token without echoing it. Use a token scoped to the intended zone with Zone → Zone → Read, Zone → DNS → Read, and Zone → DNS → Edit. The token is used for setup and is not written to disk.
@@ -72,9 +95,11 @@ The interactive installer:
 7. Generates a bootstrap VPN UUID and a one-time admin setup token.
 8. Validates the Compose configuration, then builds and starts the stack using Docker Compose.
 
+### 3. Create your administrator account
+
 After the installer finishes, open the admin URL it prints. Enter the one-time setup token shown in the terminal and create an administrator password of at least 12 characters. Keep the token and password private. The admin password is stored as a salted PBKDF2 hash in SQLite.
 
-## Admin panel features
+## 👤 Admin panel and account management
 
 - Create accounts with generated or supplied VLESS UUIDs.
 - Set simultaneous connection limits, registered HWID limits, active client IP limits, validity days, and bandwidth quotas per account (0 = unlimited for the quota-style limits).
@@ -91,7 +116,9 @@ The VPS admin container runs a small WebSocket admission gateway in front of the
 
 **Client compatibility note:** standard VLESS clients do not all send device fingerprint headers. Simultaneous connection limits, client-IP limits, expiry, bandwidth accounting, and online-session counts work without those headers; HWID registration and HWID-limit enforcement require a client that sends one of the supported headers.
 
-## VLESS client settings
+## 🔑 VLESS client connection
+
+The easiest method is to copy the VLESS share link or scan the QR code from the VPS admin panel, then import it into your VLESS-compatible client. If configuring manually, use these values:
 
 | Setting | Value |
 |---|---|
@@ -112,7 +139,7 @@ The admin panel generates a share link using the fixed VPN address `104.18.36.89
 vless://UUID@104.18.36.89:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&host=vpn.example.com&path=%2Fws#PN-CAM-VPS
 ```
 
-## Operations
+## 🛠️ VPS operations
 
 Run these commands on the VPS:
 
@@ -134,7 +161,7 @@ docker compose down
 
 Persistent SQLite account data, the VLESS UUID list, and Caddy certificates are stored in named Docker volumes. **Do not run `docker compose down -v`** unless you intend to delete those volumes and all stored data.
 
-## Resource defaults
+## 📦 Resource defaults
 
 The current default profile targets a **1 vCPU / 1 GiB RAM VPS**. The VPN container receives the larger share of the available resources:
 
@@ -152,7 +179,7 @@ The VPN server defaults are:
 | `VPN_CPUS` | `1` | CPU limit for the VPN container |
 | `VPN_MEMORY_LIMIT` | `512m` | Memory limit for the VPN container |
 | `PNCAM_SERVER_MAX_CONNECTIONS` | `3200` | Maximum concurrent connections |
-| `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `3200` | Maximum concurrent TLS handshakes |
+| `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `2` | Maximum concurrent TLS handshakes |
 | `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `3200` | Maximum connections from one IP |
 | `PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS` | `10` | Graceful shutdown timeout in seconds |
 
@@ -160,7 +187,7 @@ These are configurable in `.env` at `/opt/pncam-vps/deploy/vps/.env`. Compose us
 
 Container CPU and memory values are **limits, not reservations**. The listed service limits are independent ceilings and do not mean the VPS has that much physical memory or CPU available. The operating system, Docker Engine, filesystem cache, and image builds need additional resources. The Rust image's first build can use substantial RAM; a 512 MiB VPS may run out of memory during compilation. A 1 GiB-or-larger VPS is recommended, and temporary swap or building the image on a larger machine can help on smaller VPS plans. Measure actual usage before changing limits.
 
-## Security notes
+## 🔒 Security notes
 
 - The VPN engine is not exposed directly to the public internet.
 - The Docker API proxy is attached only to the private Compose network and is not published to a host port. It is configured for container operations and POST requests so the admin service can restart the VPN container. Access to Docker's API is highly privileged; keep the admin service and VPS patched and use a strong admin password.
