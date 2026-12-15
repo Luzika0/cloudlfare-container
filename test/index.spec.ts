@@ -334,18 +334,24 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		const created = await object.fetch(new Request("https://example.com/api/accounts", {
 			method: "POST",
 			headers,
-			body: JSON.stringify({ name: "Two devices", deviceLimit: 2 }),
+			body: JSON.stringify({ name: "Two devices", deviceLimit: 200, validityDays: 30, bandwidthLimitGb: 5 }),
 		}));
 		expect(created.status).toBe(201);
-		const { account } = await created.json() as { account: { uuid: string; deviceLimit: number } };
-		expect(account.deviceLimit).toBe(2);
+		const { account } = await created.json() as { account: { uuid: string; deviceLimit: number; validityDays: number; bandwidthLimitBytes: number; usedBytes: number } };
+		expect(account.deviceLimit).toBe(200);
+		expect(account.validityDays).toBe(30);
+		expect(account.bandwidthLimitBytes).toBe(5_000_000_000);
+		expect(account.usedBytes).toBe(0);
 		const updated = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
 			method: "PATCH",
 			headers,
-			body: JSON.stringify({ deviceLimit: 3 }),
+			body: JSON.stringify({ deviceLimit: 65535, validityDays: 60, bandwidthLimitGb: 10 }),
 		}));
 		expect(updated.status).toBe(200);
-		expect((await updated.json() as { account: { deviceLimit: number } }).account.deviceLimit).toBe(3);
+		const updatedAccount = (await updated.json() as { account: { deviceLimit: number; validityDays: number; bandwidthLimitBytes: number } }).account;
+		expect(updatedAccount.deviceLimit).toBe(65535);
+		expect(updatedAccount.validityDays).toBe(60);
+		expect(updatedAccount.bandwidthLimitBytes).toBe(10_000_000_000);
 		const invalid = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
 			method: "PATCH",
 			headers,
