@@ -359,11 +359,11 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		const created = await object.fetch(new Request("https://example.com/api/accounts", {
 			method: "POST",
 			headers,
-			body: JSON.stringify({ name: "Two devices", deviceLimit: 100, clientIpLimit: 1, validityDays: 30, bandwidthLimitGb: 5 }),
+			body: JSON.stringify({ name: "Two devices", deviceLimit: 101, clientIpLimit: 1, validityDays: 30, bandwidthLimitGb: 5 }),
 		}));
 		expect(created.status).toBe(201);
 		const { account } = await created.json() as { account: { uuid: string; deviceLimit: number; clientIpLimit: number; clientIps: string[]; validityDays: number; bandwidthLimitBytes: number; usedBytes: number } };
-		expect(account.deviceLimit).toBe(100);
+		expect(account.deviceLimit).toBe(101);
     expect(account.clientIpLimit).toBe(1);
     expect(account.clientIps).toEqual([]);
 		expect(account.validityDays).toBe(30);
@@ -372,11 +372,11 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 		const updated = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
 			method: "PATCH",
 			headers,
-			body: JSON.stringify({ deviceLimit: 100, clientIpLimit: 2, validityDays: 60, bandwidthLimitGb: 10 }),
+			body: JSON.stringify({ deviceLimit: 1000, clientIpLimit: 2, validityDays: 60, bandwidthLimitGb: 10 }),
 		}));
 		expect(updated.status).toBe(200);
 		const updatedAccount = (await updated.json() as { account: { deviceLimit: number; clientIpLimit: number; clientIps: string[]; validityDays: number; bandwidthLimitBytes: number } }).account;
-		expect(updatedAccount.deviceLimit).toBe(100);
+		expect(updatedAccount.deviceLimit).toBe(1000);
     expect(updatedAccount.clientIpLimit).toBe(2);
     expect(updatedAccount.clientIps).toEqual([]);
 		expect(updatedAccount.validityDays).toBe(60);
@@ -395,10 +395,6 @@ describe("Container lifecycle and WebSocket forwarding", () => {
 			body: JSON.stringify({ deviceLimit: 0 }),
 		}));
 		expect(invalid.status).toBe(400);
-    const tooHigh = await object.fetch(new Request(`https://example.com/api/accounts/${account.uuid}`, {
-      method: "PATCH", headers, body: JSON.stringify({ deviceLimit: 101 }),
-    }));
-    expect(tooHigh.status).toBe(400);
     const fractional = await object.fetch(new Request("https://example.com/api/accounts", {
       method: "POST", headers, body: JSON.stringify({ name: "Fractional", deviceLimit: 1.5 }),
     }));
