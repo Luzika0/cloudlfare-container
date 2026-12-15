@@ -191,6 +191,27 @@ export class MyContainer extends DurableObject<Bindings> {
     }
   }
 
+  /**
+   * Called by the five-minute Cron Trigger through the same named Durable Object
+   * used by /ws. This starts the Rust listener only when at least one account is
+   * enabled and waits for the TCP listener before reporting the instance warm.
+   */
+  async warm(): Promise<void> {
+    const enabledUuids = Object.values(await this.getAccounts())
+      .filter((account) => account.enabled)
+      .map((account) => account.uuid.toLowerCase())
+      .sort();
+    if (enabledUuids.length === 0) {
+      console.log("Skipping scheduled Container warm-up: no enabled VPN accounts");
+      return;
+    }
+    this.starting ??= this.startAndWaitForPort(enabledUuids).finally(() => { this.starting = undefined; });
+    await this.starting;
+    // Refresh the existing 15-minute idle window without changing its duration.
+    await this.ctx.container!.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+    console.log("Scheduled Rust VLESS Container warm-up completed");
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/admin" || url.pathname === "/admin/") {
@@ -794,4 +815,12 @@ app.onError((error, c) => {
   console.error("PN-CAM request failed:", error);
   return c.text("PN-CAM service unavailable. Check Worker and Rust container logs.", 502);
 });
-export default app;
+export default Object.assign(app, {
+  async scheduled(controller: ScheduledController, env: Bindings): Promise<void> {
+    // Use the exact same stable name and location hint as /ws and /admin.
+    // A separate Durable Object would warm the wrong Container instance.
+    const container = env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" });
+    await container.warm();
+    console.log("Cloudflare Container warm-up cron completed", new Date(controller.scheduledTime).toISOString());
+  },
+});

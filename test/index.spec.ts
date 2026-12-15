@@ -28,12 +28,13 @@ describe("per-account client IP restrictions", () => {
 
 function createEnv() {
 	const fetch = vi.fn(async (_request?: Request) => new Response("container response"));
-	const getByName = vi.fn(() => ({ fetch }));
+	const warm = vi.fn(async () => undefined);
+	const getByName = vi.fn(() => ({ fetch, warm }));
 	const env = {
 		MY_CONTAINER: { getByName },
 		PNCAM_ADMIN_PASSWORD: "test-admin-password",
 	} as unknown as Env;
-	return { env, fetch, getByName };
+	return { env, fetch, getByName, warm };
 }
 
 function wsRequest(url = "https://example.com/ws") {
@@ -142,6 +143,13 @@ describe("Worker routes", () => {
 		expect(getByName).not.toHaveBeenCalled();
 	});
 
+	it("runs the scheduled warm-up against the same named APAC Durable Object as VPN traffic", async () => {
+		const { env, getByName, warm } = createEnv();
+		await worker.scheduled!({ scheduledTime: Date.UTC(2026, 11, 16, 0, 0) } as ScheduledController, env, {} as ExecutionContext);
+		expect(getByName).toHaveBeenCalledWith("vless-ws-apac-se", { locationHint: "apac-se" });
+		expect(warm).toHaveBeenCalledOnce();
+	});
+
 	it("reports Worker health without starting the VPN container", async () => {
 		const { env, getByName } = createEnv();
 		const response = await worker.request("http://example.com/health", undefined, env);
@@ -222,6 +230,35 @@ describe("Durable Object storage caching", () => {
     expect(second.status).toBe(200);
     expect(apiFetch).toHaveBeenCalledOnce();
   });
+});
+
+describe("scheduled Container warm-up", () => {
+	it("starts the existing Rust image, waits for TCP readiness, and preserves the 15-minute timeout", async () => {
+		const { object, container, readiness, forward } = createContainer();
+		await object.warm();
+		expect(container.start).toHaveBeenCalledOnce();
+		expect(readiness).toHaveBeenCalledOnce();
+		expect(container.setInactivityTimeout).toHaveBeenCalledWith(900_000);
+		expect(forward).not.toHaveBeenCalled();
+	});
+
+	it("refreshes the timeout on an already-running Container without restarting it", async () => {
+		const { object, container, readiness, storage } = createContainer(true);
+		const fingerprint = await (object as any).containerConfigFingerprint(["de305d54-75b4-431b-adb2-eb6b9e546014"]);
+		await storage.put("vless-uuids-fingerprint", fingerprint);
+		await object.warm();
+		expect(container.start).not.toHaveBeenCalled();
+		expect(readiness).toHaveBeenCalledOnce();
+		expect(container.setInactivityTimeout).toHaveBeenCalledWith(900_000);
+	});
+
+	it("does not start a Container when there are no enabled VPN accounts", async () => {
+		const { object, container, readiness } = createContainer(false, false);
+		await object.warm();
+		expect(container.start).not.toHaveBeenCalled();
+		expect(readiness).not.toHaveBeenCalled();
+		expect(container.setInactivityTimeout).not.toHaveBeenCalled();
+	});
 });
 
 describe("Container lifecycle and WebSocket forwarding", () => {
