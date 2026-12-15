@@ -37,18 +37,19 @@ Ubuntu and Debian use APT, RHEL-family systems and Fedora use DNF/YUM with Docke
 
 **Windows and macOS are not native installer targets.** Run the installer inside a supported Linux VPS or Linux virtual machine.
 
-The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container.
+The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container. The installer also enables persistent TCP BBR with the `fq` queue discipline when the running kernel supports BBR; unsupported kernels retain their existing TCP settings.
 
 ## What Docker Compose runs
 
 | Service | Purpose |
 |---|---|
-| `vpn` | Rust VLESS WebSocket engine; private port 8080 |
+| `vpn` | Rust VLESS WebSocket engine; private port 8080; uses the local cached DNS resolver |
+| `dns-cache` | Local Unbound DNS cache; prewarms common YouTube, Google, Facebook, Instagram, and WhatsApp hostnames |
 | `admin` | Admin API and web panel; SQLite database stored on a persistent volume |
 | `docker-proxy` | Private, restricted Docker API proxy used to restart the VPN after account changes |
 | `caddy` | Public HTTPS reverse proxy and automatic certificate renewal |
 
-Caddy routes `/admin` and `/api/*` to the admin service and `/ws` to the Rust VPN service. Port 8080 is not published publicly.
+Caddy routes `/admin` and `/api/*` to the admin service and `/ws` to the Rust VPN service. Port 8080 is not published publicly. The VPN container sends DNS queries to the private `dns-cache` service; the resolver is not exposed to the public internet.
 
 ## DNS, firewall, and TLS
 
@@ -79,7 +80,7 @@ Before installation, allow inbound **TCP 80 and TCP 443** in the VPS provider fi
 ### 1. Run the installer as root
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/multi-os-vps-installer/deploy/vps/install.sh)"
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/vps-fast-start-burst/deploy/vps/install.sh)"
 ```
 
 ### 2. Follow the installer prompts
@@ -152,6 +153,13 @@ docker compose ps
 # Logs
 docker compose logs -f
 
+# DNS cache health and warm-up activity
+docker compose ps dns-cache
+docker compose logs --tail=100 dns-cache
+
+# Query the local resolver from the VPN container
+docker compose exec vpn sh -c 'cat /etc/resolv.conf; getent ahostsv4 youtube.com; getent ahostsv4 facebook.com'
+
 # Rebuild and update from the checked-out deployment files
 docker compose up -d --build
 
@@ -169,8 +177,11 @@ The current default profile targets a **1 vCPU / 1 GiB RAM VPS**. The VPN contai
 |---|---:|---:|
 | `vpn` (Rust VLESS engine) | 1 CPU | 512 MiB |
 | `admin` (Python + SQLite + WebSocket gateway) | 0.25 CPU | 96 MiB |
+| `dns-cache` (Unbound resolver + cache) | 0.10 CPU | 48 MiB |
 | `docker-proxy` | 0.10 CPU | 24 MiB |
 | `caddy` | 0.10 CPU | 64 MiB |
+
+The DNS resolver caches positive answers, refreshes popular records before expiry, serves eligible expired cache entries while refreshing them, and warms common app domains at startup and every five minutes. Set `DNS_WARM_INTERVAL` in `.env` to change the interval in seconds (default `300`). This can reduce repeated DNS lookup delay when opening common apps, but it cannot eliminate the first cold lookup for every unique hostname or the TCP/TLS handshake to a destination. It does not create extra VPN tunnels or change the VLESS protocol. The resolver uses the private Docker network address `172.20.0.53`; keep that subnet available when changing the Compose network configuration.
 
 The VPN server defaults are:
 
@@ -191,5 +202,5 @@ Container CPU and memory values are **limits, not reservations**. The listed ser
 
 - The VPN engine is not exposed directly to the public internet.
 - The Docker API proxy is attached only to the private Compose network and is not published to a host port. It is configured for container operations and POST requests so the admin service can restart the VPN container. Access to Docker's API is highly privileged; keep the admin service and VPS patched and use a strong admin password.
-- The installer stores the generated setup token in the root-only `.env` file (mode 600) and prints it once for first-run setup.
+- The installer stores the generated setup token in the root-only `.env` file (mode 600) and prints it once for first-run setup. It does not install unrelated server applications. Docker Engine, its container runtime, and the Compose-managed VPN support services are required for this deployment. On updates, Compose can remove obsolete containers belonging to this PN-CAM Compose project; it must not remove unrelated Docker projects or host packages.
 - Do not publish `.env`, the SQLite volume, or the one-time setup token.
