@@ -22,7 +22,10 @@ mkdir -p "$BACKUP_DIR"
 chmod 0700 "$BACKUP_ROOT" "$BACKUP_DIR"
 
 say "Backing up deployment configuration (including secrets) to $BACKUP_DIR..."
-tar -czf "$BACKUP_DIR/deploy-vps-before-update.tar.gz" -C "$INSTALL_DIR" deploy/vps
+mkdir -p "$BACKUP_DIR/deploy"
+cp -a "$COMPOSE_DIR" "$BACKUP_DIR/deploy/vps"
+chmod 0700 "$BACKUP_DIR/deploy" "$BACKUP_DIR/deploy/vps"
+tar -czf "$BACKUP_DIR/deploy-vps-before-update.tar.gz" -C "$BACKUP_DIR" deploy/vps
 chmod 0600 "$BACKUP_DIR/deploy-vps-before-update.tar.gz"
 
 WORK="$(mktemp -d)"
