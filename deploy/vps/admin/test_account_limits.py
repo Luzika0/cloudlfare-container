@@ -31,6 +31,10 @@ with sqlite3.connect(db_path) as con:
         VALUES(?,?,1,'2026-01-01T00:00:00+00:00',3,0,1,1000000000,0,1)""",
         (account_uuid, "Test account"))
 
+ok, reason, _, _ = gateway.admit(
+    account_uuid, "", {}, "missing-ip", "")
+assert not ok and "client IP" in reason.lower(), "IP-limited accounts must reject connections without a verified client IP"
+
 ok, reason, connected_at, quota = gateway.admit(
     account_uuid, "", {}, "session-one", "192.0.2.10")
 assert ok, reason
