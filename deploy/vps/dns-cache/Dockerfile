@@ -1,7 +1,9 @@
 FROM alpine:3.23
 
-RUN apk add --no-cache unbound bind-tools ca-certificates \
-    && mkdir -p /var/lib/unbound
+RUN apk add --no-cache unbound bind-tools ca-certificates su-exec \
+    && mkdir -p /var/lib/unbound \
+    && touch /tmp/root.key \
+    && chmod 0644 /tmp/root.key
 
 COPY unbound.conf /etc/unbound/unbound.conf
 COPY entrypoint.sh /usr/local/bin/dns-cache-entrypoint
