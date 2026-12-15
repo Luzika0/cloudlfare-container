@@ -37,7 +37,7 @@ Ubuntu and Debian use APT, RHEL-family systems and Fedora use DNF/YUM with Docke
 
 **Windows and macOS are not native installer targets.** Run the installer inside a supported Linux VPS or Linux virtual machine.
 
-The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container.
+The installer installs Docker Engine and the Docker Compose plugin on the host. **All PN-CAM application services are then built and managed by Docker Compose.** SQLite is embedded in the admin service; it does not need a separate database container. The installer also enables persistent TCP BBR with the `fq` queue discipline when the running kernel supports BBR; unsupported kernels retain their existing TCP settings.
 
 ## What Docker Compose runs
 
@@ -80,7 +80,7 @@ Before installation, allow inbound **TCP 80 and TCP 443** in the VPS provider fi
 ### 1. Run the installer as root
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/multi-os-vps-installer/deploy/vps/install.sh)"
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/vps-fast-start-burst/deploy/vps/install.sh)"
 ```
 
 ### 2. Follow the installer prompts
@@ -202,5 +202,5 @@ Container CPU and memory values are **limits, not reservations**. The listed ser
 
 - The VPN engine is not exposed directly to the public internet.
 - The Docker API proxy is attached only to the private Compose network and is not published to a host port. It is configured for container operations and POST requests so the admin service can restart the VPN container. Access to Docker's API is highly privileged; keep the admin service and VPS patched and use a strong admin password.
-- The installer stores the generated setup token in the root-only `.env` file (mode 600) and prints it once for first-run setup.
+- The installer stores the generated setup token in the root-only `.env` file (mode 600) and prints it once for first-run setup. It does not install unrelated server applications. Docker Engine, its container runtime, and the Compose-managed VPN support services are required for this deployment. On updates, Compose can remove obsolete containers belonging to this PN-CAM Compose project; it must not remove unrelated Docker projects or host packages.
 - Do not publish `.env`, the SQLite volume, or the one-time setup token.
