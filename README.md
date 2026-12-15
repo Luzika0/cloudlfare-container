@@ -41,7 +41,7 @@ Deploy a personal or managed VLESS VPN using **one of two deployment methods**. 
 Run this command as `root` on the VPS:
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/multi-os-vps-installer/deploy/vps/install.sh)"
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/main/deploy/vps/install.sh)"
 ```
 
 The installer detects your Linux distribution, installs Docker and Compose, asks you to select a Cloudflare zone and hostname, creates a **DNS-only (grey-cloud)** A record, then builds and starts the VPS services.
