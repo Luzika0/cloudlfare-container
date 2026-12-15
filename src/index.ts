@@ -57,6 +57,13 @@ interface StoredLiveSession {
   clientIp: string;
 }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function isClientIpAllowed(account: Pick<Account, "clientIpLimit" | "clientIps">, clientIp: string): boolean {
+  const limit = account.clientIpLimit ?? 0;
+  if (limit <= 0) return true;
+  if (!clientIp) return false;
+  const registered = Array.isArray(account.clientIps) ? account.clientIps : [];
+  return registered.includes(clientIp) || registered.length < limit;
+}
 function bytesUuid(value: Uint8Array): string {
   const h = Array.from(value, (b) => b.toString(16).padStart(2, "0")).join("");
   return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
@@ -256,7 +263,7 @@ export class MyContainer extends DurableObject<Bindings> {
         const clientIpLimit = account.clientIpLimit ?? 0;
         const clientIps = Array.isArray(account.clientIps) ? account.clientIps : [];
         const isRegisteredIp = clientIps.includes(clientIp);
-        if (clientIpLimit > 0 && (!clientIp || (!isRegisteredIp && clientIps.length >= clientIpLimit))) return false;
+        if (!isClientIpAllowed(account, clientIp)) return false;
         const usedBytes = account.usedBytes ?? 0;
         const pendingBytes = this.pendingTrafficByUuid.get(uuid) ?? 0;
         const bandwidthLimitBytes = account.bandwidthLimitBytes ?? 0;
