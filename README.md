@@ -138,6 +138,7 @@ This project can also run the Rust Trojan-RS VLESS engine in a Cloudflare Durabl
 ## ⚙️ Runtime
 
 - Rust-only VPN runtime; no Go or Xray process is installed in the container.
+- Tokio multithread runtime uses 8 worker threads in the Cloudflare Container build; this does not reserve 8 dedicated vCPUs.
 - Multi-stage Docker build with a minimal Alpine runtime.
 - Standard VLESS UUID authentication; encryption is `none`; no PQC is configured.
 - VLESS over WebSocket listener: container TCP port `8080`, path `/ws`.
