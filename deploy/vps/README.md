@@ -193,7 +193,7 @@ After a service stays below 35% for 15 minutes, its limit can step down by 64 Mi
 
 The autoscaler uses the existing private Docker socket proxy. It only issues stats/inspect/update requests for the three fixed container names; it does not expose a new public API. Host `/proc/meminfo` is mounted read-only so the controller can use `MemAvailable`.
 
-Set `PNCAM_AUTOSCALE_ENABLED=0` in `.env` to disable it. Tune `PNCAM_AUTOSCALE_HOST_RESERVE_MB`, `PNCAM_AUTOSCALE_HEADROOM_MB`, the per-service `*_MIN_MB` / `*_MAX_MB` values, and thresholds in `.env` if your VPS has a different RAM size. Increasing a Docker memory ceiling cannot add physical RAM: if the host has no safe headroom, upgrade the VPS memory or reduce workload instead.
+Set `PNCAM_AUTOSCALE_ENABLED=0` in `.env` to disable it. Tune `PNCAM_AUTOSCALE_HOST_RESERVE_MB`, `PNCAM_AUTOSCALE_HEADROOM_MB`, the admin/Caddy `*_MIN_MB` and all `*_MAX_MB` values (the VPN baseline follows `VPN_MEMORY_LIMIT`), and thresholds in `.env` if your VPS has a different RAM size. Increasing a Docker memory ceiling cannot add physical RAM: if the host has no safe headroom, upgrade the VPS memory or reduce workload instead.
 
 ## Resource defaults
 
