@@ -98,8 +98,8 @@ class MemoryAutoscaler:
         self.clock = clock or time.monotonic
         self.log = logger
         self.interval = self._int("PNCAM_AUTOSCALE_INTERVAL_SECONDS", 15)
-        self.reserve = self._int("PNCAM_AUTOSCALE_HOST_RESERVE_MB", 256) * MIB
-        self.headroom = self._int("PNCAM_AUTOSCALE_HEADROOM_MB", 128) * MIB
+        self.reserve = self._int("PNCAM_AUTOSCALE_HOST_RESERVE_MB", 96) * MIB
+        self.headroom = self._int("PNCAM_AUTOSCALE_HEADROOM_MB", 32) * MIB
         self.step = self._int("PNCAM_AUTOSCALE_STEP_MB", 64) * MIB
         self.up_percent = self._int("PNCAM_AUTOSCALE_UP_PERCENT", 75)
         self.down_percent = self._int("PNCAM_AUTOSCALE_DOWN_PERCENT", 35)
