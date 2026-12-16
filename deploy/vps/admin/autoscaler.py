@@ -117,7 +117,7 @@ class MemoryAutoscaler:
         self.minimums = {
             "pncam-vps-admin": self._int("PNCAM_AUTOSCALE_ADMIN_MIN_MB", 96) * MIB,
             "pncam-vless": self._memory_limit_bytes(
-                self.environ.get("PNCAM_AUTOSCALE_VPN_MIN_MB", self.environ.get("VPN_MEMORY_LIMIT", "256m"))),
+                self.environ.get("VPN_MEMORY_LIMIT", "256m")),
             "pncam-vps-caddy": self._int("PNCAM_AUTOSCALE_CADDY_MIN_MB", 160) * MIB,
         }
         for name in self.maxima:
