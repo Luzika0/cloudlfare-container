@@ -197,16 +197,16 @@ Set `PNCAM_AUTOSCALE_ENABLED=0` in `.env` to disable it. Tune `PNCAM_AUTOSCALE_H
 
 ## Resource defaults
 
-The default profile targets a **1 vCPU / 1 GiB RAM VPS**. Memory limits are ceilings, not reservations. The six container memory ceilings total 768 MiB, leaving roughly 256 MiB outside those limits for the host OS, Docker Engine, and other overhead. Actual headroom varies with host usage:
+The default profile targets a **1 vCPU / 1 GiB RAM VPS**. Memory limits are ceilings, not reservations. The six baseline container memory ceilings total 768 MiB, leaving roughly 256 MiB outside those limits for the host OS, Docker Engine, and other overhead. The autoscaler may raise the admin, VPN, and Caddy ceilings only when host memory headroom permits. Actual headroom varies with host usage:
 
 | Service | CPU limit | Memory limit |
 |---|---:|---:|
 | `warp` (WireGuard sidecar) | 0.10 CPU | 64 MiB |
 | `vpn` (Rust VLESS engine) | 1 CPU | 256 MiB |
-| `admin` (Python + SQLite + WebSocket gateway) | 1 CPU | 160 MiB |
+| `admin` (Python + SQLite + WebSocket gateway) | 1 CPU | 96 MiB baseline; autoscale to 192 MiB |
 | `dns-cache` (Unbound resolver + cache) | 0.10 CPU | 64 MiB |
 | `docker-proxy` | 0.10 CPU | 128 MiB |
-| `caddy` | 0.50 CPU | 96 MiB |
+| `caddy` | 0.50 CPU | 160 MiB baseline; autoscale to 256 MiB |
 
 The DNS resolver caches positive answers, refreshes popular records before expiry, serves eligible expired cache entries while refreshing them, and warms common app domains at startup and every five minutes. Set `DNS_WARM_INTERVAL` in `.env` to change the interval in seconds (default `300`). This can reduce repeated DNS lookup delay when opening common apps, but it cannot eliminate the first cold lookup for every unique hostname or the TCP/TLS handshake to a destination. It does not create extra VPN tunnels or change the VLESS protocol. The resolver uses the private Docker network address `172.20.0.53`; keep that subnet available when changing the Compose network configuration.
 
