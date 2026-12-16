@@ -5,8 +5,8 @@ diff --git a/src/main.rs b/src/main.rs
  use anyhow::{anyhow, Result};
  use bytes::Bytes;
  use socket2::{Domain, Protocol, Socket, Type};
-+use std::collections::{HashMap, HashSet};
 -use std::collections::HashMap;
++use std::collections::{HashMap, HashSet};
  use std::net::{IpAddr, SocketAddr};
  use std::pin::Pin;
  use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,8 +14,8 @@ diff --git a/src/main.rs b/src/main.rs
      pub password: [u8; 56],
      pub protocol: config::InboundProtocol,
      pub enable_vision: bool,
-+    pub vless_user_ids: Option<HashSet<[u8; 16]>>,
 -    pub vless_user_id: Option<[u8; 16]>,
++    pub vless_user_ids: Option<HashSet<[u8; 16]>>,
      pub vmess_user_id: Option<[u8; 16]>,
      pub vmess_legacy_authenticator: Option<Arc<vmess::LegacyAuthenticator>>,
      pub shadowsocks_cipher: Option<shadowsocks::Cipher>,
@@ -23,15 +23,15 @@ diff --git a/src/main.rs b/src/main.rs
      peer_addr: String,
  ) -> Result<()> {
      let request = read_vless_request(&mut stream).await?;
+-    let user_id = server
+-        .vless_user_id
+-        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUID"))?;
+-    if request.user_id != user_id {
 +    let user_ids = server
 +        .vless_user_ids
 +        .as_ref()
 +        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUIDs"))?;
 +    if !user_ids.contains(&request.user_id) {
--    let user_id = server
--        .vless_user_id
--        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUID"))?;
--    if request.user_id != user_id {
          log_incorrect_credential(server.protocol, server.transport_mode, &peer_addr);
          return Err(anyhow!("Incorrect VLESS UUID"));
      }
@@ -39,15 +39,15 @@ diff --git a/src/main.rs b/src/main.rs
      S: vision::VisionSwitch + AsyncRead + AsyncWrite + Unpin + Send + 'static,
  {
      let request = read_vless_request(&mut stream).await?;
+-    let user_id = server
+-        .vless_user_id
+-        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUID"))?;
+-    if request.user_id != user_id {
 +    let user_ids = server
 +        .vless_user_ids
 +        .as_ref()
 +        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUIDs"))?;
 +    if !user_ids.contains(&request.user_id) {
--    let user_id = server
--        .vless_user_id
--        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUID"))?;
--    if request.user_id != user_id {
          log_incorrect_credential(server.protocol, server.transport_mode, &peer_addr);
          return Err(anyhow!("Incorrect VLESS UUID"));
      }
@@ -55,8 +55,8 @@ diff --git a/src/main.rs b/src/main.rs
              return Err(anyhow!("VLESS Vision does not support native UDP"));
          }
          stream.write_all(&request.response_header()).await?;
-+        let mut stream = vision::VisionStream::new(stream, request.user_id, request.payload);
 -        let mut stream = vision::VisionStream::new(stream, user_id, request.payload);
++        let mut stream = vision::VisionStream::new(stream, request.user_id, request.payload);
          return match request.command {
              vless::Command::Tcp if is_packetaddr(&request.addr, packetaddr::STREAM_MAGIC) => {
                  packetaddr::handle_stream(stream, Bytes::new(), peer_addr).await
@@ -64,15 +64,15 @@ diff --git a/src/main.rs b/src/main.rs
          Ok(request) => request,
          Err(error) => return finish_grpc_stream(&mut stream, Err(error), &peer_addr).await,
      };
+-    let user_id = server
+-        .vless_user_id
+-        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUID"))?;
+-    if request.user_id != user_id {
 +    let user_ids = server
 +        .vless_user_ids
 +        .as_ref()
 +        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUIDs"))?;
 +    if !user_ids.contains(&request.user_id) {
--    let user_id = server
--        .vless_user_id
--        .ok_or_else(|| anyhow!("VLESS inbound has no configured UUID"))?;
--    if request.user_id != user_id {
          log_incorrect_credential(server.protocol, TransportMode::Grpc, &peer_addr);
          return finish_grpc_stream(
              &mut stream,
@@ -80,12 +80,12 @@ diff --git a/src/main.rs b/src/main.rs
      };
  
      let protocol = config.protocol;
-+    let (password, vless_user_ids, vmess_user_id) = match protocol {
 -    let (password, vless_user_id, vmess_user_id) = match protocol {
++    let (password, vless_user_ids, vmess_user_id) = match protocol {
          config::InboundProtocol::Trojan => (utils::password_to_hex(&config.password), None, None),
          config::InboundProtocol::Vless => {
-+            ([0_u8; 56], Some(vless::parse_uuid_list(&config.password)?), None)
 -            ([0_u8; 56], Some(vless::parse_uuid(&config.password)?), None)
++            ([0_u8; 56], Some(vless::parse_uuid_list(&config.password)?), None)
          }
          config::InboundProtocol::Vmess => {
              ([0_u8; 56], None, Some(vless::parse_uuid(&config.password)?))
@@ -93,8 +93,8 @@ diff --git a/src/main.rs b/src/main.rs
          password,
          protocol,
          enable_vision: config.enable_vision,
-+        vless_user_ids,
 -        vless_user_id,
++        vless_user_ids,
          vmess_user_id,
          vmess_legacy_authenticator,
          shadowsocks_cipher,
@@ -110,13 +110,13 @@ diff --git a/src/config.rs b/src/config.rs
              ));
          }
          for inbound in &config.inbounds {
-+            if inbound.protocol == InboundProtocol::Vless {
-+                crate::vless::parse_uuid_list(&inbound.password)?;
-+            } else if inbound.protocol == InboundProtocol::Vmess {
 -            if matches!(
 -                inbound.protocol,
 -                InboundProtocol::Vless | InboundProtocol::Vmess
 -            ) {
++            if inbound.protocol == InboundProtocol::Vless {
++                crate::vless::parse_uuid_list(&inbound.password)?;
++            } else if inbound.protocol == InboundProtocol::Vmess {
                  crate::vless::parse_uuid(&inbound.password)?;
              }
          }
@@ -124,13 +124,13 @@ diff --git a/src/config.rs b/src/config.rs
                  )?;
                  normalize_ws_path(Some(inbound.ws_path.clone().unwrap_or_default()))?;
              }
-+            if inbound.protocol == InboundProtocol::Vless {
-+                crate::vless::parse_uuid_list(&inbound.password)?;
-+            } else if inbound.protocol == InboundProtocol::Vmess {
 -            if matches!(
 -                inbound.protocol,
 -                InboundProtocol::Vless | InboundProtocol::Vmess
 -            ) {
++            if inbound.protocol == InboundProtocol::Vless {
++                crate::vless::parse_uuid_list(&inbound.password)?;
++            } else if inbound.protocol == InboundProtocol::Vmess {
                  crate::vless::parse_uuid(&inbound.password)?;
              }
              if inbound.vmess_alter_id > 0 && inbound.protocol != InboundProtocol::Vmess {
@@ -171,6 +171,7 @@ diff --git a/src/vless.rs b/src/vless.rs
  
  #[cfg(test)]
  mod tests {
+-    use super::{parse_uuid, Command, Flow, Request, COMMAND_TCP};
 +    use super::{parse_uuid, parse_uuid_list, Command, Flow, Request, COMMAND_TCP};
 +
 +    #[test]
@@ -190,7 +191,6 @@ diff --git a/src/vless.rs b/src/vless.rs
 +        assert!(parse_uuid_list("").is_err());
 +        assert!(parse_uuid_list(&format!("{uuid},not-a-uuid")).is_err());
 +    }
--    use super::{parse_uuid, Command, Flow, Request, COMMAND_TCP};
  
      #[test]
      fn parses_standard_tcp_request() {
