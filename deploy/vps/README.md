@@ -181,16 +181,16 @@ Persistent SQLite account data, the VLESS UUID list, and Caddy certificates are 
 
 ## Resource defaults
 
-The current default profile targets a **1 vCPU / 1 GiB RAM VPS**. The VPN container receives the larger share of the available resources:
+The default profile targets a **1 vCPU / 1 GiB RAM VPS**. Memory limits are ceilings, not reservations. The six container memory ceilings total 768 MiB, leaving roughly 256 MiB outside those limits for the host OS, Docker Engine, and other overhead. Actual headroom varies with host usage:
 
 | Service | CPU limit | Memory limit |
 |---|---:|---:|
 | `warp` (WireGuard sidecar) | 0.10 CPU | 64 MiB |
-| `vpn` (Rust VLESS engine) | 1 CPU | 512 MiB |
-| `admin` (Python + SQLite + WebSocket gateway) | 0.25 CPU | 96 MiB |
-| `dns-cache` (Unbound resolver + cache) | 0.10 CPU | 48 MiB |
-| `docker-proxy` | 0.10 CPU | 24 MiB |
-| `caddy` | 0.10 CPU | 64 MiB |
+| `vpn` (Rust VLESS engine) | 1 CPU | 256 MiB |
+| `admin` (Python + SQLite + WebSocket gateway) | 1 CPU | 160 MiB |
+| `dns-cache` (Unbound resolver + cache) | 0.10 CPU | 64 MiB |
+| `docker-proxy` | 0.10 CPU | 128 MiB |
+| `caddy` | 0.50 CPU | 96 MiB |
 
 The DNS resolver caches positive answers, refreshes popular records before expiry, serves eligible expired cache entries while refreshing them, and warms common app domains at startup and every five minutes. Set `DNS_WARM_INTERVAL` in `.env` to change the interval in seconds (default `300`). This can reduce repeated DNS lookup delay when opening common apps, but it cannot eliminate the first cold lookup for every unique hostname or the TCP/TLS handshake to a destination. It does not create extra VPN tunnels or change the VLESS protocol. The resolver uses the private Docker network address `172.20.0.53`; keep that subnet available when changing the Compose network configuration.
 
@@ -199,7 +199,7 @@ The VPN server defaults are:
 | Environment variable | Default | Purpose |
 |---|---:|---|
 | `VPN_CPUS` | `1` | CPU limit for the VPN container |
-| `VPN_MEMORY_LIMIT` | `512m` | Memory limit for the VPN container |
+| `VPN_MEMORY_LIMIT` | `256m` | Memory limit for the VPN container |
 | `PNCAM_SERVER_MAX_CONNECTIONS` | `3200` | Maximum concurrent connections |
 | `PNCAM_SERVER_MAX_TLS_HANDSHAKES` | `512` | Maximum concurrent TLS handshakes |
 | `PNCAM_SERVER_MAX_CONNECTIONS_PER_IP` | `3200` | Maximum connections from one IP |
