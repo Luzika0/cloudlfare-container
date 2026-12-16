@@ -114,9 +114,14 @@ class MemoryAutoscaler:
                 ("pncam-vps-caddy", "PNCAM_AUTOSCALE_CADDY_MAX_MB", 256),
             )
         }
-        self.minimums = {"pncam-vps-admin": self._int("PNCAM_AUTOSCALE_ADMIN_MIN_MB", 96) * MIB,
-                         "pncam-vless": self._int("PNCAM_AUTOSCALE_VPN_MIN_MB", 256) * MIB,
-                         "pncam-vps-caddy": self._int("PNCAM_AUTOSCALE_CADDY_MIN_MB", 160) * MIB}
+        self.minimums = {
+            "pncam-vps-admin": self._int("PNCAM_AUTOSCALE_ADMIN_MIN_MB", 96) * MIB,
+            "pncam-vless": self._memory_limit_bytes(
+                self.environ.get("PNCAM_AUTOSCALE_VPN_MIN_MB", self.environ.get("VPN_MEMORY_LIMIT", "256m"))),
+            "pncam-vps-caddy": self._int("PNCAM_AUTOSCALE_CADDY_MIN_MB", 160) * MIB,
+        }
+        for name in self.maxima:
+            self.maxima[name] = max(self.maxima[name], self.minimums[name])
         self.high_counts = {name: 0 for name in TARGETS}
         self.low_since = {name: None for name in TARGETS}
         self.last_change = {name: 0 for name in TARGETS}
@@ -127,6 +132,17 @@ class MemoryAutoscaler:
             return max(1, int(self.environ.get(name, default)))
         except (TypeError, ValueError):
             return default
+
+    @staticmethod
+    def _memory_limit_bytes(value):
+        text = str(value).strip().lower()
+        multiplier = MIB
+        if text.endswith("g"):
+            multiplier = 1024 * MIB
+            text = text[:-1]
+        elif text.endswith("m"):
+            text = text[:-1]
+        return max(1, int(float(text) * multiplier))
 
     def sample(self, name):
         stats = self.docker.stats(name)
