@@ -6,6 +6,18 @@ shutdown_timeout_secs = PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS_PLACEHOLDER
 
 [server.outbound]
 block_private_addresses = true
+# Reject known public speed-test destinations for every authenticated VPN user.
+deny_domains = [
+  "speedtest.net",
+  "ookla.com",
+  "fast.com",
+  "speed.cloudflare.com",
+  "measurementlab.net",
+  "nperf.com",
+  "speedof.me",
+  "testmy.net",
+  "openspeedtest.com",
+]
 
 [[inbounds]]
 tag = "vless-ws"
