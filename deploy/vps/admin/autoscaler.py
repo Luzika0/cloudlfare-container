@@ -114,6 +114,9 @@ class MemoryAutoscaler:
                 ("pncam-vps-caddy", "PNCAM_AUTOSCALE_CADDY_MAX_MB", 256),
             )
         }
+        self.minimums = {"pncam-vps-admin": self._int("PNCAM_AUTOSCALE_ADMIN_MIN_MB", 96) * MIB,
+                         "pncam-vless": self._int("PNCAM_AUTOSCALE_VPN_MIN_MB", 256) * MIB,
+                         "pncam-vps-caddy": self._int("PNCAM_AUTOSCALE_CADDY_MIN_MB", 160) * MIB}
         self.high_counts = {name: 0 for name in TARGETS}
         self.low_since = {name: None for name in TARGETS}
         self.last_change = {name: 0 for name in TARGETS}
@@ -151,7 +154,7 @@ class MemoryAutoscaler:
                         self.low_since[name] = None
                         continue
                     usage, current = sample
-                    minimum = current  # The current Compose limit is the safe floor.
+                    minimum = min(current, self.minimums[name])
                     percent = (usage * 100) // current
                     changed = False
 
