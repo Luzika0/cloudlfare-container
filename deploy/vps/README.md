@@ -188,6 +188,7 @@ The admin container runs a small memory controller for the existing Docker servi
 - `pncam-vps-caddy`: public HTTPS reverse proxy.
 
 When a service stays above 75% of its current memory ceiling for three checks, the controller raises that container's live Docker memory limit by 64 MiB. It does not restart the service, create replicas, change CPU limits, or alter VLESS/WebSocket routing. The controller only grows a limit when the host still has the configured free-memory reserve plus headroom. If the host is short on RAM, it logs that scaling was blocked rather than risking host-wide out-of-memory conditions.
+The default 1 GiB VPS policy keeps 96 MiB as a host reserve plus 32 MiB of extra headroom before each 64 MiB increase. If the machine cannot preserve that amount, it deliberately leaves the service limit unchanged.
 
 After a service stays below 35% for 15 minutes, its limit can step down by 64 MiB, never below its configured baseline. A five-minute cooldown prevents rapid oscillation. Defaults cap the admin/gateway at 192 MiB, Trojan-RS at 512 MiB, and Caddy at 256 MiB. These are ceilings, not guaranteed allocations; the VPS provider must supply enough physical RAM.
 
