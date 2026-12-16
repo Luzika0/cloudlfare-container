@@ -179,18 +179,35 @@ docker compose down
 
 Persistent SQLite account data, the VLESS UUID list, and Caddy certificates are stored in named Docker volumes. The WARP profile is stored separately at `deploy/vps/warp/wg0.conf` with root-only permissions; do not publish or share it. **Do not run `docker compose down -v`** unless you intend to delete those volumes and all stored data.
 
+## Automatic VPS RAM scaling
+
+The admin container runs a small memory controller for the existing Docker services. It monitors host `MemAvailable` plus the live memory usage of these allow-listed containers:
+
+- `pncam-vps-admin`: admin API and WebSocket admission gateway.
+- `pncam-vless`: Trojan-RS / VLESS WebSocket engine.
+- `pncam-vps-caddy`: public HTTPS reverse proxy.
+
+When a service stays above 75% of its current memory ceiling for three checks, the controller raises that container's live Docker memory limit by 64 MiB. It does not restart the service, create replicas, change CPU limits, or alter VLESS/WebSocket routing. The controller only grows a limit when the host still has the configured free-memory reserve plus headroom. If the host is short on RAM, it logs that scaling was blocked rather than risking host-wide out-of-memory conditions.
+The default 1 GiB VPS policy keeps 96 MiB as a host reserve plus 32 MiB of extra headroom before each 64 MiB increase. If the machine cannot preserve that amount, it deliberately leaves the service limit unchanged.
+
+After a service stays below 35% for 15 minutes, its limit can step down by 64 MiB, never below its configured baseline. A five-minute cooldown prevents rapid oscillation. Defaults cap the admin/gateway at 192 MiB, Trojan-RS at 512 MiB, and Caddy at 256 MiB. These are ceilings, not guaranteed allocations; the VPS provider must supply enough physical RAM.
+
+The autoscaler uses the existing private Docker socket proxy. It only issues stats/inspect/update requests for the three fixed container names; it does not expose a new public API. Host `/proc/meminfo` is mounted read-only so the controller can use `MemAvailable`.
+
+Set `PNCAM_AUTOSCALE_ENABLED=0` in `.env` to disable it. Tune `PNCAM_AUTOSCALE_HOST_RESERVE_MB`, `PNCAM_AUTOSCALE_HEADROOM_MB`, the admin/Caddy `*_MIN_MB` and all `*_MAX_MB` values (the VPN baseline follows `VPN_MEMORY_LIMIT`), and thresholds in `.env` if your VPS has a different RAM size. Increasing a Docker memory ceiling cannot add physical RAM: if the host has no safe headroom, upgrade the VPS memory or reduce workload instead.
+
 ## Resource defaults
 
-The default profile targets a **1 vCPU / 1 GiB RAM VPS**. Memory limits are ceilings, not reservations. The six container memory ceilings total 768 MiB, leaving roughly 256 MiB outside those limits for the host OS, Docker Engine, and other overhead. Actual headroom varies with host usage:
+The default profile targets a **1 vCPU / 1 GiB RAM VPS**. Memory limits are ceilings, not reservations. The six baseline container memory ceilings total 768 MiB, leaving roughly 256 MiB outside those limits for the host OS, Docker Engine, and other overhead. The autoscaler may raise the admin, VPN, and Caddy ceilings only when host memory headroom permits. Actual headroom varies with host usage:
 
 | Service | CPU limit | Memory limit |
 |---|---:|---:|
 | `warp` (WireGuard sidecar) | 0.10 CPU | 64 MiB |
 | `vpn` (Rust VLESS engine) | 1 CPU | 256 MiB |
-| `admin` (Python + SQLite + WebSocket gateway) | 1 CPU | 160 MiB |
+| `admin` (Python + SQLite + WebSocket gateway) | 1 CPU | 96 MiB baseline; autoscale to 192 MiB |
 | `dns-cache` (Unbound resolver + cache) | 0.10 CPU | 64 MiB |
 | `docker-proxy` | 0.10 CPU | 128 MiB |
-| `caddy` | 0.50 CPU | 96 MiB |
+| `caddy` | 0.50 CPU | 160 MiB baseline; autoscale to 256 MiB |
 
 The DNS resolver caches positive answers, refreshes popular records before expiry, serves eligible expired cache entries while refreshing them, and warms common app domains at startup and every five minutes. Set `DNS_WARM_INTERVAL` in `.env` to change the interval in seconds (default `300`). This can reduce repeated DNS lookup delay when opening common apps, but it cannot eliminate the first cold lookup for every unique hostname or the TCP/TLS handshake to a destination. It does not create extra VPN tunnels or change the VLESS protocol. The resolver uses the private Docker network address `172.20.0.53`; keep that subnet available when changing the Compose network configuration.
 
