@@ -391,5 +391,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     import subprocess
+    from autoscaler import start_background
+    start_background()
     subprocess.Popen(["sh", "-c", "while true; do python /app/gateway.py; sleep 1; done"])
     ThreadingHTTPServer(("0.0.0.0",8081),Handler).serve_forever()
