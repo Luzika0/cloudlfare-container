@@ -26,7 +26,7 @@ Deploy a personal or managed VLESS VPN using **one of two deployment methods**. 
 
 ## Linux VPS quick start
 
-**Supported distributions:** Ubuntu, Debian, AlmaLinux, Rocky Linux, CentOS Stream, Fedora, Oracle Linux, Alpine, Arch Linux, and openSUSE. The installer does not enforce fixed version-number allowlists; the selected release must still have working repositories and Docker/Compose support. See the [full OS compatibility notes](deploy/vps/README.md#-supported-linux-distributions).
+**Supported distributions:** Ubuntu, Debian, AlmaLinux, Rocky Linux, CentOS Stream, Fedora, Oracle Linux, Alpine, Arch Linux, and openSUSE. The installer checks distribution support and required package/service tools rather than relying on fixed version-number allowlists. See the [full OS compatibility notes](deploy/vps/README.md#supported-linux-distributions).
 
 ### Before you install
 
@@ -35,16 +35,31 @@ Deploy a personal or managed VLESS VPN using **one of two deployment methods**. 
 - Root access and outbound HTTPS.
 - Inbound **TCP 80 and TCP 443** allowed in both provider and host firewalls.
 - A Cloudflare API token with **Zone:Read**, **DNS:Read**, and **DNS:Edit** for the intended zone.
+- WARP setup requires `/dev/net/tun`; if a new WARP profile is needed, the installer asks you to accept Cloudflare's Terms of Service.
 
-### 🚀 Install
+### 🚀 One-command install
 
 Run this command as `root` on the VPS:
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/feature/multi-os-vps-installer/deploy/vps/install.sh)"
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/main/deploy/vps/install.sh)"
 ```
 
-The installer detects your Linux distribution, installs Docker and Compose, asks you to select a Cloudflare zone and hostname, creates a **DNS-only (grey-cloud)** A record, then builds and starts the VPS services.
+Use the **main** branch URL above. It installs and configures the complete VPS deployment; you do not need to run a separate WARP-wrapper or DNS-cache installation command.
+
+The installer:
+
+1. Detects the supported Linux distribution and installs Docker Engine and Docker Compose.
+2. Prompts for a Cloudflare API token, zone, and VPN hostname, then creates or updates a DNS-only (grey-cloud) A record.
+3. Reuses an existing WARP profile when available, or downloads and checksum-verifies the pinned `wgcf` release, asks for Terms of Service acceptance, and generates a WireGuard profile.
+4. Downloads the current deployment into `/opt/pncam-vps` and configures the WARP wrapper and private DNS cache.
+5. Validates the Compose services, builds and starts the stack, and waits for the required health checks.
+
+The Compose stack includes **WARP, Rust VLESS VPN, DNS cache, admin panel/API, restricted Docker API proxy, and Caddy**. WARP provides the VPN container's outbound network path. The private Unbound DNS cache prewarms common app domains at startup and every five minutes by default.
+
+### Existing installations and persistent data
+
+When updating an existing PN-CAM installation, review the installer's confirmation before proceeding. The installer preserves the existing `.env`, reuses an available WARP profile, and does not remove the named persistent Docker volumes. Compose may rebuild or recreate PN-CAM services as part of the update. **Do not run `docker compose down -v`** unless you intentionally want to delete persistent data.
 
 ### ✅ Finish setup
 
@@ -54,9 +69,9 @@ The installer detects your Linux distribution, installs Docker and Compose, asks
 4. Create a VPN account and copy its VLESS link or QR code.
 5. Import the link into a VLESS-compatible client.
 
-> ⚠️ The first Rust image build can use substantial RAM. A 512 MiB VPS may run out of memory while compiling; 1 GiB or more is recommended. The setup token is sensitive—do not share it.
+> ⚠️ The first Rust image build can use substantial RAM. A 512 MiB VPS may run out of memory while compiling; 1 GiB or more is recommended. The setup token and WARP private key are sensitive—do not share them.
 
-**VPS server defaults:** the VPS image uses 3200 maximum connections, 2 concurrent TLS handshakes, 3200 connections per IP, and a 10-second shutdown timeout. The enabled account UUID list is required at runtime and is supplied by the admin service. See the [VPS resource defaults](deploy/vps/README.md#resource-defaults). The admin panel generates the client connection link using VLESS + WebSocket + TLS on TCP 443 with path `/ws`. For architecture, management, backups, operations, and troubleshooting, read the [VPS deployment guide](deploy/vps/README.md).
+**VPS server defaults:** the VPN container uses 3200 maximum connections, 512 concurrent TLS handshakes, 3200 connections per IP, and a 10-second shutdown timeout. The enabled account UUID list is supplied by the admin service. See the [VPS resource defaults](deploy/vps/README.md#resource-defaults). The admin panel generates the client connection link using VLESS + WebSocket + TLS on TCP 443 with path `/ws`. For architecture, management, backups, operations, and troubleshooting, read the [VPS deployment guide](deploy/vps/README.md).
 
 ---
 
