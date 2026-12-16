@@ -65,6 +65,7 @@ jobs:
             -e SETUP_TOKEN=ci-only-test-token \
             -e DATA_DIR=/data \
             -e VLESS_UUID_FILE=/data-vpn/vless-uuids \
+            -e PNCAM_AUTOSCALE_ENABLED=0 \
             pncam-admin-ci
           cleanup() { docker rm -f pncam-admin-smoke >/dev/null 2>&1 || true; }
           trap cleanup EXIT
