@@ -12,7 +12,9 @@ RUN git init \
     && git fetch --depth 1 origin "${TROJAN_RS_COMMIT}" \
     && git checkout FETCH_HEAD
 COPY container_src/trojan-rs-multi-uuid.patch /tmp/trojan-rs-multi-uuid.patch
-RUN git apply --check /tmp/trojan-rs-multi-uuid.patch \
+# Windows checkouts may copy this patch with CRLF; normalize it before git apply.
+RUN sed -i 's/\r$//' /tmp/trojan-rs-multi-uuid.patch \
+    && git apply --check /tmp/trojan-rs-multi-uuid.patch \
     && git apply /tmp/trojan-rs-multi-uuid.patch \
     && rm /tmp/trojan-rs-multi-uuid.patch
 RUN cargo build --release --locked -j 1 \
