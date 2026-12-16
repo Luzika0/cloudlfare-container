@@ -98,6 +98,11 @@ diff --git a/src/main.rs b/src/main.rs
          vmess_user_id,
          vmess_legacy_authenticator,
          shadowsocks_cipher,
+@@ -1863,2 +1863,2 @@
+-#[tokio::main]
++#[tokio::main(worker_threads = 8)]
+ async fn main() -> Result<()> {
+
 diff --git a/src/config.rs b/src/config.rs
 --- a/src/config.rs
 +++ b/src/config.rs
