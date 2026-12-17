@@ -26,6 +26,7 @@ jobs:
       - name: Validate shell syntax
         run: |
           sh -n deploy/vps/install.sh
+          sh -n deploy/vps/update.sh
           sh -n deploy/vps/warp/entrypoint.sh
           sh -n deploy/vps/warp/healthcheck.sh
           sh -n deploy/vps/dns-cache/entrypoint.sh
