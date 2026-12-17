@@ -194,3 +194,58 @@ diff --git a/src/vless.rs b/src/vless.rs
  
      #[test]
      fn parses_standard_tcp_request() {
+
+diff --git a/src/socks5.rs b/src/socks5.rs
+--- a/src/socks5.rs
++++ b/src/socks5.rs
+@@ -102,7 +102,7 @@
+-/// Order resolved addresses for happy eyeballs: IPv6, IPv4, IPv6, IPv4, ...
+-/// so the first IPv4 attempt starts soon instead of after every AAAA record.
++/// Order resolved addresses for this IPv4-only deployment: IPv4, IPv6, IPv4, IPv6, ...
++/// TCP still uses Happy Eyeballs and can fall back to IPv6 when it is reachable.
+ fn sort_addrs_for_happy_eyeballs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+@@ -115,12 +115,12 @@ fn sort_addrs_for_happy_eyeballs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+     let max_len = v6_addrs.len().max(v4_addrs.len());
+     for i in 0..max_len {
+-        if i < v6_addrs.len() {
+-            result.push(v6_addrs[i]);
+-        }
+         if i < v4_addrs.len() {
+             result.push(v4_addrs[i]);
+         }
++        if i < v6_addrs.len() {
++            result.push(v6_addrs[i]);
++        }
+     }
+     result
+ }
+@@ -222,6 +222,29 @@ mod tests {
+     fn key(domain: &str) -> DnsCacheKey {
+         dns_cache_key(domain, 443)
+     }
+ 
++    #[test]
++    fn address_order_prefers_ipv4_and_interleaves_families() {
++        let addrs = vec![
++            "[2001:db8::1]:443".parse().unwrap(),
++            "192.0.2.1:443".parse().unwrap(),
++            "[2001:db8::2]:443".parse().unwrap(),
++            "192.0.2.2:443".parse().unwrap(),
++        ];
++
++        let ordered = sort_addrs_for_happy_eyeballs(addrs);
++        let expected = vec![
++            "192.0.2.1:443".parse().unwrap(),
++            "[2001:db8::1]:443".parse().unwrap(),
++            "192.0.2.2:443".parse().unwrap(),
++            "[2001:db8::2]:443".parse().unwrap(),
++        ];
++        assert_eq!(ordered, expected);
++    }
++
++    #[test]
++    fn address_order_keeps_single_family_addresses() {
++        let addrs = vec!["[2001:db8::1]:443".parse().unwrap()];
++        assert_eq!(sort_addrs_for_happy_eyeballs(addrs.clone()), addrs);
++    }
++
