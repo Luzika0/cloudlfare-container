@@ -38,6 +38,9 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
     def test_entrypoint_rejects_profiles_without_ipv6_default_route(self):
         self.assertIn("Profile is missing its IPv6 interface address", ENTRYPOINT)
         self.assertIn("Profile is missing the IPv6 default route", ENTRYPOINT)
+        self.assertIn("Profile is missing its Interface PrivateKey", ENTRYPOINT)
+        self.assertIn("Profile is missing its Peer PublicKey", ENTRYPOINT)
+        self.assertIn("Profile is missing its Peer Endpoint", ENTRYPOINT)
         self.assertIn("wg show wg0 allowed-ips", ENTRYPOINT)
 
     def test_installer_prefers_active_deployed_profile_on_upgrade(self):
