@@ -215,10 +215,22 @@ async def relay(client):
         return
     client_uuid = str(uuid.UUID(bytes=first[1:17]))
     fp = fingerprint(headers)
+    raw_client_ip_header = headers.get("X-PNCAM-Client-IP", "").strip()
     client_ip = resolve_client_ip(headers, getattr(client, "remote_address", None))
+    # Log only presence/validation state; never expose the client IP or VLESS UUID.
+    print(
+        f"[gateway-ip] header_present={bool(raw_client_ip_header)} "
+        f"ip_valid={bool(client_ip)}",
+        flush=True,
+    )
     session_id = str(uuid.uuid4())
     admitted, reason, connected_at, quota = await asyncio.to_thread(
         admit, client_uuid, fp, headers, session_id, client_ip)
+    print(
+        f"[gateway-admission] accepted={admitted} "
+        f"reason={reason or 'accepted'}",
+        flush=True,
+    )
     if not admitted:
         await client.close(code=1013, reason=reason)
         return
