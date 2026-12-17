@@ -2,7 +2,7 @@
 set -eu
 
 REPO="Luzika0/cloudlfare-container"
-BRANCH="vps"
+BRANCH="main"
 INSTALL_DIR="/opt/pncam-vps"
 COMPOSE_DIR="$INSTALL_DIR/deploy/vps"
 
@@ -180,11 +180,38 @@ if [ -e "$INSTALL_DIR" ]; then
   fi
 fi
 mkdir -p "$INSTALL_DIR"
-TMP_ARCHIVE="$(mktemp)"
-trap 'rm -f "$TMP_ARCHIVE"' EXIT HUP INT TERM
+TMP_WORKDIR="$(mktemp -d)"
+TMP_ARCHIVE="$TMP_WORKDIR/source.tar.gz"
+PRESERVE_COMPOSE=0
+PRESERVE_CADDYFILE=0
+trap 'rm -rf "$TMP_WORKDIR"' EXIT HUP INT TERM
+
+# Existing VPS deployments may contain local Compose services and Caddy
+# configuration (for example DNS cache or WARP). Preserve those files while
+# refreshing the application source from the main branch.
+if [ -f "$COMPOSE_DIR/docker-compose.yml" ]; then
+  cp -p "$COMPOSE_DIR/docker-compose.yml" "$TMP_WORKDIR/docker-compose.yml"
+  PRESERVE_COMPOSE=1
+fi
+if [ -f "$COMPOSE_DIR/Caddyfile" ]; then
+  cp -p "$COMPOSE_DIR/Caddyfile" "$TMP_WORKDIR/Caddyfile"
+  PRESERVE_CADDYFILE=1
+fi
+
 say "Downloading VPS deployment from GitHub branch $BRANCH..."
 curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" -o "$TMP_ARCHIVE"
 tar -xzf "$TMP_ARCHIVE" --strip-components=1 -C "$INSTALL_DIR"
+
+if [ "$PRESERVE_COMPOSE" -eq 1 ]; then
+  cp -p "$TMP_WORKDIR/docker-compose.yml" "$COMPOSE_DIR/docker-compose.yml"
+  # Never let an older local installer silently move the VPN back to :latest.
+  sed -i 's|image: ghcr.io/luzika0/pncam-vless:latest|image: ghcr.io/luzika0/pncam-vless:aeed8706640198adab58001366bb5ac940dcd133|' "$COMPOSE_DIR/docker-compose.yml"
+  say "Preserved existing Docker Compose topology and pinned VPN image."
+fi
+if [ "$PRESERVE_CADDYFILE" -eq 1 ]; then
+  cp -p "$TMP_WORKDIR/Caddyfile" "$COMPOSE_DIR/Caddyfile"
+  say "Preserved existing Caddyfile."
+fi
 
 mkdir -p "$COMPOSE_DIR"
 if [ ! -f "$COMPOSE_DIR/.env" ]; then
