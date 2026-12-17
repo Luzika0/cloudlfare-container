@@ -6,6 +6,7 @@ COMPOSE = (VPS / "docker-compose.yml").read_text(encoding="utf-8")
 ENTRYPOINT = (VPS / "warp" / "entrypoint.sh").read_text(encoding="utf-8")
 HEALTHCHECK = (VPS / "warp" / "healthcheck.sh").read_text(encoding="utf-8")
 INSTALLER = (VPS / "install.sh").read_text(encoding="utf-8")
+UPDATER = (VPS / "update.sh").read_text(encoding="utf-8")
 ENV_EXAMPLE = (VPS / ".env.example").read_text(encoding="utf-8")
 README = (VPS / "README.md").read_text(encoding="utf-8")
 
@@ -23,6 +24,7 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
             ("WARP entrypoint", ENTRYPOINT),
             ("WARP health check", HEALTHCHECK),
             ("installer", INSTALLER),
+            ("updater", UPDATER),
             ("environment example", ENV_EXAMPLE),
         ):
             with self.subTest(file=name):
@@ -43,6 +45,11 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         saved = INSTALLER.index('elif [ -r "$WGCF_PROFILE" ]')
         self.assertLess(deployed, saved)
         self.assertIn('python3 "$COMPOSE_DIR/warp/prepare-profile.py"', INSTALLER)
+
+    def test_updater_normalizes_profile_and_recreates_shared_namespace(self):
+        self.assertIn("prepare-profile.py", UPDATER)
+        self.assertIn("docker compose up -d --force-recreate warp vpn", UPDATER)
+        self.assertIn("warp-healthcheck", UPDATER)
 
     def test_readme_documents_safe_dual_stack_upgrade_and_verification(self):
         self.assertIn("## Updating an existing VPS safely", README)
