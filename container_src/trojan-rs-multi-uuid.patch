@@ -219,7 +219,7 @@ diff --git a/src/socks5.rs b/src/socks5.rs
      }
      result
  }
-@@ -221,6 +221,30 @@
+@@ -221,6 +221,35 @@
  #[cfg(test)]
  mod tests {
      use super::*;
