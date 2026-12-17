@@ -49,6 +49,37 @@ Endpoint = engage.cloudflareclient.com:2408
         result = self.normalize_text(source)
         self.assertIn("Address = 172.16.0.2/32, fd01:5ca1:ab1e::1234/128", result)
 
+    def test_rejects_missing_private_key(self):
+        source = """[Interface]
+Address = 172.16.0.2/32, 2606:4700::1/128
+[Peer]
+PublicKey = public-value
+AllowedIPs = 0.0.0.0/0, ::/0
+Endpoint = engage.cloudflareclient.com:2408
+"""
+        with self.assertRaisesRegex(ValueError, "PrivateKey"):
+            self.normalize_text(source)
+
+    def test_rejects_missing_peer_public_key_or_endpoint(self):
+        missing_public_key = """[Interface]
+PrivateKey = private-value
+Address = 172.16.0.2/32, 2606:4700::1/128
+[Peer]
+AllowedIPs = 0.0.0.0/0, ::/0
+Endpoint = engage.cloudflareclient.com:2408
+"""
+        missing_endpoint = """[Interface]
+PrivateKey = private-value
+Address = 172.16.0.2/32, 2606:4700::1/128
+[Peer]
+PublicKey = public-value
+AllowedIPs = 0.0.0.0/0, ::/0
+"""
+        with self.assertRaisesRegex(ValueError, "PublicKey"):
+            self.normalize_text(missing_public_key)
+        with self.assertRaisesRegex(ValueError, "Endpoint"):
+            self.normalize_text(missing_endpoint)
+
     def test_rejects_ipv4_only_profile(self):
         source = """[Interface]
 PrivateKey = private-value
