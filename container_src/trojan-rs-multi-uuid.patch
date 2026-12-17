@@ -218,7 +218,7 @@ diff --git a/src/socks5.rs b/src/socks5.rs
 diff --git a/src/udp.rs b/src/udp.rs
 --- a/src/udp.rs
 +++ b/src/udp.rs
-@@ -20,10 +20,24 @@
+@@ -20,9 +20,26 @@
  async fn connect_udp_target(target: &socks5::Address) -> Result<UdpSocket> {
 -    let remote = target.to_socket_addr().await?;
 -    let socket = match remote {
