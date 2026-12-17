@@ -2,7 +2,7 @@
 set -eu
 
 REPO="Luzika0/cloudlfare-container"
-BRANCH="\${PNCAM_BRANCH:-main}"
+BRANCH="${PNCAM_BRANCH:-main}"
 INSTALL_DIR="/opt/pncam-vps"
 COMPOSE_DIR="$INSTALL_DIR/deploy/vps"
 
