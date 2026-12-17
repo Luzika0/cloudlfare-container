@@ -46,7 +46,7 @@ services:
           - vpn
 
   vpn:
-    image: ghcr.io/luzika0/pncam-vless:latest
+    image: ghcr.io/luzika0/pncam-vless:aeed8706640198adab58001366bb5ac940dcd133
     container_name: pncam-vless
     restart: unless-stopped
     env_file: .env
