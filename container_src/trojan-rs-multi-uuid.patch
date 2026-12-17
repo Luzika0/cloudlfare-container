@@ -213,3 +213,42 @@ diff --git a/src/socks5.rs b/src/socks5.rs
      }
      result
  }
+
+
+diff --git a/src/udp.rs b/src/udp.rs
+--- a/src/udp.rs
++++ b/src/udp.rs
+@@ -20,10 +20,24 @@
+ async fn connect_udp_target(target: &socks5::Address) -> Result<UdpSocket> {
+-    let remote = target.to_socket_addr().await?;
+-    let socket = match remote {
+-        SocketAddr::V4(_) => UdpSocket::bind("0.0.0.0:0").await?,
+-        SocketAddr::V6(_) => UdpSocket::bind("[::]:0").await?,
+-    };
+-    socket.connect(remote).await?;
+-    Ok(socket)
++    let addrs = target.resolve_socket_addrs().await?;
++    let mut last_error = None;
++
++    for remote in addrs {
++        let result: Result<UdpSocket> = async {
++            let socket = match remote {
++                SocketAddr::V4(_) => UdpSocket::bind("0.0.0.0:0").await?,
++                SocketAddr::V6(_) => UdpSocket::bind("[::]:0").await?,
++            };
++            socket.connect(remote).await?;
++            Ok(socket)
++        }
++        .await;
++
++        match result {
++            Ok(socket) => return Ok(socket),
++            Err(error) => {
++                log::debug!(remote = %remote, error = %error, "VLESS UDP address attempt failed");
++                last_error = Some(error);
++            }
++        }
++    }
++
++    Err(last_error.unwrap_or_else(|| anyhow!("No permitted UDP destination addresses")))
+ }
