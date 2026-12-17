@@ -23,7 +23,6 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
             ("compose", COMPOSE),
             ("WARP entrypoint", ENTRYPOINT),
             ("WARP health check", HEALTHCHECK),
-            ("installer", INSTALLER),
             ("environment example", ENV_EXAMPLE),
         ):
             with self.subTest(file=name):
@@ -44,6 +43,9 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         saved = INSTALLER.index('elif [ -r "$WGCF_PROFILE" ]')
         self.assertLess(deployed, saved)
         self.assertIn('python3 "$COMPOSE_DIR/warp/prepare-profile.py"', INSTALLER)
+        self.assertIn("docker compose up -d --force-recreate warp vpn", INSTALLER)
+        self.assertNotIn("WARP_ENABLED=0", INSTALLER)
+        self.assertNotIn("WARP_ENABLED=1", INSTALLER)
 
     def test_updater_normalizes_profile_and_recreates_shared_namespace(self):
         self.assertIn("prepare-profile.py", UPDATER)
