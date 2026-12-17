@@ -46,12 +46,14 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         self.assertLess(deployed, saved)
         self.assertIn('python3 "$COMPOSE_DIR/warp/prepare-profile.py"', INSTALLER)
         self.assertIn("docker compose up -d --force-recreate warp vpn", INSTALLER)
+        self.assertIn("docker compose up -d --force-recreate caddy", INSTALLER)
         self.assertNotIn("WARP_ENABLED=0", INSTALLER)
         self.assertNotIn("WARP_ENABLED=1", INSTALLER)
 
     def test_updater_normalizes_profile_and_recreates_shared_namespace(self):
         self.assertIn("prepare-profile.py", UPDATER)
         self.assertIn("docker compose up -d --force-recreate warp vpn", UPDATER)
+        self.assertIn("docker compose up -d --force-recreate caddy", UPDATER)
         self.assertIn("warp-healthcheck", UPDATER)
         self.assertNotIn("WARP_ENABLED=0", UPDATER)
         self.assertNotIn("WARP_ENABLED=1", UPDATER)
