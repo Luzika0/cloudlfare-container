@@ -60,6 +60,10 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         self.assertIn("header_up -CF-Connecting-IP", CADDYFILE)
         self.assertIn("header_up -X-PNCAM-Client-IP", CADDYFILE)
         self.assertIn("header_up X-PNCAM-Client-IP {remote_host}", CADDYFILE)
+        self.assertIn("header_up -X-Forwarded-For", CADDYFILE)
+        self.assertIn("header_up X-Forwarded-For {remote_host}", CADDYFILE)
+        self.assertIn('old_admin = (', UPDATER)
+        self.assertIn("header_up -X-Forwarded-For", UPDATER)
         resolver = GATEWAY.split("def resolve_client_ip", 1)[1].split("\ndef admit", 1)[0]
         self.assertIn('headers.get("X-PNCAM-Client-IP"', resolver)
         self.assertNotIn('"CF-Connecting-IP"', resolver)
