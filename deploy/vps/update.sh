@@ -17,6 +17,7 @@ command -v docker >/dev/null 2>&1 || fail "Docker is not installed."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose is unavailable."
 command -v curl >/dev/null 2>&1 || fail "curl is unavailable."
 command -v tar >/dev/null 2>&1 || fail "tar is unavailable."
+command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for dual-stack profile validation."
 command -v modprobe >/dev/null 2>&1 || fail "modprobe is required for the mandatory WARP wrapper."
 [ -c /dev/net/tun ] || fail "/dev/net/tun is unavailable. Update blocked."
 modprobe wireguard >/dev/null 2>&1 || fail "Host WireGuard support is unavailable. Update blocked."
@@ -55,13 +56,34 @@ say "Updating application files while preserving local secrets and persistent da
 cp -a "$WORK/source/deploy/vps/." "$COMPOSE_DIR/"
 cp -p "$BACKUP_DIR/deploy-vps/.env" "$COMPOSE_DIR/.env"
 cp -p "$BACKUP_DIR/deploy-vps/Caddyfile" "$COMPOSE_DIR/Caddyfile"
+# Migrate the previous DNS-only Caddy template away from spoofable CF-Connecting-IP.
+python3 - "$COMPOSE_DIR/Caddyfile" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+content = path.read_text(encoding="utf-8")
+content = content.replace(
+    "# Match the main Worker: forward Cloudflare's original visitor IP, not the proxy TCP peer.",
+    "# DNS-only VPS: discard client-supplied forwarding headers and trust the TCP peer.",
+)
+content = content.replace("{http.request.header.CF-Connecting-IP}", "{remote_host}")
+if "header_up X-PNCAM-Client-IP {remote_host}" in content and "header_up -X-PNCAM-Client-IP" not in content:
+    content = content.replace(
+        "            header_up X-PNCAM-Client-IP {remote_host}",
+        "            header_up -CF-Connecting-IP\n"
+        "            header_up -X-PNCAM-Client-IP\n"
+        "            header_up -X-Real-IP\n"
+        "            header_up X-PNCAM-Client-IP {remote_host}",
+    )
+path.write_text(content, encoding="utf-8")
+PY
 mkdir -p "$COMPOSE_DIR/warp"
 cp -p "$BACKUP_DIR/deploy-vps/warp/wg0.conf" "$COMPOSE_DIR/warp/wg0.conf"
 chmod 0600 "$COMPOSE_DIR/.env" "$COMPOSE_DIR/warp/wg0.conf"
 
 # Normalize the existing profile before any service is restarted.
 # Prefer the active deployment identity; fall back only to saved local profiles.
-command -v python3 >/dev/null 2>&1 || fail "Python 3 is required to validate the dual-stack WARP profile."
 PROFILE_NORMALIZED="$WORK/wg0-dualstack.conf"
 PROFILE_READY=0
 if python3 "$COMPOSE_DIR/warp/prepare-profile.py" "$COMPOSE_DIR/warp/wg0.conf" "$PROFILE_NORMALIZED"; then
