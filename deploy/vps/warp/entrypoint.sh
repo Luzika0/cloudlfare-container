@@ -42,6 +42,16 @@ if ! ip link show wg0 >/dev/null 2>&1; then
   bash "$PATCHED_WG_QUICK" up "$CONFIG"
 else
   echo "[warp] Reusing the existing wg0 interface in the shared network namespace."
+  # A restarted sidecar can retain its network namespace and old interface.
+  # Never report healthy if that retained interface still has IPv4-only policy.
+  wg show wg0 allowed-ips | grep -Fq '::/0' || {
+    echo "[warp] Existing wg0 is still IPv4-only. Recreate the warp and vpn containers to apply the dual-stack profile." >&2
+    exit 1
+  }
+  ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1 || {
+    echo "[warp] Existing wg0 has no IPv6 route. Recreate the warp and vpn containers to apply the dual-stack profile." >&2
+    exit 1
+  }
 fi
 
 attempt=1
