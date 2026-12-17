@@ -154,6 +154,15 @@ ensure_docker_compose() {
 ensure_docker_compose
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for the Cloudflare DNS setup step."
 
+# Confirm an existing installation before changing BBR settings or Cloudflare DNS.
+if [ -e "$INSTALL_DIR" ] && [ -f "$COMPOSE_DIR/.env" ]; then
+  say "Existing installation found at $INSTALL_DIR."
+  printf 'For a normal upgrade, use %s/update.sh to preserve custom Caddy settings.\n' "$COMPOSE_DIR"
+  printf 'Continue with the installer? It preserves .env/WARP identity but replaces the Caddyfile. [y/N] '
+  IFS= read -r answer
+  [ "$answer" = "y" ] || [ "$answer" = "Y" ] || fail "Installation cancelled before DNS or network settings were changed."
+fi
+
 # Create or reuse a WARP profile. New registrations require explicit ToS acceptance.
 prepare_warp_profile() {
   PROFILE_DEFAULT=/root/warp-setup/wg0.conf
@@ -369,14 +378,6 @@ DNS_ACTION="$(printf '%s' "$DNS_RESULT" | cut -d'|' -f3)"
 [ -n "$DOMAIN" ] && [ -n "$VPS_IP" ] || fail "Could not read Cloudflare DNS result."
 say "DNS record $DNS_ACTION: $DOMAIN -> $VPS_IP (DNS-only)."
 
-if [ -e "$INSTALL_DIR" ]; then
-  say "Existing installation found at $INSTALL_DIR."
-  if [ -f "$COMPOSE_DIR/.env" ]; then
-    printf 'Keep existing .env and update application files? [y/N] '
-    read -r answer
-    [ "$answer" = "y" ] || [ "$answer" = "Y" ] || fail "Installation cancelled; existing files were not changed."
-  fi
-fi
 mkdir -p "$INSTALL_DIR"
 TMP_ARCHIVE="$(mktemp)"
 trap 'rm -f "$TMP_ARCHIVE"' EXIT HUP INT TERM
