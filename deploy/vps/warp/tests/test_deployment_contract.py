@@ -1,0 +1,55 @@
+from pathlib import Path
+import unittest
+
+VPS = Path(__file__).resolve().parents[2]
+COMPOSE = (VPS / "docker-compose.yml").read_text(encoding="utf-8")
+ENTRYPOINT = (VPS / "warp" / "entrypoint.sh").read_text(encoding="utf-8")
+HEALTHCHECK = (VPS / "warp" / "healthcheck.sh").read_text(encoding="utf-8")
+INSTALLER = (VPS / "install.sh").read_text(encoding="utf-8")
+ENV_EXAMPLE = (VPS / ".env.example").read_text(encoding="utf-8")
+README = (VPS / "README.md").read_text(encoding="utf-8")
+
+
+class MandatoryWarpDeploymentContractTests(unittest.TestCase):
+    def test_vpn_shares_warp_network_namespace_and_waits_for_health(self):
+        self.assertIn('network_mode: "service:warp"', COMPOSE)
+        vpn_service = COMPOSE.split("\n  vpn:\n", 1)[1].split("\n  dns-cache:\n", 1)[0]
+        self.assertIn("warp:", vpn_service)
+        self.assertIn("condition: service_healthy", vpn_service)
+
+    def test_no_environment_switch_can_bypass_warp(self):
+        for name, content in (
+            ("compose", COMPOSE),
+            ("WARP entrypoint", ENTRYPOINT),
+            ("WARP health check", HEALTHCHECK),
+            ("installer", INSTALLER),
+            ("environment example", ENV_EXAMPLE),
+        ):
+            with self.subTest(file=name):
+                self.assertNotIn("WARP_ENABLED", content)
+
+    def test_healthcheck_requires_ipv4_and_ipv6_warp_egress(self):
+        self.assertIn("curl -4fsS", HEALTHCHECK)
+        self.assertIn("curl -6fsS", HEALTHCHECK)
+        self.assertIn("warp=on", HEALTHCHECK)
+
+    def test_entrypoint_rejects_profiles_without_ipv6_default_route(self):
+        self.assertIn("Profile is missing its IPv6 interface address", ENTRYPOINT)
+        self.assertIn("Profile is missing the IPv6 default route", ENTRYPOINT)
+        self.assertIn("wg show wg0 allowed-ips", ENTRYPOINT)
+
+    def test_installer_prefers_active_deployed_profile_on_upgrade(self):
+        deployed = INSTALLER.index('elif [ -r "$COMPOSE_DIR/warp/wg0.conf" ]')
+        saved = INSTALLER.index('elif [ -r "$WGCF_PROFILE" ]')
+        self.assertLess(deployed, saved)
+        self.assertIn('python3 "$COMPOSE_DIR/warp/prepare-profile.py"', INSTALLER)
+
+    def test_readme_documents_safe_dual_stack_upgrade_and_verification(self):
+        self.assertIn("## Updating an existing VPS safely", README)
+        self.assertIn("docker compose up -d --force-recreate warp vpn", README)
+        self.assertIn("curl -6fsS", README)
+        self.assertNotIn("WARP_ENABLED=0", README)
+
+
+if __name__ == "__main__":
+    unittest.main()
