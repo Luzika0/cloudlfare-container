@@ -54,6 +54,9 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
 
     def test_updater_normalizes_profile_and_recreates_shared_namespace(self):
         self.assertIn("prepare-profile.py", UPDATER)
+        self.assertIn('BRANCH="${PNCAM_BRANCH:-main}"', UPDATER)
+        self.assertIn("https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH", UPDATER)
+        self.assertNotIn("\\${PNCAM_BRANCH", UPDATER)
         self.assertIn("docker compose up -d --force-recreate warp vpn", UPDATER)
         self.assertIn("docker compose up -d --force-recreate caddy", UPDATER)
         self.assertIn("warp-healthcheck", UPDATER)
