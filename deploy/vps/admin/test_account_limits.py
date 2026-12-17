@@ -22,6 +22,18 @@ def load(name, path):
 
 load("pncam_server_test", ROOT / "server.py")
 gateway = load("pncam_gateway_test", ROOT / "gateway.py")
+# The VPS is DNS-only: only the value Caddy overwrites from its TCP peer is trusted.
+assert gateway.resolve_client_ip({
+    "X-PNCAM-Client-IP": "192.0.2.10",
+    "CF-Connecting-IP": "198.51.100.99",
+    "X-Real-IP": "203.0.113.99",
+}) == "192.0.2.10", "trusted Caddy peer address must win over spoofed forwarding headers"
+assert gateway.resolve_client_ip({
+    "CF-Connecting-IP": "198.51.100.99",
+    "X-Real-IP": "203.0.113.99",
+}) == "", "client-supplied forwarding headers must not be trusted"
+assert gateway.resolve_client_ip({"X-PNCAM-Client-IP": "not-an-ip"}) == "", "invalid peer address must be rejected"
+
 db_path = os.path.join(TEMP, "pncam.sqlite3")
 account_uuid = "11111111-1111-4111-8111-111111111111"
 
