@@ -60,6 +60,8 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         self.assertIn('grep -Eq \'^[[:space:]]*\\[Peer\\][[:space:]]*$\' "$COMPOSE_DIR/warp/wg0.conf"', UPDATER)
         self.assertIn("sed -i '/^WARP_ENABLED=/d' \"$COMPOSE_DIR/.env\"", UPDATER)
         self.assertIn("HTTP/1.1 101 Switching Protocols", UPDATER)
+        self.assertIn('|| fail "Prepared WARP profile is missing [Peer]."\n', UPDATER)
+        self.assertIn("\n# Remove the obsolete setting from old .env files; WARP has no direct-egress mode.\nsed -i", UPDATER)
         self.assertEqual(UPDATER.count("Update successful."), 1)
         self.assertNotIn("WARP_ENABLED=0", UPDATER)
         self.assertNotIn("WARP_ENABLED=1", UPDATER)
