@@ -66,7 +66,7 @@ The token is used by the installer only and is not written to the deployment fil
 
 Because this deployment is DNS-only, Caddy obtains a normal publicly trusted Let's Encrypt certificate. A Cloudflare Origin CA certificate is not trusted by ordinary VPN clients when they connect directly to a DNS-only VPS; Origin CA is intended for the Cloudflare-proxy-to-origin connection.
 
-The VPS is reached directly, not through Cloudflare's reverse proxy. Caddy therefore removes incoming `CF-Connecting-IP`, `X-Real-IP`, and `X-PNCAM-Client-IP` headers and sets `X-PNCAM-Client-IP` from the actual TCP peer address. The admission gateway trusts only that Caddy-overwritten header for per-IP limits; client-supplied forwarding headers are not trusted.
+The VPS is reached directly, not through Cloudflare's reverse proxy. Caddy removes incoming `CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP`, and `X-PNCAM-Client-IP` headers. It sets `X-Forwarded-For` from the TCP peer for admin login throttling and sets `X-PNCAM-Client-IP` from that same peer for VPN per-IP limits. The admission gateway trusts only the Caddy-overwritten `X-PNCAM-Client-IP`; client-supplied forwarding headers are not trusted.
 
 Before installation, allow inbound **TCP 80 and TCP 443** in the VPS provider firewall and host firewall. UDP 443 is optional for HTTP/3; the VLESS WebSocket connection uses TCP 443. The DNS record must resolve to this VPS.
 
