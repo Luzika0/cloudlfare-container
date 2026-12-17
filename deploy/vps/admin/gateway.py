@@ -34,19 +34,39 @@ def meta(headers, key, fallback, limit=80):
     return "".join(c for c in value if c >= " " and c != "\x7f")[:limit] or fallback
 
 def resolve_client_ip(headers, remote_address=None):
-    # Match the main Worker: prefer the explicit original-client-IP header,
-    # then Cloudflare's header. Caddy sets these from CF-Connecting-IP.
-    # Never fall back to remote_address: behind a reverse proxy it is Caddy's
-    # private/proxy address, not the VPN client's public IP.
+    # Caddy overwrites X-PNCAM-Client-IP with Cloudflare's verified visitor IP.
+    # Keep the original address for the Admin UI and device history.
+    # Never use remote_address: behind Caddy it is only the proxy's address.
     for key in ("X-PNCAM-Client-IP", "CF-Connecting-IP", "X-Real-IP"):
         raw = headers.get(key, "").strip()
         if not raw:
             continue
         try:
-            return str(ipaddress.ip_address(raw.strip("[]")))
+            # A scoped IPv6 literal is not useful as a public client identity.
+            address = ipaddress.ip_address(raw.strip("[]").split("%", 1)[0])
+            if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+                address = address.ipv4_mapped
+            return str(address)
         except ValueError:
             continue
     return ""
+
+def client_ip_limit_key(value):
+    """Return a stable identity for per-account IP counting.
+
+    Mobile clients commonly use temporary IPv6 interface addresses. Counting
+    the routed /64 prefix avoids treating each privacy address as a new public
+    client network, while IPv4 addresses remain exact.
+    """
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return ""
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.ip_network("%s/64" % address, strict=False))
+    return str(address)
 
 def admit(client_uuid, fp, headers, session_id, client_ip):
     con = db()
@@ -75,9 +95,13 @@ def admit(client_uuid, fp, headers, session_id, client_ip):
         # lease would let every connection bypass the configured IP limit.
         if ip_limit > 0 and not client_ip:
             return False, "Unable to determine client IP; connection rejected", "", None
-        active_ips = {r[0] for r in con.execute(
-            "SELECT DISTINCT client_ip FROM active_sessions WHERE uuid=? AND client_ip<>''", (client_uuid,))}
-        if ip_limit > 0 and client_ip not in active_ips and len(active_ips) >= ip_limit:
+        # Count normalized client networks, not raw IPv6 privacy addresses.
+        # Keep stored/displayed client_ip unchanged for accurate session history.
+        active_ips = {key for (value,) in con.execute(
+            "SELECT DISTINCT client_ip FROM active_sessions WHERE uuid=? AND client_ip<>''",
+            (client_uuid,)) if (key := client_ip_limit_key(value))}
+        current_ip_key = client_ip_limit_key(client_ip)
+        if ip_limit > 0 and current_ip_key not in active_ips and len(active_ips) >= ip_limit:
             return False, "Client IP limit reached; retry after another IP disconnects", "", None
         used = account["used_bytes"] or 0
         pending = pending_traffic.get(client_uuid, 0)
