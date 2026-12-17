@@ -68,6 +68,26 @@ content = content.replace(
     "# DNS-only VPS: discard client-supplied forwarding headers and trust the TCP peer.",
 )
 content = content.replace("{http.request.header.CF-Connecting-IP}", "{remote_host}")
+old_admin = (
+    "\\t@admin path /admin* /api/*\\n"
+    "\\thandle @admin {\\n"
+    "\\t\\treverse_proxy admin:8081\\n"
+    "\\t}\\n"
+)
+new_admin = (
+    "\\t@admin path /admin* /api/*\\n"
+    "\\thandle @admin {\\n"
+    "\\t\\treverse_proxy admin:8081 {\\n"
+    "\\t\\t\\t# DNS-only origin: trust the TCP peer for login rate limiting.\\n"
+    "\\t\\t\\theader_up -X-Forwarded-For\\n"
+    "\\t\\t\\theader_up -X-Real-IP\\n"
+    "\\t\\t\\theader_up -CF-Connecting-IP\\n"
+    "\\t\\t\\theader_up X-Forwarded-For {remote_host}\\n"
+    "\\t\\t\\theader_up X-Real-IP {remote_host}\\n"
+    "\\t\\t}\\n"
+    "\\t}\\n"
+)
+content = content.replace(old_admin, new_admin)
 if "header_up X-PNCAM-Client-IP {remote_host}" in content and "header_up -X-PNCAM-Client-IP" not in content:
     content = content.replace(
         "            header_up X-PNCAM-Client-IP {remote_host}",
