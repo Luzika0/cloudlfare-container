@@ -203,7 +203,7 @@ diff --git a/src/socks5.rs b/src/socks5.rs
 -/// so the first IPv4 attempt starts soon instead of after every AAAA record.
 +/// Order resolved addresses IPv4-first for single-address UDP consumers,
 +/// while retaining IPv6 fallback for TCP happy eyeballs.
-@@ -115,12 +115,12 @@
+@@ -115,11 +115,11 @@ fn sort_addrs_for_happy_eyeballs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
      let mut result = Vec::with_capacity(v6_addrs.len() + v4_addrs.len());
      let max_len = v6_addrs.len().max(v4_addrs.len());
      for i in 0..max_len {
@@ -219,38 +219,39 @@ diff --git a/src/socks5.rs b/src/socks5.rs
      }
      result
  }
-@@ -221,7 +221,34 @@
+@@ -221,8 +221,35 @@
  #[cfg(test)]
  mod tests {
      use super::*;
  
 +    #[test]
-+    fn happy_eyeballs_orders_ipv4_before_ipv6() {
-+        let input = vec![
++    fn address_order_prefers_ipv4_and_interleaves_families() {
++        let addrs = vec![
 +            "[2001:db8::1]:443".parse().unwrap(),
 +            "192.0.2.1:443".parse().unwrap(),
 +            "[2001:db8::2]:443".parse().unwrap(),
 +            "192.0.2.2:443".parse().unwrap(),
 +        ];
++
++        let ordered = sort_addrs_for_happy_eyeballs(addrs);
 +        let expected = vec![
 +            "192.0.2.1:443".parse().unwrap(),
 +            "[2001:db8::1]:443".parse().unwrap(),
 +            "192.0.2.2:443".parse().unwrap(),
 +            "[2001:db8::2]:443".parse().unwrap(),
 +        ];
-+
-+        assert_eq!(sort_addrs_for_happy_eyeballs(input), expected);
++        assert_eq!(ordered, expected);
 +    }
 +
 +    #[test]
-+    fn happy_eyeballs_keeps_single_family_addresses() {
++    fn address_order_keeps_single_family_addresses() {
 +        let ipv4 = vec!["192.0.2.1:443".parse().unwrap()];
 +        let ipv6 = vec!["[2001:db8::1]:443".parse().unwrap()];
 +
 +        assert_eq!(sort_addrs_for_happy_eyeballs(ipv4.clone()), ipv4);
 +        assert_eq!(sort_addrs_for_happy_eyeballs(ipv6.clone()), ipv6);
 +    }
-+
+ 
      fn key(domain: &str) -> DnsCacheKey {
          dns_cache_key(domain, 443)
      }
