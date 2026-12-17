@@ -84,6 +84,10 @@ chmod 0600 "$COMPOSE_DIR/.env" "$COMPOSE_DIR/warp/wg0.conf"
 cd "$COMPOSE_DIR"
 say "Validating Docker Compose configuration..."
 docker compose config -q || fail "Compose validation failed. No containers have been recreated. Backup: $BACKUP_DIR"
+SERVICES="$(docker compose config --services)"
+for required in warp dns-cache vpn admin docker-proxy caddy; do
+  printf '%s\n' "$SERVICES" | grep -Fxq "$required" || fail "Compose is missing required service: $required."
+done
 
 say "Pulling the latest Rust VLESS image..."
 docker compose pull vpn || fail "Could not pull the latest Rust VLESS image. Backup: $BACKUP_DIR"
