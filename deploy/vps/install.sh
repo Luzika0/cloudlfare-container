@@ -509,6 +509,39 @@ if [ "$READY" -ne 1 ]; then
   fail "Services did not become ready within 180 seconds. Review the logs above, fix the reported issue, then run: docker compose up -d --build"
 fi
 
+if ! docker exec pncam-vps-warp /usr/local/bin/warp-healthcheck; then
+  fail "Dual-stack WARP egress verification failed. Check: cd $COMPOSE_DIR && docker compose logs warp"
+fi
+
+say "Verifying the Rust VLESS WebSocket listener..."
+if ! docker exec -i pncam-vps-admin python3 - <<'PY'
+import base64
+import os
+import socket
+
+sock = socket.create_connection(("vpn", 8080), timeout=5)
+sock.settimeout(5)
+key = base64.b64encode(os.urandom(16)).decode()
+request = (
+    "GET /ws HTTP/1.1\r\n"
+    "Host: vpn\r\n"
+    "Upgrade: websocket\r\n"
+    "Connection: Upgrade\r\n"
+    f"Sec-WebSocket-Key: {key}\r\n"
+    "Sec-WebSocket-Version: 13\r\n\r\n"
+)
+sock.sendall(request.encode())
+response = sock.recv(4096).decode(errors="replace")
+sock.close()
+status = response.split("\r\n", 1)[0]
+print(status)
+if status != "HTTP/1.1 101 Switching Protocols":
+    raise SystemExit("VLESS WebSocket listener verification failed")
+PY
+then
+  fail "VLESS WebSocket listener verification failed. Check: cd $COMPOSE_DIR && docker compose logs vpn admin"
+fi
+
 ADMIN_CONFIGURED="$(docker compose exec -T admin python -c 'import sqlite3; c=sqlite3.connect("/data/pncam.sqlite3"); print("yes" if c.execute("SELECT 1 FROM admin WHERE id=1").fetchone() else "no")' 2>/dev/null)" || fail "Could not verify first-run administrator setup state."
 
 say "Installation successful. All Compose services are running."
