@@ -483,6 +483,7 @@ docker compose up -d --build --remove-orphans || fail "Compose startup failed. C
 # A changed bind-mounted WireGuard profile does not force Docker to recreate its namespace.
 say "Recreating WARP and VPN together to apply the validated dual-stack profile..."
 docker compose up -d --force-recreate warp vpn || fail "Could not recreate WARP and VPN. Check: cd $COMPOSE_DIR && docker compose logs warp vpn"
+docker compose up -d --force-recreate caddy || fail "Could not recreate Caddy with the updated reverse-proxy configuration."
 
 say "Waiting for admin, VPN, mandatory WARP wrapper, and Caddy readiness..."
 READY=0
