@@ -6,7 +6,9 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 DB = os.path.join(os.environ.get("DATA_DIR", "/data"), "pncam.sqlite3")
-UPSTREAM = os.environ.get("VPN_WS_UPSTREAM", "ws://vpn:8080/ws")
+UPSTREAM = os.environ.get("VPN_WS_UPSTREAM", "ws://container/ws")
+UPSTREAM_CONNECT_HOST = os.environ.get("VPN_WS_CONNECT_HOST", "vpn")
+UPSTREAM_CONNECT_PORT = int(os.environ.get("VPN_WS_CONNECT_PORT", "8080"))
 sessions = {}
 pending_traffic = {}
 traffic_locks = {}
@@ -223,9 +225,13 @@ async def relay(client):
     upstream = None
     session = None
     try:
-        upstream = await connect(UPSTREAM, additional_headers={"Host":"container"}, open_timeout=10,
-            max_size=1048576, max_queue=4, compression=None, write_limit=65536,
-            ping_interval=8, ping_timeout=8)
+        # Keep the HTTP Host header as "container" (required by Rust), while
+        # routing the TCP connection to the Docker/WARP network alias "vpn".
+        # Supplying Host through additional_headers can create a duplicate Host
+        # header alongside the one generated from the URI.
+        upstream = await connect(UPSTREAM, host=UPSTREAM_CONNECT_HOST, port=UPSTREAM_CONNECT_PORT,
+            open_timeout=10, max_size=1048576, max_queue=4, compression=None,
+            write_limit=65536, ping_interval=8, ping_timeout=8)
         session = {"uuid":client_uuid,"fingerprint":fp,"connected_at":connected_at,"client":client,"upstream":upstream,
                    "used_bytes":quota["used_bytes"],"bandwidth_limit_bytes":quota["bandwidth_limit_bytes"],
                    "expires_at":quota["expires_at"]}
