@@ -44,7 +44,7 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         self.assertIn("wg show wg0 allowed-ips", ENTRYPOINT)
 
     def test_installer_confirms_existing_install_before_dns_changes(self):
-        confirmation = INSTALLER.index("Confirm an existing installation before changing DNS or host networking.")
+        confirmation = INSTALLER.index("Confirm an existing installation before changing BBR settings or Cloudflare DNS.")
         dns_setup = INSTALLER.index('say "Cloudflare DNS setup')
         self.assertLess(confirmation, dns_setup)
         self.assertIn("Installation cancelled before DNS or network settings were changed.", INSTALLER)
