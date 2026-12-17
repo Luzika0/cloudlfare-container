@@ -43,6 +43,12 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         self.assertIn("Profile is missing its Peer Endpoint", ENTRYPOINT)
         self.assertIn("wg show wg0 allowed-ips", ENTRYPOINT)
 
+    def test_installer_confirms_existing_install_before_dns_changes(self):
+        confirmation = INSTALLER.index("Confirm an existing installation before changing DNS or host networking.")
+        dns_setup = INSTALLER.index('say "Cloudflare DNS setup')
+        self.assertLess(confirmation, dns_setup)
+        self.assertIn("Installation cancelled before DNS or network settings were changed.", INSTALLER)
+
     def test_installer_prefers_active_deployed_profile_on_upgrade(self):
         deployed = INSTALLER.index('elif [ -r "$COMPOSE_DIR/warp/wg0.conf" ]')
         saved = INSTALLER.index('elif [ -r "$WGCF_PROFILE" ]')
