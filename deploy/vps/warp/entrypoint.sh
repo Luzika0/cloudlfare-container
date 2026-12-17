@@ -1,11 +1,6 @@
 #!/bin/sh
 set -eu
 
-if [ "${WARP_ENABLED:-0}" != "1" ]; then
-  echo "[warp] WARP disabled; retaining the normal Docker IPv4 route."
-  while :; do sleep 3600; done
-fi
-
 CONFIG=/etc/wireguard/wg0.conf
 [ -r "$CONFIG" ] || { echo "[warp] Missing WireGuard profile: $CONFIG" >&2; exit 1; }
 
