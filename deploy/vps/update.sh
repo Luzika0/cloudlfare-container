@@ -213,7 +213,12 @@ fi
 docker exec pncam-vps-warp /usr/local/bin/warp-healthcheck || fail "WARP egress verification failed. Backup retained at $BACKUP_DIR."
 
 say "Verifying the Rust VLESS WebSocket listener..."
-docker exec -i pncam-vps-admin python3 - <<'PY'
+if ! docker exec pncam-vps-warp /usr/local/bin/warp-healthcheck; then
+  fail "WARP egress verification failed. Backup retained at $BACKUP_DIR."
+fi
+
+say "Verifying the Rust VLESS WebSocket listener..."
+if ! docker exec -i pncam-vps-admin python3 - <<'PY'
 import base64
 import os
 import socket
@@ -237,6 +242,8 @@ print(status)
 if status != "HTTP/1.1 101 Switching Protocols":
     raise SystemExit("VLESS WebSocket listener verification failed")
 PY
+then
+  fail "VLESS WebSocket listener verification failed. Check: cd $COMPOSE_DIR && docker compose logs vpn admin"
 
 say "Update successful. Dual-stack WARP is healthy, VLESS WebSocket is accepting upgrades, and persistent volumes were preserved."
 printf 'Backup: %s\n' "$BACKUP_DIR"
