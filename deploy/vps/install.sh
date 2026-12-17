@@ -439,6 +439,8 @@ set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 40 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 42 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 60 3200
 set_resource_default PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS 25 10
+# Remove the obsolete toggle from existing deployments; WARP is mandatory.
+sed -i '/^WARP_ENABLED=/d' "$COMPOSE_DIR/.env"
 chmod 600 "$COMPOSE_DIR/.env"
 
 prepare_warp_profile
@@ -477,6 +479,10 @@ docker compose pull vpn || fail "Could not pull the prebuilt VPN image. Check th
 
 say "Building the small admin image and starting all services..."
 docker compose up -d --build --remove-orphans || fail "Compose startup failed. Check: cd $COMPOSE_DIR && docker compose logs"
+
+# A changed bind-mounted WireGuard profile does not force Docker to recreate its namespace.
+say "Recreating WARP and VPN together to apply the validated dual-stack profile..."
+docker compose up -d --force-recreate warp vpn || fail "Could not recreate WARP and VPN. Check: cd $COMPOSE_DIR && docker compose logs warp vpn"
 
 say "Waiting for admin, VPN, mandatory WARP wrapper, and Caddy readiness..."
 READY=0
