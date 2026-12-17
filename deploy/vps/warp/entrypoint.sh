@@ -9,6 +9,16 @@ fi
 CONFIG=/etc/wireguard/wg0.conf
 [ -r "$CONFIG" ] || { echo "[warp] Missing WireGuard profile: $CONFIG" >&2; exit 1; }
 
+# Fail closed: the VPN must never start with an IPv4-only WARP profile.
+grep -Eq '^[[:space:]]*Address[[:space:]]*=.*[0-9.]+/[0-9]+.*:' "$CONFIG" || {
+  echo "[warp] Profile is missing its IPv6 interface address; refusing to start." >&2
+  exit 1
+}
+grep -Eq '^[[:space:]]*AllowedIPs[[:space:]]*=.*0\.0\.0\.0/0.*::/0' "$CONFIG" || {
+  echo "[warp] Profile is missing the IPv6 default route; refusing to start." >&2
+  exit 1
+}
+
 # Compose applies this namespace-scoped sysctl before the container starts.
 # In this Docker environment /proc/sys may be read-only, so patch wg-quick
 # to skip its redundant write (the value is already set by Compose).
@@ -28,10 +38,20 @@ fi
 chmod 0700 "$PATCHED_WG_QUICK"
 
 if ! ip link show wg0 >/dev/null 2>&1; then
-  echo "[warp] Bringing up the IPv4 WireGuard tunnel..."
+  echo "[warp] Bringing up the dual-stack WireGuard tunnel..."
   bash "$PATCHED_WG_QUICK" up "$CONFIG"
 else
   echo "[warp] Reusing the existing wg0 interface in the shared network namespace."
+  # A restarted sidecar can retain its network namespace and old interface.
+  # Never report healthy if that retained interface still has IPv4-only policy.
+  wg show wg0 allowed-ips | grep -Fq '::/0' || {
+    echo "[warp] Existing wg0 is still IPv4-only. Recreate the warp and vpn containers to apply the dual-stack profile." >&2
+    exit 1
+  }
+  ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1 || {
+    echo "[warp] Existing wg0 has no IPv6 route. Recreate the warp and vpn containers to apply the dual-stack profile." >&2
+    exit 1
+  }
 fi
 
 attempt=1

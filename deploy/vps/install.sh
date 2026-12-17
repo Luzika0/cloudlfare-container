@@ -157,19 +157,30 @@ command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for the Cloudfl
 # Create or reuse a WARP profile. New registrations require explicit ToS acceptance.
 prepare_warp_profile() {
   PROFILE_DEFAULT=/root/warp-setup/wg0.conf
-  PROFILE_SOURCE=${PNCAM_WARP_PROFILE:-$PROFILE_DEFAULT}
   WGCF_DIR=/root/warp-setup
   WGCF_ACCOUNT=$WGCF_DIR/wgcf-account.toml
   WGCF_PROFILE=$WGCF_DIR/wgcf-profile.conf
   WGCF_BIN=$WGCF_DIR/wgcf
   WGCF_VERSION=2.3.1
+  PROFILE_EXPLICIT=0
   mkdir -p "$WGCF_DIR"
   chmod 700 "$WGCF_DIR"
-  if [ -n "${PNCAM_WARP_PROFILE:-}" ] && [ ! -r "$PROFILE_SOURCE" ]; then fail "PNCAM_WARP_PROFILE is not readable."; fi
-  # Reuse the deployed profile before generating a new identity.
-  if [ ! -r "$PROFILE_SOURCE" ] && [ -r "$COMPOSE_DIR/warp/wg0.conf" ]; then PROFILE_SOURCE="$COMPOSE_DIR/warp/wg0.conf"; fi
-  if [ ! -r "$PROFILE_SOURCE" ] && [ -r "$WGCF_PROFILE" ]; then PROFILE_SOURCE="$WGCF_PROFILE"; fi
-  if [ ! -r "$PROFILE_SOURCE" ]; then
+
+  if [ -n "${PNCAM_WARP_PROFILE:-}" ]; then
+    PROFILE_SOURCE=$PNCAM_WARP_PROFILE
+    PROFILE_EXPLICIT=1
+    [ -r "$PROFILE_SOURCE" ] || fail "PNCAM_WARP_PROFILE is not readable."
+  elif [ -r "$WGCF_PROFILE" ]; then
+    PROFILE_SOURCE=$WGCF_PROFILE
+  elif [ -r "$PROFILE_DEFAULT" ]; then
+    PROFILE_SOURCE=$PROFILE_DEFAULT
+  elif [ -r "$COMPOSE_DIR/warp/wg0.conf" ]; then
+    PROFILE_SOURCE=$COMPOSE_DIR/warp/wg0.conf
+  else
+    PROFILE_SOURCE=
+  fi
+
+  download_wgcf() {
     case "$(uname -m)" in
       x86_64|amd64) WGCF_ARCH=amd64 ;;
       aarch64|arm64) WGCF_ARCH=arm64 ;;
@@ -178,19 +189,20 @@ prepare_warp_profile() {
     esac
     WGCF_ASSET=wgcf_${WGCF_VERSION}_linux_${WGCF_ARCH}
     WGCF_RELEASE_URL=https://github.com/ViRb3/wgcf/releases/download/v${WGCF_VERSION}
-    if [ ! -x "$WGCF_BIN" ]; then
-      say "Downloading wgcf v$WGCF_VERSION for $WGCF_ARCH..."
-      WGCF_CHECKSUMS=$(mktemp)
-      WGCF_DOWNLOAD=$(mktemp)
-      curl -fsSL "$WGCF_RELEASE_URL/checksums.txt" -o "$WGCF_CHECKSUMS" || fail "Could not download wgcf checksums."
-      curl -fL "$WGCF_RELEASE_URL/$WGCF_ASSET" -o "$WGCF_DOWNLOAD" || fail "Could not download wgcf for $WGCF_ARCH."
-      WGCF_EXPECTED=$(awk -v asset="$WGCF_ASSET" '$2 == asset {print $1}' "$WGCF_CHECKSUMS")
-      rm -f "$WGCF_CHECKSUMS"
-      [ -n "$WGCF_EXPECTED" ] || { rm -f "$WGCF_DOWNLOAD"; fail "No published SHA-256 checksum found for $WGCF_ASSET."; }
-      printf '%s  %s\n' "$WGCF_EXPECTED" "$WGCF_DOWNLOAD" | sha256sum -c - >/dev/null || { rm -f "$WGCF_DOWNLOAD"; fail "wgcf checksum verification failed."; }
-      install -m 700 "$WGCF_DOWNLOAD" "$WGCF_BIN"
-      rm -f "$WGCF_DOWNLOAD"
-    fi
+    WGCF_CHECKSUMS=$(mktemp)
+    WGCF_DOWNLOAD=$(mktemp)
+    curl -fsSL "$WGCF_RELEASE_URL/checksums.txt" -o "$WGCF_CHECKSUMS" || fail "Could not download wgcf checksums."
+    curl -fL "$WGCF_RELEASE_URL/$WGCF_ASSET" -o "$WGCF_DOWNLOAD" || fail "Could not download wgcf for $WGCF_ARCH."
+    WGCF_EXPECTED=$(awk -v asset="$WGCF_ASSET" '$2 == asset {print $1}' "$WGCF_CHECKSUMS")
+    rm -f "$WGCF_CHECKSUMS"
+    [ -n "$WGCF_EXPECTED" ] || { rm -f "$WGCF_DOWNLOAD"; fail "No published SHA-256 checksum found for $WGCF_ASSET."; }
+    printf '%s  %s\n' "$WGCF_EXPECTED" "$WGCF_DOWNLOAD" | sha256sum -c - >/dev/null || { rm -f "$WGCF_DOWNLOAD"; fail "wgcf checksum verification failed."; }
+    install -m 700 "$WGCF_DOWNLOAD" "$WGCF_BIN"
+    rm -f "$WGCF_DOWNLOAD"
+  }
+
+  generate_wgcf_profile() {
+    [ -x "$WGCF_BIN" ] || download_wgcf
     if [ ! -s "$WGCF_ACCOUNT" ]; then
       printf '\nCloudflare WARP registration requires accepting Cloudflare Terms of Service:\n'
       printf 'https://www.cloudflare.com/application/terms/\n'
@@ -205,17 +217,31 @@ prepare_warp_profile() {
     [ ! -f "$WGCF_ACCOUNT" ] || chmod 600 "$WGCF_ACCOUNT"
     [ ! -f "$WGCF_PROFILE" ] || chmod 600 "$WGCF_PROFILE"
     PROFILE_SOURCE=$WGCF_PROFILE
+  }
+
+  if [ -z "$PROFILE_SOURCE" ]; then
+    generate_wgcf_profile
   fi
-  [ -r "$PROFILE_SOURCE" ] || fail "No readable WARP WireGuard profile was created or supplied."
-  grep -Eq 'PrivateKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PrivateKey."
-  grep -Eq 'Address[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Address."
-  grep -Fq '[Peer]' "$PROFILE_SOURCE" || fail "WARP profile is missing [Peer]."
-  grep -Eq 'PublicKey[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing PublicKey."
-  grep -Eq 'Endpoint[[:space:]]*=' "$PROFILE_SOURCE" || fail "WARP profile is missing Endpoint."
-  chmod 600 "$PROFILE_SOURCE"
-  say "WARP profile is ready; its private key will not be displayed."
+
+  PROFILE_NORMALIZED=$WGCF_DIR/wg0-dualstack.conf
+  if ! python3 "$COMPOSE_DIR/warp/prepare-profile.py" "$PROFILE_SOURCE" "$PROFILE_NORMALIZED"; then
+    if [ "$PROFILE_EXPLICIT" = "1" ]; then
+      fail "The supplied WARP profile is not dual-stack. Supply a wgcf profile with both IPv4/IPv6 addresses and AllowedIPs 0.0.0.0/0, ::/0."
+    fi
+    if [ -s "$WGCF_ACCOUNT" ]; then
+      say "The saved profile is IPv4-only; regenerating it from the existing WARP account (no new registration)."
+      generate_wgcf_profile
+      python3 "$COMPOSE_DIR/warp/prepare-profile.py" "$PROFILE_SOURCE" "$PROFILE_NORMALIZED" ||
+        fail "wgcf did not generate a dual-stack profile. Existing WARP account and deployment files were preserved."
+    else
+      fail "The available profile is IPv4-only and no reusable wgcf account exists. Restore /root/warp-setup/wgcf-account.toml or provide a dual-stack PNCAM_WARP_PROFILE; no new account was registered."
+    fi
+  fi
+
+  chmod 600 "$PROFILE_NORMALIZED"
+  PROFILE_SOURCE=$PROFILE_NORMALIZED
+  say "Dual-stack WARP profile is ready; private key will not be displayed."
 }
-prepare_warp_profile
 # Persist BBR + fair queueing when the running kernel provides BBR.
 # This is a host TCP setting; it does not change VLESS or Docker service limits.
 configure_tcp_bbr() {
@@ -414,31 +440,21 @@ set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 60 3200
 set_resource_default PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS 25 10
 chmod 600 "$COMPOSE_DIR/.env"
 
-# Install the required WARP profile (IPv4 routing only; do not expose its private key).
+prepare_warp_profile
+
+# Install the required dual-stack WARP profile without exposing its private key.
 mkdir -p "$COMPOSE_DIR/warp"
 WARP_TARGET="$COMPOSE_DIR/warp/wg0.conf"
 [ ! -d "$WARP_TARGET" ] || rmdir "$WARP_TARGET" 2>/dev/null || fail "Unexpected non-empty directory at $WARP_TARGET"
 WARP_TEMP="$WARP_TARGET.tmp"
-awk '
-  /^\[Interface\][[:space:]]*$/ { section="interface"; print; next }
-  /^\[Peer\][[:space:]]*$/ { section="peer"; print; next }
-  section=="interface" && /^[[:space:]]*DNS[[:space:]]*=/ { next }
-  section=="interface" && /^[[:space:]]*Address[[:space:]]*=/ {
-    value=$0; sub(/^[^=]*=[[:space:]]*/, "", value); split(value, parts, ",")
-    gsub(/^[[:space:]]+|[[:space:]]+$/, "", parts[1])
-    if (parts[1] !~ /^[0-9.]+\/[0-9]+$/) exit 2
-    print "Address = " parts[1]; next
-  }
-  section=="peer" && /^[[:space:]]*AllowedIPs[[:space:]]*=/ { print "AllowedIPs = 0.0.0.0/0"; next }
-  { print }
-' "$PROFILE_SOURCE" > "$WARP_TEMP" || { rm -f "$WARP_TEMP"; fail "Could not prepare IPv4-only WARP profile."; }
-if ! grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$WARP_TEMP" ||
-   ! grep -Eq '^[[:space:]]*Address[[:space:]]*=[[:space:]]*[0-9.]+/[0-9]+' "$WARP_TEMP" ||
-   ! grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*$' "$WARP_TEMP" ||
+install -m 600 "$PROFILE_SOURCE" "$WARP_TEMP"
+if ! grep -Eq '^[[:space:]]*Address[[:space:]]*=.*[0-9.]+/[0-9]+.*:' "$WARP_TEMP" ||
+   ! grep -Eq '^[[:space:]]*AllowedIPs[[:space:]]*=.*0\.0\.0\.0/0.*::/0' "$WARP_TEMP" ||
+   ! grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$WARP_TEMP" ||
+   ! grep -Fq '[Peer]' "$WARP_TEMP" ||
    ! grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$WARP_TEMP" ||
-   ! grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$WARP_TEMP" ||
-   ! grep -Eq '^[[:space:]]*AllowedIPs[[:space:]]*=[[:space:]]*0\.0\.0\.0/0' "$WARP_TEMP"; then
-  rm -f "$WARP_TEMP"; fail "WARP profile is incomplete or unsupported."
+   ! grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$WARP_TEMP"; then
+  rm -f "$WARP_TEMP"; fail "Prepared WARP profile failed dual-stack validation."
 fi
 chmod 600 "$WARP_TEMP"
 mv -f "$WARP_TEMP" "$WARP_TARGET"
