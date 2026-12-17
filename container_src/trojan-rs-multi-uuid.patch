@@ -202,7 +202,7 @@ diff --git a/src/socks5.rs b/src/socks5.rs
 -/// so the first IPv4 attempt starts soon instead of after every AAAA record.
 +/// Order resolved addresses IPv4-first for single-address UDP consumers,
 +/// while retaining IPv6 fallback for TCP happy eyeballs.
-@@ -115,11 +115,11 @@ fn sort_addrs_for_happy_eyeballs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+@@ -115,12 +115,12 @@ fn sort_addrs_for_happy_eyeballs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
      let mut result = Vec::with_capacity(v6_addrs.len() + v4_addrs.len());
      let max_len = v6_addrs.len().max(v4_addrs.len());
      for i in 0..max_len {
