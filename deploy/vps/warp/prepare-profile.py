@@ -13,6 +13,10 @@ def normalize(source: str) -> str:
     section = ""
     addresses: list[str] = []
     allowed: list[str] = []
+    has_private_key = False
+    has_peer = False
+    has_public_key = False
+    has_endpoint = False
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("[") and stripped.endswith("]"):
@@ -21,10 +25,27 @@ def normalize(source: str) -> str:
         if "=" not in line:
             continue
         key, value = (part.strip() for part in line.split("=", 1))
-        if section == "[interface]" and key.lower() == "address":
+        if section == "[interface]" and key.lower() == "privatekey":
+            has_private_key = bool(value)
+        elif section == "[interface]" and key.lower() == "address":
             addresses.extend(part.strip() for part in value.split(",") if part.strip())
-        elif section == "[peer]" and key.lower() == "allowedips":
-            allowed.extend(part.strip() for part in value.split(",") if part.strip())
+        elif section == "[peer]":
+            has_peer = True
+            if key.lower() == "publickey":
+                has_public_key = bool(value)
+            elif key.lower() == "endpoint":
+                has_endpoint = bool(value)
+            elif key.lower() == "allowedips":
+                allowed.extend(part.strip() for part in value.split(",") if part.strip())
+
+    if not has_private_key:
+        raise ValueError("WARP profile is missing Interface PrivateKey.")
+    if not has_peer:
+        raise ValueError("WARP profile is missing [Peer] section.")
+    if not has_public_key:
+        raise ValueError("WARP profile is missing Peer PublicKey.")
+    if not has_endpoint:
+        raise ValueError("WARP profile is missing Peer Endpoint.")
 
     parsed_addresses: dict[int, list[str]] = {4: [], 6: []}
     for value in addresses:
