@@ -6,8 +6,6 @@ services:
     image: pncam-vps-warp:local
     container_name: pncam-vps-warp
     restart: unless-stopped
-    environment:
-      WARP_ENABLED: "${WARP_ENABLED:-0}"
     cap_drop:
       - ALL
     cap_add:
