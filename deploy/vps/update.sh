@@ -210,9 +210,6 @@ if [ "$READY" -ne 1 ]; then
   fail "Services did not become ready. Backup retained at $BACKUP_DIR. Do not run docker compose down -v."
 fi
 
-docker exec pncam-vps-warp /usr/local/bin/warp-healthcheck || fail "WARP egress verification failed. Backup retained at $BACKUP_DIR."
-
-say "Verifying the Rust VLESS WebSocket listener..."
 if ! docker exec pncam-vps-warp /usr/local/bin/warp-healthcheck; then
   fail "WARP egress verification failed. Backup retained at $BACKUP_DIR."
 fi
@@ -243,7 +240,8 @@ if status != "HTTP/1.1 101 Switching Protocols":
     raise SystemExit("VLESS WebSocket listener verification failed")
 PY
 then
-  fail "VLESS WebSocket listener verification failed. Check: cd $COMPOSE_DIR && docker compose logs vpn admin"
+  fail "VLESS WebSocket listener verification failed. Backup retained at $BACKUP_DIR. Check: cd $COMPOSE_DIR && docker compose logs vpn admin"
+fi
 
 say "Update successful. Dual-stack WARP is healthy, VLESS WebSocket is accepting upgrades, and persistent volumes were preserved."
 printf 'Backup: %s\n' "$BACKUP_DIR"
