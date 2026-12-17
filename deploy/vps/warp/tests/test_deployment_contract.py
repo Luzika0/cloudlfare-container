@@ -55,6 +55,10 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         self.assertIn("docker compose up -d --force-recreate warp vpn", UPDATER)
         self.assertIn("docker compose up -d --force-recreate caddy", UPDATER)
         self.assertIn("warp-healthcheck", UPDATER)
+        self.assertIn('grep -Eq \'^[[:space:]]*\\[Peer\\][[:space:]]*$\' "$COMPOSE_DIR/warp/wg0.conf"', UPDATER)
+        self.assertIn("sed -i '/^WARP_ENABLED=/d' \"$COMPOSE_DIR/.env\"", UPDATER)
+        self.assertIn("HTTP/1.1 101 Switching Protocols", UPDATER)
+        self.assertEqual(UPDATER.count("Update successful."), 1)
         self.assertNotIn("WARP_ENABLED=0", UPDATER)
         self.assertNotIn("WARP_ENABLED=1", UPDATER)
 
