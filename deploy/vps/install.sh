@@ -525,7 +525,7 @@ sock.settimeout(5)
 key = base64.b64encode(os.urandom(16)).decode()
 request = (
     "GET /ws HTTP/1.1\r\n"
-    "Host: vpn\r\n"
+    "Host: container\r\n"
     "Upgrade: websocket\r\n"
     "Connection: Upgrade\r\n"
     f"Sec-WebSocket-Key: {key}\r\n"
