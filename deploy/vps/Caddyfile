@@ -10,7 +10,14 @@
 
 	@admin path /admin* /api/*
 	handle @admin {
-		reverse_proxy admin:8081
+		reverse_proxy admin:8081 {
+			# The origin is DNS-only; prevent clients spoofing the login rate-limit IP.
+			header_up -X-Forwarded-For
+			header_up -X-Real-IP
+			header_up -CF-Connecting-IP
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Real-IP {remote_host}
+		}
 	}
 
 	@websocket path /ws
