@@ -9,6 +9,8 @@ INSTALLER = (VPS / "install.sh").read_text(encoding="utf-8")
 UPDATER = (VPS / "update.sh").read_text(encoding="utf-8")
 ENV_EXAMPLE = (VPS / ".env.example").read_text(encoding="utf-8")
 README = (VPS / "README.md").read_text(encoding="utf-8")
+CADDYFILE = (VPS / "Caddyfile").read_text(encoding="utf-8")
+GATEWAY = (VPS / "admin" / "gateway.py").read_text(encoding="utf-8")
 
 
 class MandatoryWarpDeploymentContractTests(unittest.TestCase):
@@ -53,6 +55,15 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         self.assertIn("warp-healthcheck", UPDATER)
         self.assertNotIn("WARP_ENABLED=0", UPDATER)
         self.assertNotIn("WARP_ENABLED=1", UPDATER)
+
+    def test_dns_only_caddy_overwrites_untrusted_client_ip_headers(self):
+        self.assertIn("header_up -CF-Connecting-IP", CADDYFILE)
+        self.assertIn("header_up -X-PNCAM-Client-IP", CADDYFILE)
+        self.assertIn("header_up X-PNCAM-Client-IP {remote_host}", CADDYFILE)
+        resolver = GATEWAY.split("def resolve_client_ip", 1)[1].split("\ndef admit", 1)[0]
+        self.assertIn('headers.get("X-PNCAM-Client-IP"', resolver)
+        self.assertNotIn('"CF-Connecting-IP"', resolver)
+        self.assertNotIn('"X-Real-IP"', resolver)
 
     def test_readme_documents_safe_dual_stack_upgrade_and_verification(self):
         self.assertIn("## Updating an existing VPS safely", README)
