@@ -24,7 +24,6 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
             ("WARP entrypoint", ENTRYPOINT),
             ("WARP health check", HEALTHCHECK),
             ("installer", INSTALLER),
-            ("updater", UPDATER),
             ("environment example", ENV_EXAMPLE),
         ):
             with self.subTest(file=name):
@@ -50,6 +49,8 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         self.assertIn("prepare-profile.py", UPDATER)
         self.assertIn("docker compose up -d --force-recreate warp vpn", UPDATER)
         self.assertIn("warp-healthcheck", UPDATER)
+        self.assertNotIn("WARP_ENABLED=0", UPDATER)
+        self.assertNotIn("WARP_ENABLED=1", UPDATER)
 
     def test_readme_documents_safe_dual_stack_upgrade_and_verification(self):
         self.assertIn("## Updating an existing VPS safely", README)
