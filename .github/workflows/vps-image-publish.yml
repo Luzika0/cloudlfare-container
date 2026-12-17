@@ -3,6 +3,7 @@ name: Build and publish VPS VPN image
 on:
   push:
     branches:
+      - main
       - vps
     paths:
       - "Dockerfile"
