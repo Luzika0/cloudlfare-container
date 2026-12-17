@@ -47,6 +47,8 @@ class MandatoryWarpDeploymentContractTests(unittest.TestCase):
         self.assertIn('python3 "$COMPOSE_DIR/warp/prepare-profile.py"', INSTALLER)
         self.assertIn("docker compose up -d --force-recreate warp vpn", INSTALLER)
         self.assertIn("docker compose up -d --force-recreate caddy", INSTALLER)
+        self.assertIn("warp-healthcheck", INSTALLER)
+        self.assertIn("HTTP/1.1 101 Switching Protocols", INSTALLER)
         self.assertNotIn("WARP_ENABLED=0", INSTALLER)
         self.assertNotIn("WARP_ENABLED=1", INSTALLER)
 
