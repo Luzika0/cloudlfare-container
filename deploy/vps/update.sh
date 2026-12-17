@@ -28,11 +28,6 @@ grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*$' "$COMPOSE_DIR/warp/wg0.conf" || fa
 grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$COMPOSE_DIR/warp/wg0.conf" || fail "WARP profile is missing Peer PublicKey."
 grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$COMPOSE_DIR/warp/wg0.conf" || fail "WARP profile is missing Peer Endpoint."
 
-if grep -q '^WARP_ENABLED=' "$COMPOSE_DIR/.env"; then
-  sed -i 's/^WARP_ENABLED=.*/WARP_ENABLED=1/' "$COMPOSE_DIR/.env"
-else
-  printf '\nWARP_ENABLED=1\n' >> "$COMPOSE_DIR/.env"
-fi
 chmod 0600 "$COMPOSE_DIR/.env" "$COMPOSE_DIR/warp/wg0.conf"
 
 umask 077
@@ -64,12 +59,27 @@ mkdir -p "$COMPOSE_DIR/warp"
 cp -p "$BACKUP_DIR/deploy-vps/warp/wg0.conf" "$COMPOSE_DIR/warp/wg0.conf"
 chmod 0600 "$COMPOSE_DIR/.env" "$COMPOSE_DIR/warp/wg0.conf"
 
-if grep -q '^WARP_ENABLED=' "$COMPOSE_DIR/.env"; then
-  sed -i 's/^WARP_ENABLED=.*/WARP_ENABLED=1/' "$COMPOSE_DIR/.env"
+# Normalize the existing profile before any service is restarted.
+# Prefer the active deployment identity; fall back only to saved local profiles.
+command -v python3 >/dev/null 2>&1 || fail "Python 3 is required to validate the dual-stack WARP profile."
+PROFILE_NORMALIZED="$WORK/wg0-dualstack.conf"
+PROFILE_READY=0
+if python3 "$COMPOSE_DIR/warp/prepare-profile.py" "$COMPOSE_DIR/warp/wg0.conf" "$PROFILE_NORMALIZED"; then
+  PROFILE_READY=1
 else
-  printf '\nWARP_ENABLED=1\n' >> "$COMPOSE_DIR/.env"
+  for candidate in /root/warp-setup/wgcf-profile.conf /root/warp-setup/wg0.conf; do
+    if [ -r "$candidate" ] && python3 "$COMPOSE_DIR/warp/prepare-profile.py" "$candidate" "$PROFILE_NORMALIZED"; then
+      say "Using a saved dual-stack WARP profile from $candidate."
+      PROFILE_READY=1
+      break
+    fi
+  done
 fi
-chmod 0600 "$COMPOSE_DIR/.env"
+[ "$PROFILE_READY" -eq 1 ] || fail "No dual-stack WARP profile is available. Update blocked before container recreation. Provide a profile with IPv4 + IPv6 addresses and 0.0.0.0/0 + ::/0, or regenerate one from the existing /root/warp-setup/wgcf-account.toml using the installer."
+install -m 0600 "$PROFILE_NORMALIZED" "$COMPOSE_DIR/warp/wg0.conf"
+# Remove the obsolete setting from old .env files; WARP has no direct-egress mode.
+sed -i '/^WARP_ENABLED=/d' "$COMPOSE_DIR/.env"
+chmod 0600 "$COMPOSE_DIR/.env" "$COMPOSE_DIR/warp/wg0.conf"
 
 cd "$COMPOSE_DIR"
 say "Validating Docker Compose configuration..."
@@ -78,11 +88,20 @@ docker compose config -q || fail "Compose validation failed. No containers have 
 say "Pulling the latest Rust VLESS image..."
 docker compose pull vpn || fail "Could not pull the latest Rust VLESS image. Backup: $BACKUP_DIR"
 
-say "Recreating application containers. Named persistent volumes will be retained..."
+say "Building and updating application services. Named persistent volumes will be retained..."
 if ! docker compose up -d --build --remove-orphans; then
   docker compose ps || true
   docker compose logs --tail=100 warp vpn admin dns-cache docker-proxy caddy || true
   fail "Compose update failed. Named volumes were not deleted. Configuration backup: $BACKUP_DIR"
+fi
+
+# A bind-mounted WireGuard file changing does not itself recreate the namespace.
+# Recreate both services so wg0 and the VPN's shared namespace use the new profile.
+say "Recreating WARP and VPN together to apply the dual-stack namespace..."
+if ! docker compose up -d --force-recreate warp vpn; then
+  docker compose ps || true
+  docker compose logs --tail=100 warp vpn || true
+  fail "WARP/VPN recreation failed. Named volumes were retained. Configuration backup: $BACKUP_DIR"
 fi
 
 say "Waiting for Admin, DNS cache, WARP, VLESS, and Caddy..."
