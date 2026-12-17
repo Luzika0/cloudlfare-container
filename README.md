@@ -51,7 +51,7 @@ The installer:
 
 1. Detects the supported Linux distribution and installs Docker Engine and Docker Compose.
 2. Prompts for a Cloudflare API token, zone, and VPN hostname, then creates or updates a DNS-only (grey-cloud) A record.
-3. Reuses an existing WARP profile when available, or downloads and checksum-verifies the pinned `wgcf` release, asks for Terms of Service acceptance, and generates a WireGuard profile.
+3. Reuses an existing WARP profile when available, or downloads and checksum-verifies the pinned `wgcf` release, asks for Terms of Service acceptance, and prepares a dual-stack IPv4 + IPv6 WireGuard profile.
 4. Downloads the current deployment into `/opt/pncam-vps` and configures the WARP wrapper and private DNS cache.
 5. Validates the Compose services, builds and starts the stack, and waits for the required health checks.
 
@@ -59,7 +59,7 @@ The Compose stack includes **WARP, Rust VLESS VPN, DNS cache, admin panel/API, r
 
 ### Existing installations and persistent data
 
-When updating an existing PN-CAM installation, review the installer's confirmation before proceeding. The installer preserves the existing `.env`, reuses an available WARP profile, and does not remove the named persistent Docker volumes. Compose may rebuild or recreate PN-CAM services as part of the update. **Do not run `docker compose down -v`** unless you intentionally want to delete persistent data.
+When updating an existing PN-CAM installation, use the [VPS updater](deploy/vps/update.sh). It creates a root-only backup, preserves `.env` and custom Caddyfile content while migrating the default trusted-header rules, and prefers the currently deployed WARP identity, validates dual-stack WARP, pulls the latest Rust image, recreates `warp` and `vpn` together, reloads Caddy with the hardened client-IP forwarding rules, and verifies WARP egress plus the VLESS WebSocket 101 response. It does not remove named persistent Docker volumes. **Do not run `docker compose down -v`** unless you intentionally want to delete persistent data.
 
 ### ✅ Finish setup
 

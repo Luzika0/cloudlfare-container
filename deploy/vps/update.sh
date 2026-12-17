@@ -17,6 +17,7 @@ command -v docker >/dev/null 2>&1 || fail "Docker is not installed."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose is unavailable."
 command -v curl >/dev/null 2>&1 || fail "curl is unavailable."
 command -v tar >/dev/null 2>&1 || fail "tar is unavailable."
+command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for dual-stack profile validation."
 command -v modprobe >/dev/null 2>&1 || fail "modprobe is required for the mandatory WARP wrapper."
 [ -c /dev/net/tun ] || fail "/dev/net/tun is unavailable. Update blocked."
 modprobe wireguard >/dev/null 2>&1 || fail "Host WireGuard support is unavailable. Update blocked."
@@ -28,11 +29,6 @@ grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*$' "$COMPOSE_DIR/warp/wg0.conf" || fa
 grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$COMPOSE_DIR/warp/wg0.conf" || fail "WARP profile is missing Peer PublicKey."
 grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$COMPOSE_DIR/warp/wg0.conf" || fail "WARP profile is missing Peer Endpoint."
 
-if grep -q '^WARP_ENABLED=' "$COMPOSE_DIR/.env"; then
-  sed -i 's/^WARP_ENABLED=.*/WARP_ENABLED=1/' "$COMPOSE_DIR/.env"
-else
-  printf '\nWARP_ENABLED=1\n' >> "$COMPOSE_DIR/.env"
-fi
 chmod 0600 "$COMPOSE_DIR/.env" "$COMPOSE_DIR/warp/wg0.conf"
 
 umask 077
@@ -47,42 +43,147 @@ chmod 0600 "$BACKUP_DIR/deploy-vps-before-update.tar.gz"
 
 WORK="$(mktemp -d)"
 cleanup() { rm -rf "$WORK"; }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 say "Downloading repository branch $BRANCH..."
 curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" -o "$WORK/repo.tar.gz"
 mkdir -p "$WORK/source"
 tar -xzf "$WORK/repo.tar.gz" --strip-components=1 -C "$WORK/source"
-[ -f "$WORK/source/deploy/vps/docker-compose.yml" ] || fail "Downloaded repository does not contain the VPS Compose file."
-[ -f "$WORK/source/deploy/vps/warp/Dockerfile" ] || fail "Downloaded repository does not contain the WARP wrapper."
+
+SOURCE_VPS="$WORK/source/deploy/vps"
+[ -f "$SOURCE_VPS/docker-compose.yml" ] || fail "Downloaded repository does not contain the VPS Compose file."
+[ -f "$SOURCE_VPS/warp/Dockerfile" ] || fail "Downloaded repository does not contain the WARP wrapper."
+[ -f "$SOURCE_VPS/warp/prepare-profile.py" ] || fail "Downloaded repository does not contain the WARP profile normalizer."
 
 say "Updating application files while preserving local secrets and persistent data..."
-cp -a "$WORK/source/deploy/vps/." "$COMPOSE_DIR/"
+cp -a "$SOURCE_VPS/." "$COMPOSE_DIR/"
 cp -p "$BACKUP_DIR/deploy-vps/.env" "$COMPOSE_DIR/.env"
 cp -p "$BACKUP_DIR/deploy-vps/Caddyfile" "$COMPOSE_DIR/Caddyfile"
 mkdir -p "$COMPOSE_DIR/warp"
 cp -p "$BACKUP_DIR/deploy-vps/warp/wg0.conf" "$COMPOSE_DIR/warp/wg0.conf"
 chmod 0600 "$COMPOSE_DIR/.env" "$COMPOSE_DIR/warp/wg0.conf"
 
-if grep -q '^WARP_ENABLED=' "$COMPOSE_DIR/.env"; then
-  sed -i 's/^WARP_ENABLED=.*/WARP_ENABLED=1/' "$COMPOSE_DIR/.env"
+# Migrate the previous DNS-only Caddy template while preserving custom file content.
+python3 - "$COMPOSE_DIR/Caddyfile" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+content = path.read_text(encoding="utf-8")
+content = content.replace(
+    "# Match the main Worker: forward Cloudflare's original visitor IP, not the proxy TCP peer.",
+    "# DNS-only VPS: discard client-supplied forwarding headers and trust the TCP peer.",
+)
+content = content.replace("{http.request.header.CF-Connecting-IP}", "{remote_host}")
+
+old_admin = (
+    "\t@admin path /admin* /api/*\n"
+    "\thandle @admin {\n"
+    "\t\treverse_proxy admin:8081\n"
+    "\t}\n"
+)
+new_admin = (
+    "\t@admin path /admin* /api/*\n"
+    "\thandle @admin {\n"
+    "\t\treverse_proxy admin:8081 {\n"
+    "\t\t\t# DNS-only origin: trust the TCP peer for login rate limiting.\n"
+    "\t\t\theader_up -X-Forwarded-For\n"
+    "\t\t\theader_up -X-Real-IP\n"
+    "\t\t\theader_up -CF-Connecting-IP\n"
+    "\t\t\theader_up X-Forwarded-For {remote_host}\n"
+    "\t\t\theader_up X-Real-IP {remote_host}\n"
+    "\t\t}\n"
+    "\t}\n"
+)
+content = content.replace(old_admin, new_admin)
+
+old_websocket = (
+    "\t@websocket path /ws\n"
+    "\thandle @websocket {\n"
+    "\t\treverse_proxy admin:8082 {\n"
+    "\t\t\t# DNS-only VPS: discard client-supplied forwarding headers and trust the TCP peer.\n"
+    "\t\t\theader_up X-PNCAM-Client-IP {remote_host}\n"
+    "\t\t\theader_up X-Real-IP {remote_host}\n"
+    "\t\t}\n"
+    "\t}\n"
+)
+new_websocket = (
+    "\t@websocket path /ws\n"
+    "\thandle @websocket {\n"
+    "\t\treverse_proxy admin:8082 {\n"
+    "\t\t\t# DNS-only VPS: trust only Caddy's TCP peer address.\n"
+    "\t\t\theader_up -CF-Connecting-IP\n"
+    "\t\t\theader_up -X-PNCAM-Client-IP\n"
+    "\t\t\theader_up -X-Real-IP\n"
+    "\t\t\theader_up X-PNCAM-Client-IP {remote_host}\n"
+    "\t\t\theader_up X-Real-IP {remote_host}\n"
+    "\t\t}\n"
+    "\t}\n"
+)
+content = content.replace(old_websocket, new_websocket)
+path.write_text(content, encoding="utf-8")
+PY
+
+# Normalize the active profile; use saved profiles only if the active one is IPv4-only.
+PROFILE_NORMALIZED="$WORK/wg0-dualstack.conf"
+PROFILE_READY=0
+if python3 "$COMPOSE_DIR/warp/prepare-profile.py" "$COMPOSE_DIR/warp/wg0.conf" "$PROFILE_NORMALIZED"; then
+  PROFILE_READY=1
 else
-  printf '\nWARP_ENABLED=1\n' >> "$COMPOSE_DIR/.env"
+  for candidate in /root/warp-setup/wgcf-profile.conf /root/warp-setup/wg0.conf; do
+    if [ -r "$candidate" ] && python3 "$COMPOSE_DIR/warp/prepare-profile.py" "$candidate" "$PROFILE_NORMALIZED"; then
+      say "Using a saved dual-stack WARP profile from $candidate."
+      PROFILE_READY=1
+      break
+    fi
+  done
 fi
-chmod 0600 "$COMPOSE_DIR/.env"
+[ "$PROFILE_READY" -eq 1 ] || fail "No dual-stack WARP profile is available. Update blocked before container recreation. Provide a profile with IPv4 + IPv6 addresses and 0.0.0.0/0 + ::/0, or regenerate one from the existing /root/warp-setup/wgcf-account.toml using the installer."
+
+install -m 0600 "$PROFILE_NORMALIZED" "$COMPOSE_DIR/warp/wg0.conf"
+grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$COMPOSE_DIR/warp/wg0.conf" || fail "Prepared WARP profile is missing PrivateKey."
+grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*$' "$COMPOSE_DIR/warp/wg0.conf" || fail "Prepared WARP profile is missing [Peer]."
+grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$COMPOSE_DIR/warp/wg0.conf" || fail "Prepared WARP profile is missing Peer PublicKey."
+grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$COMPOSE_DIR/warp/wg0.conf" || fail "Prepared WARP profile is missing Peer Endpoint."
+
+# Remove the obsolete setting from old .env files; WARP has no direct-egress mode.
+sed -i '/^WARP_ENABLED=/d' "$COMPOSE_DIR/.env"
+chmod 0600 "$COMPOSE_DIR/.env" "$COMPOSE_DIR/warp/wg0.conf"
 
 cd "$COMPOSE_DIR"
 say "Validating Docker Compose configuration..."
 docker compose config -q || fail "Compose validation failed. No containers have been recreated. Backup: $BACKUP_DIR"
+SERVICES="$(docker compose config --services)"
+for required in warp dns-cache vpn admin docker-proxy caddy; do
+  printf '%s\n' "$SERVICES" | grep -Fxq "$required" || fail "Compose is missing required service: $required."
+done
 
 say "Pulling the latest Rust VLESS image..."
 docker compose pull vpn || fail "Could not pull the latest Rust VLESS image. Backup: $BACKUP_DIR"
 
-say "Recreating application containers. Named persistent volumes will be retained..."
+say "Building and updating application services. Named persistent volumes will be retained..."
 if ! docker compose up -d --build --remove-orphans; then
   docker compose ps || true
   docker compose logs --tail=100 warp vpn admin dns-cache docker-proxy caddy || true
   fail "Compose update failed. Named volumes were not deleted. Configuration backup: $BACKUP_DIR"
+fi
+
+# A bind-mounted WireGuard file changing does not itself recreate the namespace.
+say "Recreating WARP and VPN together to apply the dual-stack namespace..."
+if ! docker compose up -d --force-recreate warp vpn; then
+  docker compose ps || true
+  docker compose logs --tail=100 warp vpn || true
+  fail "WARP/VPN recreation failed. Named volumes were retained. Configuration backup: $BACKUP_DIR"
+fi
+
+say "Recreating Caddy to apply the trusted client-IP forwarding rules..."
+if ! docker compose up -d --force-recreate caddy; then
+  docker compose ps || true
+  docker compose logs --tail=100 caddy || true
+  fail "Caddy recreation failed. Named volumes were retained. Configuration backup: $BACKUP_DIR"
 fi
 
 say "Waiting for Admin, DNS cache, WARP, VLESS, and Caddy..."
@@ -109,7 +210,39 @@ if [ "$READY" -ne 1 ]; then
   fail "Services did not become ready. Backup retained at $BACKUP_DIR. Do not run docker compose down -v."
 fi
 
-docker exec pncam-vps-warp /usr/local/bin/warp-healthcheck || fail "WARP egress verification failed. Backup retained at $BACKUP_DIR."
-say "Update successful. Mandatory WARP is healthy, VLESS is running, and persistent volumes were preserved."
+if ! docker exec pncam-vps-warp /usr/local/bin/warp-healthcheck; then
+  fail "WARP egress verification failed. Backup retained at $BACKUP_DIR."
+fi
+
+say "Verifying the Rust VLESS WebSocket listener..."
+if ! docker exec -i pncam-vps-admin python3 - <<'PY'
+import base64
+import os
+import socket
+
+sock = socket.create_connection(("vpn", 8080), timeout=5)
+sock.settimeout(5)
+key = base64.b64encode(os.urandom(16)).decode()
+request = (
+    "GET /ws HTTP/1.1\r\n"
+    "Host: vpn\r\n"
+    "Upgrade: websocket\r\n"
+    "Connection: Upgrade\r\n"
+    f"Sec-WebSocket-Key: {key}\r\n"
+    "Sec-WebSocket-Version: 13\r\n\r\n"
+)
+sock.sendall(request.encode())
+response = sock.recv(4096).decode(errors="replace")
+sock.close()
+status = response.split("\r\n", 1)[0]
+print(status)
+if status != "HTTP/1.1 101 Switching Protocols":
+    raise SystemExit("VLESS WebSocket listener verification failed")
+PY
+then
+  fail "VLESS WebSocket listener verification failed. Backup retained at $BACKUP_DIR. Check: cd $COMPOSE_DIR && docker compose logs vpn admin"
+fi
+
+say "Update successful. Dual-stack WARP is healthy, VLESS WebSocket is accepting upgrades, and persistent volumes were preserved."
 printf 'Backup: %s\n' "$BACKUP_DIR"
 printf 'Status: cd %s && docker compose ps\n' "$COMPOSE_DIR"

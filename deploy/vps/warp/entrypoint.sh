@@ -1,13 +1,26 @@
 #!/bin/sh
 set -eu
 
-if [ "${WARP_ENABLED:-0}" != "1" ]; then
-  echo "[warp] WARP disabled; retaining the normal Docker IPv4 route."
-  while :; do sleep 3600; done
-fi
-
 CONFIG=/etc/wireguard/wg0.conf
 [ -r "$CONFIG" ] || { echo "[warp] Missing WireGuard profile: $CONFIG" >&2; exit 1; }
+
+# Validate the complete WireGuard profile before creating the tunnel.
+grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=[[:space:]]*[^[:space:]]+' "$CONFIG" || {
+  echo "[warp] Profile is missing its Interface PrivateKey; refusing to start." >&2
+  exit 1
+}
+grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*$' "$CONFIG" || {
+  echo "[warp] Profile is missing its Peer section; refusing to start." >&2
+  exit 1
+}
+grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=[[:space:]]*[^[:space:]]+' "$CONFIG" || {
+  echo "[warp] Profile is missing its Peer PublicKey; refusing to start." >&2
+  exit 1
+}
+grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=[[:space:]]*[^[:space:]]+' "$CONFIG" || {
+  echo "[warp] Profile is missing its Peer Endpoint; refusing to start." >&2
+  exit 1
+}
 
 # Fail closed: the VPN must never start with an IPv4-only WARP profile.
 grep -Eq '^[[:space:]]*Address[[:space:]]*=.*[0-9.]+/[0-9]+.*:' "$CONFIG" || {

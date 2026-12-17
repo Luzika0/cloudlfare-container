@@ -10,15 +10,25 @@
 
 	@admin path /admin* /api/*
 	handle @admin {
-		reverse_proxy admin:8081
+		reverse_proxy admin:8081 {
+			# The origin is DNS-only; prevent clients spoofing the login rate-limit IP.
+			header_up -X-Forwarded-For
+			header_up -X-Real-IP
+			header_up -CF-Connecting-IP
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Real-IP {remote_host}
+		}
 	}
 
 	@websocket path /ws
 	handle @websocket {
 		reverse_proxy admin:8082 {
-			# Match the main Worker: forward Cloudflare's original visitor IP, not the proxy TCP peer.
-			header_up X-PNCAM-Client-IP {http.request.header.CF-Connecting-IP}
-			header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+			# DNS-only VPS: discard client-supplied forwarding headers and trust the TCP peer.
+			header_up -CF-Connecting-IP
+			header_up -X-PNCAM-Client-IP
+			header_up -X-Real-IP
+			header_up X-PNCAM-Client-IP {remote_host}
+			header_up X-Real-IP {remote_host}
 		}
 	}
 

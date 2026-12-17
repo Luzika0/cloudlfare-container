@@ -51,6 +51,12 @@ jobs:
           BOOTSTRAP_UUID: 00000000-0000-4000-8000-000000000001
           SETUP_TOKEN: ci-only-test-token
         run: docker compose config --quiet
+      - name: Validate Caddy reverse-proxy configuration
+        run: |
+          docker run --rm \
+            -e DOMAIN=vpn.example.com \
+            -v "$PWD/deploy/vps/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
       - name: Build and validate VPS DNS cache image
         run: docker build -f deploy/vps/dns-cache/Dockerfile -t pncam-dns-cache-ci deploy/vps/dns-cache
       - name: Build WARP sidecar image
@@ -95,5 +101,3 @@ jobs:
 
           asyncio.run(main())
           PY
-      - name: Build Rust VLESS runtime image
-        run: docker build -f Dockerfile -t pncam-vless-ci .

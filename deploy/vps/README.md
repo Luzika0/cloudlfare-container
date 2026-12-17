@@ -43,14 +43,14 @@ The installer installs Docker Engine and the Docker Compose plugin on the host. 
 
 | Service | Purpose |
 |---|---|
-| `warp` | Optional Cloudflare WARP WireGuard egress namespace; provides the private `vpn` network alias |
-| `vpn` | Rust VLESS WebSocket engine; shares the WARP namespace when enabled |
+| `warp` | Mandatory Cloudflare WARP WireGuard egress namespace; provides the private `vpn` network alias |
+| `vpn` | Rust VLESS WebSocket engine; shares the mandatory WARP namespace |
 | `dns-cache` | Local Unbound DNS cache; prewarms common YouTube, Google, Facebook, Instagram, and WhatsApp hostnames |
 | `admin` | Admin API and web panel; SQLite database stored on a persistent volume |
 | `docker-proxy` | Private, restricted Docker API proxy used to restart the VPN after account changes |
 | `caddy` | Public HTTPS reverse proxy and automatic certificate renewal |
 
-Caddy routes `/admin` and `/api/*` to the admin service and `/ws` to the Rust VPN service. Port 8080 is not published publicly. The VPN container sends DNS queries to the private `dns-cache` service; the resolver is not exposed to the public internet.
+Caddy routes `/admin` and `/api/*` to the admin service. The `/ws` route goes through the admin admission gateway, which validates account access and forwards accepted WebSocket sessions to the Rust VPN engine. Port 8080 is not published publicly. The VPN container sends DNS queries to the private `dns-cache` service; the resolver is not exposed to the public internet.
 
 ## DNS, firewall, and TLS
 
@@ -65,6 +65,8 @@ Required Cloudflare API token permissions:
 The token is used by the installer only and is not written to the deployment files.
 
 Because this deployment is DNS-only, Caddy obtains a normal publicly trusted Let's Encrypt certificate. A Cloudflare Origin CA certificate is not trusted by ordinary VPN clients when they connect directly to a DNS-only VPS; Origin CA is intended for the Cloudflare-proxy-to-origin connection.
+
+The VPS is reached directly, not through Cloudflare's reverse proxy. Caddy removes incoming `CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP`, and `X-PNCAM-Client-IP` headers. It sets `X-Forwarded-For` from the TCP peer for admin login throttling and sets `X-PNCAM-Client-IP` from that same peer for VPN per-IP limits. The admission gateway trusts only the Caddy-overwritten `X-PNCAM-Client-IP`; client-supplied forwarding headers are not trusted.
 
 Before installation, allow inbound **TCP 80 and TCP 443** in the VPS provider firewall and host firewall. UDP 443 is optional for HTTP/3; the VLESS WebSocket connection uses TCP 443. The DNS record must resolve to this VPS.
 
@@ -95,8 +97,8 @@ The installer will:
 5. Creates or updates a DNS-only A record to the VPS public IPv4 address.
 6. Downloads the VPS deployment into `/opt/pncam-vps`.
 7. Generates a bootstrap VPN UUID and a one-time admin setup token.
-8. Ensures a WARP profile exists. It reuses `/root/warp-setup/wg0.conf` or `/root/warp-setup/wgcf-profile.conf` when present; otherwise it downloads and checksum-verifies `wgcf`, asks you to accept Cloudflare Terms of Service, registers a WARP device, and generates the profile. You can supply another profile path with `PNCAM_WARP_PROFILE=/path/to/wg0.conf`. The installer normalizes the profile to dual-stack IPv4 + IPv6, stores it with mode `600`, and never prints the private key. It reuses the existing wgcf account to regenerate an IPv6-enabled profile when the saved deployment copy is IPv4-only; it does not silently register a new account.
-9. Validates Compose, builds the stack, and waits for the mandatory WARP health check before VLESS starts.
+8. Ensures a complete dual-stack WARP profile exists. On upgrades it first reuses the deployed `warp/wg0.conf`, then checks `/root/warp-setup/wgcf-profile.conf` and `/root/warp-setup/wg0.conf`; otherwise it downloads and checksum-verifies `wgcf`, asks you to accept Cloudflare Terms of Service, registers a WARP device, and generates the profile. You can supply another profile path with `PNCAM_WARP_PROFILE=/path/to/wg0.conf`. The normalizer validates the interface key, peer key, endpoint, IPv4/IPv6 addresses, and both default routes, stores the profile with mode `600`, and never prints the private key. It reuses the existing wgcf account to regenerate an IPv6-enabled profile when the saved deployment copy is IPv4-only; it does not silently register a new account.
+9. Validates Compose, builds the stack, recreates `warp` and `vpn` together plus Caddy, waits for the mandatory dual-stack WARP health check, and verifies the VLESS WebSocket listener returns `101 Switching Protocols`.
 
 ### 3. Create your administrator account
 
@@ -146,9 +148,93 @@ vless://UUID@104.18.36.89:443?encryption=none&security=tls&sni=vpn.example.com&t
 
 WARP is mandatory for all outbound traffic created by the Rust VLESS engine. The installer uses a wgcf-generated WireGuard profile and an isolated Docker sidecar; the Rust container shares that sidecar's network namespace. Caddy, the admin gateway, DNS cache, account enforcement, and persistent volumes remain separate.
 
-The installer automatically reuses `/root/warp-setup/wg0.conf` or `/root/warp-setup/wgcf-profile.conf`. If neither exists, it downloads the pinned wgcf release, verifies its SHA-256 checksum, asks you to accept Cloudflare Terms of Service, registers a WARP device, and generates a profile. An existing `/root/warp-setup/wgcf-account.toml` is reused to avoid unnecessary device registrations. You may supply a profile elsewhere with `PNCAM_WARP_PROFILE=/path/to/wg0.conf`. The installer preserves both the IPv4 and IPv6 interface addresses and routes `0.0.0.0/0` plus `::/0` through the same WireGuard tunnel. It removes profile DNS overrides, stores the profile with mode `600`, and enables IPv6 only inside the isolated WARP network namespace. The WARP health check requires successful IPv4 and IPv6 requests to Cloudflare's trace endpoint with `warp=on`; VLESS does not start if either family is unavailable. The VPN shares the WARP namespace, so IPv6 is not allowed to fall back to the VPS's direct network route. When upgrading an existing IPv4-only deployment, recreate both `warp` and `vpn` together so the new network namespace and IPv6 routes are applied: `docker compose up -d --force-recreate warp vpn`.
+On upgrades, the installer first reuses the currently deployed `/opt/pncam-vps/deploy/vps/warp/wg0.conf` to preserve the active WARP identity, then checks `/root/warp-setup/wgcf-profile.conf` and `/root/warp-setup/wg0.conf`. If neither exists, it downloads the pinned wgcf release, verifies its SHA-256 checksum, asks you to accept Cloudflare Terms of Service, registers a WARP device, and generates a profile. An existing `/root/warp-setup/wgcf-account.toml` is reused to avoid unnecessary device registrations. You may supply a profile elsewhere with `PNCAM_WARP_PROFILE=/path/to/wg0.conf`. The installer preserves both the IPv4 and IPv6 interface addresses and routes `0.0.0.0/0` plus `::/0` through the same WireGuard tunnel. It removes profile DNS overrides, stores the profile with mode `600`, and enables IPv6 only inside the isolated WARP network namespace. The WARP health check requires successful IPv4 and IPv6 requests to Cloudflare's trace endpoint with `warp=on`; VLESS does not start if either family is unavailable. The VPN shares the WARP namespace, so IPv6 is not allowed to fall back to the VPS's direct network route. When upgrading an existing IPv4-only deployment, recreate both `warp` and `vpn` together so the new network namespace and IPv6 routes are applied: `docker compose up -d --force-recreate warp vpn`.
 
-If the WARP check fails, VLESS will not start on a fresh deployment. Do not disable the health check to work around a failed tunnel. WARP can change routing latency and throughput; measure client performance after enabling it. To disable WARP, set `WARP_ENABLED=0` in `.env` and run `docker compose up -d`.
+If the WARP check fails, VLESS will not start. Do not bypass or disable the health check: this deployment has no supported direct-egress mode. WARP can change routing latency and throughput, so measure client performance after deployment. The VPN shares the WARP network namespace and must never be allowed to fall back to the VPS direct route.
+
+## Updating an existing VPS safely
+
+Run this on the VPS as root. The preferred update path is the repository's VPS updater. Download and run it as root; it creates a root-only backup, preserves `.env` and custom Caddyfile content while migrating the default trusted-header rules, and prefers the currently deployed WARP identity, validates a dual-stack profile, pulls the latest Rust image, rebuilds local support services, explicitly recreates `warp` and `vpn` together, recreates Caddy to apply the updated trusted-header rules, and verifies WARP egress plus the VLESS WebSocket 101 response:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/main/deploy/vps/update.sh -o /tmp/pncam-vps-update.sh
+sh /tmp/pncam-vps-update.sh
+```
+
+The updater refuses to restart services if it cannot prepare a dual-stack profile. It first tries the currently deployed profile, then the saved `/root/warp-setup/wgcf-profile.conf` and `/root/warp-setup/wg0.conf`. If none is dual-stack, resolve that profile prerequisite before retrying; it does not silently create a replacement WARP identity.
+
+The manual overlay procedure below is an alternative when you need to update deployment files without running the updater:
+
+```sh
+set -eu
+cd /opt/pncam-vps/deploy/vps
+umask 077
+
+BACKUP="/root/pncam-vps-before-update-$(date +%Y%m%d-%H%M%S).tar.gz"
+tar -czf "$BACKUP" .
+chmod 600 "$BACKUP"
+echo "Backup saved: $BACKUP"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+curl -fsSL https://github.com/Luzika0/cloudlfare-container/archive/refs/heads/main.tar.gz -o "$TMP/main.tar.gz"
+tar -xzf "$TMP/main.tar.gz" -C "$TMP"
+SRC="$TMP/cloudlfare-container-main/deploy/vps"
+
+test -f "$SRC/install.sh"
+test -f "$SRC/warp/prepare-profile.py"
+test -f "$SRC/warp/entrypoint.sh"
+test -f "$SRC/warp/healthcheck.sh"
+
+# Overlay tracked deployment files. Existing .env and warp/wg0.conf stay in place.
+cp -a "$SRC/." /opt/pncam-vps/deploy/vps/
+chmod 600 .env warp/wg0.conf
+
+docker compose config -q
+docker compose pull vpn
+docker compose up -d --build --remove-orphans
+docker compose up -d --force-recreate warp vpn
+docker compose up -d --force-recreate caddy
+docker compose ps
+```
+
+### Upgrade an existing IPv4-only WARP profile
+
+The current deployment requires a dual-stack profile. If `/root/warp-setup/wgcf-profile.conf` already contains both an IPv4 and IPv6 address plus both default routes, prepare and install it as follows:
+
+```sh
+cd /opt/pncam-vps/deploy/vps
+python3 warp/prepare-profile.py /root/warp-setup/wgcf-profile.conf /tmp/wg0-dualstack.conf
+install -m 600 /tmp/wg0-dualstack.conf warp/wg0.conf
+docker compose config -q
+docker compose up -d --force-recreate warp vpn
+docker compose ps
+```
+
+If the saved profile is IPv4-only, do not copy it into place. Use the installer to regenerate a dual-stack profile from the existing `/root/warp-setup/wgcf-account.toml`; it will not silently register a new WARP device. If no reusable account or dual-stack profile exists, stop and resolve that prerequisite before restarting the VPN.
+
+### Verify the live WARP tunnel
+
+```sh
+# Both addresses must be present.
+docker exec pncam-vps-warp ip -4 addr show dev wg0
+docker exec pncam-vps-warp ip -6 addr show dev wg0
+
+# Both default routes must be allowed through WireGuard.
+docker exec pncam-vps-warp wg show wg0 allowed-ips
+
+# Both commands must print warp=on.
+docker exec pncam-vps-warp sh -lc 'curl -4fsS --max-time 15 https://www.cloudflare.com/cdn-cgi/trace | grep -E "^(ip|warp)="'
+docker exec pncam-vps-warp sh -lc 'curl -6fsS --max-time 15 https://www.cloudflare.com/cdn-cgi/trace | grep -E "^(ip|warp)="'
+
+# WARP must be healthy and the VPN container must be running.
+docker inspect pncam-vps-warp --format '{{.State.Health.Status}}'
+docker compose ps
+```
+
+The VLESS WebSocket endpoint should also return `HTTP/1.1 101 Switching Protocols` when tested through the private admin-to-VPN network path. Test a real client after the server-side checks pass.
+
+**Data safety:** these update commands do not run `docker compose down -v`. Never use `down -v` for an update; it deletes the persistent account database, UUID data, and Caddy certificate volumes.
 
 ## VPS operations
 
@@ -170,8 +256,9 @@ docker compose logs --tail=100 dns-cache
 # Query the local resolver from the VPN container
 docker compose exec vpn sh -c 'cat /etc/resolv.conf; getent ahostsv4 youtube.com; getent ahostsv4 facebook.com'
 
-# Rebuild and update from the checked-out deployment files
-docker compose up -d --build
+# Pull the latest published Rust VPN image and rebuild local support images
+docker compose pull vpn
+docker compose up -d --build --remove-orphans
 
 # Stop containers but keep persistent data
 docker compose down

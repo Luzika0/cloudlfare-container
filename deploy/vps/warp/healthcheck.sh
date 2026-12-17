@@ -1,10 +1,6 @@
 #!/bin/sh
 set -eu
 
-if [ "${WARP_ENABLED:-0}" != "1" ]; then
-  exit 0
-fi
-
 ip link show wg0 >/dev/null 2>&1 || exit 1
 ip -4 route get 1.1.1.1 >/dev/null 2>&1 || exit 1
 ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1 || exit 1

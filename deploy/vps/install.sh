@@ -154,6 +154,15 @@ ensure_docker_compose() {
 ensure_docker_compose
 command -v python3 >/dev/null 2>&1 || fail "Python 3 is required for the Cloudflare DNS setup step."
 
+# Confirm an existing installation before changing BBR settings or Cloudflare DNS.
+if [ -e "$INSTALL_DIR" ] && [ -f "$COMPOSE_DIR/.env" ]; then
+  say "Existing installation found at $INSTALL_DIR."
+  printf 'For a normal upgrade, use %s/update.sh to preserve custom Caddy settings.\n' "$COMPOSE_DIR"
+  printf 'Continue with the installer? It preserves .env/WARP identity but replaces the Caddyfile. [y/N] '
+  IFS= read -r answer
+  [ "$answer" = "y" ] || [ "$answer" = "Y" ] || fail "Installation cancelled before DNS or network settings were changed."
+fi
+
 # Create or reuse a WARP profile. New registrations require explicit ToS acceptance.
 prepare_warp_profile() {
   PROFILE_DEFAULT=/root/warp-setup/wg0.conf
@@ -170,12 +179,13 @@ prepare_warp_profile() {
     PROFILE_SOURCE=$PNCAM_WARP_PROFILE
     PROFILE_EXPLICIT=1
     [ -r "$PROFILE_SOURCE" ] || fail "PNCAM_WARP_PROFILE is not readable."
+  elif [ -r "$COMPOSE_DIR/warp/wg0.conf" ]; then
+    # Preserve the currently deployed WARP identity on upgrades.
+    PROFILE_SOURCE=$COMPOSE_DIR/warp/wg0.conf
   elif [ -r "$WGCF_PROFILE" ]; then
     PROFILE_SOURCE=$WGCF_PROFILE
   elif [ -r "$PROFILE_DEFAULT" ]; then
     PROFILE_SOURCE=$PROFILE_DEFAULT
-  elif [ -r "$COMPOSE_DIR/warp/wg0.conf" ]; then
-    PROFILE_SOURCE=$COMPOSE_DIR/warp/wg0.conf
   else
     PROFILE_SOURCE=
   fi
@@ -368,14 +378,6 @@ DNS_ACTION="$(printf '%s' "$DNS_RESULT" | cut -d'|' -f3)"
 [ -n "$DOMAIN" ] && [ -n "$VPS_IP" ] || fail "Could not read Cloudflare DNS result."
 say "DNS record $DNS_ACTION: $DOMAIN -> $VPS_IP (DNS-only)."
 
-if [ -e "$INSTALL_DIR" ]; then
-  say "Existing installation found at $INSTALL_DIR."
-  if [ -f "$COMPOSE_DIR/.env" ]; then
-    printf 'Keep existing .env and update application files? [y/N] '
-    read -r answer
-    [ "$answer" = "y" ] || [ "$answer" = "Y" ] || fail "Installation cancelled; existing files were not changed."
-  fi
-fi
 mkdir -p "$INSTALL_DIR"
 TMP_ARCHIVE="$(mktemp)"
 trap 'rm -f "$TMP_ARCHIVE"' EXIT HUP INT TERM
@@ -438,6 +440,8 @@ set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 40 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 42 3200
 set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 60 3200
 set_resource_default PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS 25 10
+# Remove the obsolete toggle from existing deployments; WARP is mandatory.
+sed -i '/^WARP_ENABLED=/d' "$COMPOSE_DIR/.env"
 chmod 600 "$COMPOSE_DIR/.env"
 
 prepare_warp_profile
@@ -458,15 +462,8 @@ if ! grep -Eq '^[[:space:]]*Address[[:space:]]*=.*[0-9.]+/[0-9]+.*:' "$WARP_TEMP
 fi
 chmod 600 "$WARP_TEMP"
 mv -f "$WARP_TEMP" "$WARP_TARGET"
-if grep -q '^WARP_ENABLED=' "$COMPOSE_DIR/.env"; then
-  sed -i 's/^WARP_ENABLED=.*/WARP_ENABLED=1/' "$COMPOSE_DIR/.env"
-else
-  printf 'WARP_ENABLED=1\n' >> "$COMPOSE_DIR/.env"
-fi
 chmod 600 "$COMPOSE_DIR/.env"
-WARP_ENABLED=1
-say "Mandatory WARP wrapper profile configured."
-WARP_ENABLED=1
+say "Mandatory dual-stack WARP profile configured."
 
 say "Validating Docker Compose configuration..."
 cd "$COMPOSE_DIR"
@@ -483,6 +480,11 @@ docker compose pull vpn || fail "Could not pull the prebuilt VPN image. Check th
 
 say "Building the small admin image and starting all services..."
 docker compose up -d --build --remove-orphans || fail "Compose startup failed. Check: cd $COMPOSE_DIR && docker compose logs"
+
+# A changed bind-mounted WireGuard profile does not force Docker to recreate its namespace.
+say "Recreating WARP and VPN together to apply the validated dual-stack profile..."
+docker compose up -d --force-recreate warp vpn || fail "Could not recreate WARP and VPN. Check: cd $COMPOSE_DIR && docker compose logs warp vpn"
+docker compose up -d --force-recreate caddy || fail "Could not recreate Caddy with the updated reverse-proxy configuration."
 
 say "Waiting for admin, VPN, mandatory WARP wrapper, and Caddy readiness..."
 READY=0
@@ -506,6 +508,39 @@ if [ "$READY" -ne 1 ]; then
   docker compose ps || true
   docker compose logs --tail=80 warp dns-cache admin vpn docker-proxy caddy || true
   fail "Services did not become ready within 180 seconds. Review the logs above, fix the reported issue, then run: docker compose up -d --build"
+fi
+
+if ! docker exec pncam-vps-warp /usr/local/bin/warp-healthcheck; then
+  fail "Dual-stack WARP egress verification failed. Check: cd $COMPOSE_DIR && docker compose logs warp"
+fi
+
+say "Verifying the Rust VLESS WebSocket listener..."
+if ! docker exec -i pncam-vps-admin python3 - <<'PY'
+import base64
+import os
+import socket
+
+sock = socket.create_connection(("vpn", 8080), timeout=5)
+sock.settimeout(5)
+key = base64.b64encode(os.urandom(16)).decode()
+request = (
+    "GET /ws HTTP/1.1\r\n"
+    "Host: vpn\r\n"
+    "Upgrade: websocket\r\n"
+    "Connection: Upgrade\r\n"
+    f"Sec-WebSocket-Key: {key}\r\n"
+    "Sec-WebSocket-Version: 13\r\n\r\n"
+)
+sock.sendall(request.encode())
+response = sock.recv(4096).decode(errors="replace")
+sock.close()
+status = response.split("\r\n", 1)[0]
+print(status)
+if status != "HTTP/1.1 101 Switching Protocols":
+    raise SystemExit("VLESS WebSocket listener verification failed")
+PY
+then
+  fail "VLESS WebSocket listener verification failed. Check: cd $COMPOSE_DIR && docker compose logs vpn admin"
 fi
 
 ADMIN_CONFIGURED="$(docker compose exec -T admin python -c 'import sqlite3; c=sqlite3.connect("/data/pncam.sqlite3"); print("yes" if c.execute("SELECT 1 FROM admin WHERE id=1").fetchone() else "no")' 2>/dev/null)" || fail "Could not verify first-run administrator setup state."
