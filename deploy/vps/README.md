@@ -97,8 +97,8 @@ The installer will:
 5. Creates or updates a DNS-only A record to the VPS public IPv4 address.
 6. Downloads the VPS deployment into `/opt/pncam-vps`.
 7. Generates a bootstrap VPN UUID and a one-time admin setup token.
-8. Ensures a WARP profile exists. It reuses `/root/warp-setup/wg0.conf` or `/root/warp-setup/wgcf-profile.conf` when present; otherwise it downloads and checksum-verifies `wgcf`, asks you to accept Cloudflare Terms of Service, registers a WARP device, and generates the profile. You can supply another profile path with `PNCAM_WARP_PROFILE=/path/to/wg0.conf`. The installer normalizes the profile to dual-stack IPv4 + IPv6, stores it with mode `600`, and never prints the private key. It reuses the existing wgcf account to regenerate an IPv6-enabled profile when the saved deployment copy is IPv4-only; it does not silently register a new account.
-9. Validates Compose, builds the stack, and waits for the mandatory WARP health check before VLESS starts.
+8. Ensures a complete dual-stack WARP profile exists. On upgrades it first reuses the deployed `warp/wg0.conf`, then checks `/root/warp-setup/wgcf-profile.conf` and `/root/warp-setup/wg0.conf`; otherwise it downloads and checksum-verifies `wgcf`, asks you to accept Cloudflare Terms of Service, registers a WARP device, and generates the profile. You can supply another profile path with `PNCAM_WARP_PROFILE=/path/to/wg0.conf`. The normalizer validates the interface key, peer key, endpoint, IPv4/IPv6 addresses, and both default routes, stores the profile with mode `600`, and never prints the private key. It reuses the existing wgcf account to regenerate an IPv6-enabled profile when the saved deployment copy is IPv4-only; it does not silently register a new account.
+9. Validates Compose, builds the stack, recreates `warp` and `vpn` together plus Caddy, waits for the mandatory dual-stack WARP health check, and verifies the VLESS WebSocket listener returns `101 Switching Protocols`.
 
 ### 3. Create your administrator account
 
