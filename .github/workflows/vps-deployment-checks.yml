@@ -1,0 +1,42 @@
+name: VPS deployment checks
+
+on:
+  pull_request:
+    paths:
+      - "deploy/vps/**"
+      - ".github/workflows/vps-deployment-checks.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "deploy/vps/**"
+      - ".github/workflows/vps-deployment-checks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate shell syntax
+        run: |
+          sh -n deploy/vps/install.sh
+          sh -n deploy/vps/warp/entrypoint.sh
+          sh -n deploy/vps/warp/healthcheck.sh
+
+      - name: Run dual-stack WARP profile tests
+        run: |
+          python3 -m py_compile deploy/vps/warp/prepare-profile.py
+          python3 -m unittest discover -s deploy/vps/warp/tests -v
+
+      - name: Validate Docker Compose configuration
+        env:
+          DOMAIN: vpn.example.com
+          BOOTSTRAP_UUID: 00000000-0000-4000-8000-000000000000
+          SETUP_TOKEN: test-only-placeholder
+        run: docker compose -f deploy/vps/docker-compose.yml config --quiet
