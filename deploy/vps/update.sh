@@ -149,6 +149,11 @@ if ! docker compose up -d --force-recreate warp vpn; then
   docker compose logs --tail=100 warp vpn || true
   fail "WARP/VPN recreation failed. Named volumes were retained. Configuration backup: $BACKUP_DIR"
 fi
+if ! docker compose up -d --force-recreate caddy; then
+  docker compose ps || true
+  docker compose logs --tail=100 caddy || true
+  fail "Caddy recreation failed. Named volumes were retained. Configuration backup: $BACKUP_DIR"
+fi
 
 say "Waiting for Admin, DNS cache, WARP, VLESS, and Caddy..."
 READY=0
