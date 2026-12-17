@@ -44,7 +44,7 @@ The installer installs Docker Engine and the Docker Compose plugin on the host. 
 | Service | Purpose |
 |---|---|
 | `warp` | Mandatory Cloudflare WARP WireGuard egress namespace; provides the private `vpn` network alias |
-| `vpn` | Rust VLESS WebSocket engine; shares the WARP namespace when enabled |
+| `vpn` | Rust VLESS WebSocket engine; shares the mandatory WARP namespace |
 | `dns-cache` | Local Unbound DNS cache; prewarms common YouTube, Google, Facebook, Instagram, and WhatsApp hostnames |
 | `admin` | Admin API and web panel; SQLite database stored on a persistent volume |
 | `docker-proxy` | Private, restricted Docker API proxy used to restart the VPN after account changes |
@@ -152,7 +152,16 @@ If the WARP check fails, VLESS will not start. Do not bypass or disable the heal
 
 ## Updating an existing VPS safely
 
-Run this on the VPS as root. It backs up the current deployment (including the private `.env` and WARP profile), downloads the latest `main` deployment files, and overlays them without deleting your local configuration or named Docker volumes:
+Run this on the VPS as root. The preferred update path is the repository's VPS updater. Download and run it as root; it creates a root-only backup, preserves `.env`, the Caddyfile, and the active WARP identity, validates a dual-stack profile, pulls the latest Rust image, rebuilds local support services, and explicitly recreates `warp` and `vpn` together:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/main/deploy/vps/update.sh -o /tmp/pncam-vps-update.sh
+sh /tmp/pncam-vps-update.sh
+```
+
+The updater refuses to restart services if it cannot prepare a dual-stack profile. It first tries the currently deployed profile, then the saved `/root/warp-setup/wgcf-profile.conf` and `/root/warp-setup/wg0.conf`. If none is dual-stack, resolve that profile prerequisite before retrying; it does not silently create a replacement WARP identity.
+
+The manual overlay procedure below is an alternative when you need to update deployment files without running the updater:
 
 ```sh
 set -eu
