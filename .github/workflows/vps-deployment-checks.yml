@@ -39,4 +39,6 @@ jobs:
           DOMAIN: vpn.example.com
           BOOTSTRAP_UUID: 00000000-0000-4000-8000-000000000000
           SETUP_TOKEN: test-only-placeholder
-        run: docker compose -f deploy/vps/docker-compose.yml config --quiet
+        run: |
+          touch deploy/vps/.env
+          docker compose -f deploy/vps/docker-compose.yml config --quiet
