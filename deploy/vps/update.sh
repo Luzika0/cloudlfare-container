@@ -77,6 +77,64 @@ else
 fi
 [ "$PROFILE_READY" -eq 1 ] || fail "No dual-stack WARP profile is available. Update blocked before container recreation. Provide a profile with IPv4 + IPv6 addresses and 0.0.0.0/0 + ::/0, or regenerate one from the existing /root/warp-setup/wgcf-account.toml using the installer."
 install -m 0600 "$PROFILE_NORMALIZED" "$COMPOSE_DIR/warp/wg0.conf"
+grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$COMPOSE_DIR/warp/wg0.conf" || fail "Prepared WARP profile is missing PrivateKey."
+grep -Eq '^[[:space:]]*\[Peer\][[:space:]]*sed -i '/^WARP_ENABLED=/d' "$COMPOSE_DIR/.env"
+chmod 0600 "$COMPOSE_DIR/.env" "$COMPOSE_DIR/warp/wg0.conf"
+
+cd "$COMPOSE_DIR"
+say "Validating Docker Compose configuration..."
+docker compose config -q || fail "Compose validation failed. No containers have been recreated. Backup: $BACKUP_DIR"
+
+say "Pulling the latest Rust VLESS image..."
+docker compose pull vpn || fail "Could not pull the latest Rust VLESS image. Backup: $BACKUP_DIR"
+
+say "Building and updating application services. Named persistent volumes will be retained..."
+if ! docker compose up -d --build --remove-orphans; then
+  docker compose ps || true
+  docker compose logs --tail=100 warp vpn admin dns-cache docker-proxy caddy || true
+  fail "Compose update failed. Named volumes were not deleted. Configuration backup: $BACKUP_DIR"
+fi
+
+# A bind-mounted WireGuard file changing does not itself recreate the namespace.
+# Recreate both services so wg0 and the VPN's shared namespace use the new profile.
+say "Recreating WARP and VPN together to apply the dual-stack namespace..."
+if ! docker compose up -d --force-recreate warp vpn; then
+  docker compose ps || true
+  docker compose logs --tail=100 warp vpn || true
+  fail "WARP/VPN recreation failed. Named volumes were retained. Configuration backup: $BACKUP_DIR"
+fi
+
+say "Waiting for Admin, DNS cache, WARP, VLESS, and Caddy..."
+READY=0
+ATTEMPT=1
+while [ "$ATTEMPT" -le 60 ]; do
+  ADMIN_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-admin 2>/dev/null || true)"
+  DNS_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-dns-cache 2>/dev/null || true)"
+  WARP_STATE="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' pncam-vps-warp 2>/dev/null || true)"
+  VPN_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vless 2>/dev/null || true)"
+  CADDY_STATE="$(docker inspect --format '{{.State.Status}}' pncam-vps-caddy 2>/dev/null || true)"
+  if [ "$ADMIN_STATE" = "healthy" ] && [ "$DNS_STATE" = "healthy" ] && [ "$WARP_STATE" = "healthy" ] && [ "$VPN_STATE" = "running" ] && [ "$CADDY_STATE" = "running" ]; then
+    READY=1
+    break
+  fi
+  say "Waiting ($ATTEMPT/60): admin=$ADMIN_STATE dns=$DNS_STATE warp=$WARP_STATE vpn=$VPN_STATE caddy=$CADDY_STATE"
+  sleep 3
+  ATTEMPT=$((ATTEMPT + 1))
+done
+
+if [ "$READY" -ne 1 ]; then
+  docker compose ps || true
+  docker compose logs --tail=100 warp vpn admin dns-cache docker-proxy caddy || true
+  fail "Services did not become ready. Backup retained at $BACKUP_DIR. Do not run docker compose down -v."
+fi
+
+docker exec pncam-vps-warp /usr/local/bin/warp-healthcheck || fail "WARP egress verification failed. Backup retained at $BACKUP_DIR."
+say "Update successful. Mandatory WARP is healthy, VLESS is running, and persistent volumes were preserved."
+printf 'Backup: %s\n' "$BACKUP_DIR"
+printf 'Status: cd %s && docker compose ps\n' "$COMPOSE_DIR"
+ "$COMPOSE_DIR/warp/wg0.conf" || fail "Prepared WARP profile is missing [Peer]."
+grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$COMPOSE_DIR/warp/wg0.conf" || fail "Prepared WARP profile is missing Peer PublicKey."
+grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$COMPOSE_DIR/warp/wg0.conf" || fail "Prepared WARP profile is missing Peer Endpoint."
 # Remove the obsolete setting from old .env files; WARP has no direct-egress mode.
 sed -i '/^WARP_ENABLED=/d' "$COMPOSE_DIR/.env"
 chmod 0600 "$COMPOSE_DIR/.env" "$COMPOSE_DIR/warp/wg0.conf"
