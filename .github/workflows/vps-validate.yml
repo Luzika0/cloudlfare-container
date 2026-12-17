@@ -56,7 +56,7 @@ jobs:
           docker run --rm \
             -e DOMAIN=vpn.example.com \
             -v "$PWD/deploy/vps/Caddyfile:/etc/caddy/Caddyfile:ro" \
-            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+            caddy:2-alpine validate --config /etc/caddy/Caddyfile
       - name: Build and validate VPS DNS cache image
         run: docker build -f deploy/vps/dns-cache/Dockerfile -t pncam-dns-cache-ci deploy/vps/dns-cache
       - name: Build WARP sidecar image
