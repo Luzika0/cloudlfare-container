@@ -219,7 +219,7 @@ diff --git a/src/socks5.rs b/src/socks5.rs
      }
      result
  }
-@@ -222,4 +222,29 @@ mod tests {
+@@ -224,4 +224,29 @@ mod tests {
      fn key(domain: &str) -> DnsCacheKey {
          dns_cache_key(domain, 443)
      }
