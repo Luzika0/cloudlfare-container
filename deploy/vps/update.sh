@@ -88,14 +88,30 @@ new_admin = (
     "\t}\n"
 )
 content = content.replace(old_admin, new_admin)
-if "header_up X-PNCAM-Client-IP {remote_host}" in content and "header_up -X-PNCAM-Client-IP" not in content:
-    content = content.replace(
-        "            header_up X-PNCAM-Client-IP {remote_host}",
-        "            header_up -CF-Connecting-IP\n"
-        "            header_up -X-PNCAM-Client-IP\n"
-        "            header_up -X-Real-IP\n"
-        "            header_up X-PNCAM-Client-IP {remote_host}",
-    )
+old_websocket = (
+    "\t@websocket path /ws\n"
+    "\thandle @websocket {\n"
+    "\t\treverse_proxy admin:8082 {\n"
+    "\t\t\t# DNS-only VPS: discard client-supplied forwarding headers and trust the TCP peer.\n"
+    "\t\t\theader_up X-PNCAM-Client-IP {remote_host}\n"
+    "\t\t\theader_up X-Real-IP {remote_host}\n"
+    "\t\t}\n"
+    "\t}\n"
+)
+new_websocket = (
+    "\t@websocket path /ws\n"
+    "\thandle @websocket {\n"
+    "\t\treverse_proxy admin:8082 {\n"
+    "\t\t\t# DNS-only VPS: trust only Caddy's TCP peer address.\n"
+    "\t\t\theader_up -CF-Connecting-IP\n"
+    "\t\t\theader_up -X-PNCAM-Client-IP\n"
+    "\t\t\theader_up -X-Real-IP\n"
+    "\t\t\theader_up X-PNCAM-Client-IP {remote_host}\n"
+    "\t\t\theader_up X-Real-IP {remote_host}\n"
+    "\t\t}\n"
+    "\t}\n"
+)
+content = content.replace(old_websocket, new_websocket)
 path.write_text(content, encoding="utf-8")
 PY
 mkdir -p "$COMPOSE_DIR/warp"
