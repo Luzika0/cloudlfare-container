@@ -1,10 +1,13 @@
-import sys
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from prepare_profile import normalize
+PROFILE_MODULE = Path(__file__).resolve().parents[1] / "prepare-profile.py"
+SPEC = importlib.util.spec_from_file_location("prepare_profile", PROFILE_MODULE)
+prepare_profile = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(prepare_profile)
+normalize = prepare_profile.normalize
 
 
 class DualStackProfileTests(unittest.TestCase):
