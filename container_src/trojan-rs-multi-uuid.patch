@@ -194,9 +194,6 @@ diff --git a/src/vless.rs b/src/vless.rs
  
      #[test]
      fn parses_standard_tcp_request() {
-diff --git a/src/socks5.rs b/src/socks5.rs
---- a/src/socks5.rs
-+++ b/src/socks5.rs
 @@ -115,12 +115,12 @@ fn sort_addrs_for_happy_eyeballs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
      let mut result = Vec::with_capacity(v6_addrs.len() + v4_addrs.len());
      let max_len = v6_addrs.len().max(v4_addrs.len());
