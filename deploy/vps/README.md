@@ -154,7 +154,7 @@ If the WARP check fails, VLESS will not start. Do not bypass or disable the heal
 
 ## Updating an existing VPS safely
 
-Run this on the VPS as root. The preferred update path is the repository's VPS updater. Download and run it as root; it creates a root-only backup, preserves `.env` and the Caddyfile, prefers the currently deployed WARP identity, validates a dual-stack profile, pulls the latest Rust image, rebuilds local support services, and explicitly recreates `warp` and `vpn` together:
+Run this on the VPS as root. The preferred update path is the repository's VPS updater. Download and run it as root; it creates a root-only backup, preserves `.env` and the Caddyfile, prefers the currently deployed WARP identity, validates a dual-stack profile, pulls the latest Rust image, rebuilds local support services, explicitly recreates `warp` and `vpn` together, and recreates Caddy to apply the updated trusted-header rules:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Luzika0/cloudlfare-container/main/deploy/vps/update.sh -o /tmp/pncam-vps-update.sh
@@ -194,6 +194,7 @@ docker compose config -q
 docker compose pull vpn
 docker compose up -d --build --remove-orphans
 docker compose up -d --force-recreate warp vpn
+docker compose up -d --force-recreate caddy
 docker compose ps
 ```
 
