@@ -170,12 +170,13 @@ prepare_warp_profile() {
     PROFILE_SOURCE=$PNCAM_WARP_PROFILE
     PROFILE_EXPLICIT=1
     [ -r "$PROFILE_SOURCE" ] || fail "PNCAM_WARP_PROFILE is not readable."
+  elif [ -r "$COMPOSE_DIR/warp/wg0.conf" ]; then
+    # Preserve the currently deployed WARP identity on upgrades.
+    PROFILE_SOURCE=$COMPOSE_DIR/warp/wg0.conf
   elif [ -r "$WGCF_PROFILE" ]; then
     PROFILE_SOURCE=$WGCF_PROFILE
   elif [ -r "$PROFILE_DEFAULT" ]; then
     PROFILE_SOURCE=$PROFILE_DEFAULT
-  elif [ -r "$COMPOSE_DIR/warp/wg0.conf" ]; then
-    PROFILE_SOURCE=$COMPOSE_DIR/warp/wg0.conf
   else
     PROFILE_SOURCE=
   fi
@@ -458,15 +459,8 @@ if ! grep -Eq '^[[:space:]]*Address[[:space:]]*=.*[0-9.]+/[0-9]+.*:' "$WARP_TEMP
 fi
 chmod 600 "$WARP_TEMP"
 mv -f "$WARP_TEMP" "$WARP_TARGET"
-if grep -q '^WARP_ENABLED=' "$COMPOSE_DIR/.env"; then
-  sed -i 's/^WARP_ENABLED=.*/WARP_ENABLED=1/' "$COMPOSE_DIR/.env"
-else
-  printf 'WARP_ENABLED=1\n' >> "$COMPOSE_DIR/.env"
-fi
 chmod 600 "$COMPOSE_DIR/.env"
-WARP_ENABLED=1
-say "Mandatory WARP wrapper profile configured."
-WARP_ENABLED=1
+say "Mandatory dual-stack WARP profile configured."
 
 say "Validating Docker Compose configuration..."
 cd "$COMPOSE_DIR"
