@@ -28,6 +28,7 @@ jobs:
           sh -n deploy/vps/install.sh
           sh -n deploy/vps/warp/entrypoint.sh
           sh -n deploy/vps/warp/healthcheck.sh
+          sh -n deploy/vps/dns-cache/entrypoint.sh
 
       - name: Run dual-stack WARP profile tests
         run: |
