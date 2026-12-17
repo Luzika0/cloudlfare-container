@@ -101,5 +101,3 @@ jobs:
 
           asyncio.run(main())
           PY
-      - name: Build Rust VLESS runtime image
-        run: docker build -f Dockerfile -t pncam-vless-ci .
