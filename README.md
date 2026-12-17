@@ -59,7 +59,7 @@ The Compose stack includes **WARP, Rust VLESS VPN, DNS cache, admin panel/API, r
 
 ### Existing installations and persistent data
 
-When updating an existing PN-CAM installation, use the [VPS updater](deploy/vps/update.sh). It creates a root-only backup, preserves `.env` and the Caddyfile, prefers the currently deployed WARP identity, validates dual-stack WARP, pulls the latest Rust image, and recreates `warp` and `vpn` together. It does not remove named persistent Docker volumes. **Do not run `docker compose down -v`** unless you intentionally want to delete persistent data.
+When updating an existing PN-CAM installation, use the [VPS updater](deploy/vps/update.sh). It creates a root-only backup, preserves `.env` and the Caddyfile, prefers the currently deployed WARP identity, validates dual-stack WARP, pulls the latest Rust image, recreates `warp` and `vpn` together, and reloads Caddy with the hardened client-IP forwarding rules. It does not remove named persistent Docker volumes. **Do not run `docker compose down -v`** unless you intentionally want to delete persistent data.
 
 ### ✅ Finish setup
 
