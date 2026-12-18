@@ -82,7 +82,7 @@ func openDatabase() error {
 	dir := env("DATA_DIR", "/data")
 	if err := os.MkdirAll(dir, 0750); err != nil { return err }
 	path := filepath.Join(dir, "pncam.sqlite3")
-	dsn := "file:" + path + "?_busy_timeout=10000&_journal_mode=WAL&_synchronous=NORMAL"
+	dsn := "file:" + path + "?_busy_timeout=10000&_journal_mode=WAL&_synchronous=NORMAL&_txlock=immediate"
 	var err error
 	database, err = sql.Open("sqlite3", dsn)
 	if err != nil { return err }
@@ -121,7 +121,7 @@ func parseTime(value string) (time.Time, error) {
 }
 
 func utcText(t time.Time) string {
-	return t.UTC().Format("2006-01-02T15:04:05.000000Z07:00")
+	return t.UTC().Format("2006-01-02T15:04:05.000000-07:00")
 }
 
 func deviceFingerprint(r *http.Request) string {
@@ -248,7 +248,7 @@ func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
 	if !firstUsed.Valid || firstUsed.String == "" {
 		expiryValue := any(nil)
 		if validityDays > 0 {
-			expiryText = now.Add(time.Duration(validityDays)*24*time.Hour).Format(time.RFC3339Nano)
+			expiryText = now.Add(time.Duration(validityDays)*24*time.Hour).Format("2006-01-02T15:04:05.999999999-07:00")
 			expiryValue = expiryText
 		}
 		_,err = tx.Exec("UPDATE accounts SET first_used_at=?,expires_at=? WHERE uuid=?",nowText,expiryValue,id)
@@ -280,8 +280,17 @@ func accountBytes(s *vpnSession, amount int) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	n := int64(amount)
-	if st.limit > 0 && st.used+st.pending+n > st.limit { return false }
 	st.pending += n
+	if st.limit > 0 && st.used+st.pending >= st.limit {
+		total := st.pending
+		if _,err := database.Exec("UPDATE accounts SET used_bytes=used_bytes+? WHERE uuid=?",total,s.uuid); err != nil {
+			log.Printf("quota accounting write failed for %s: %v",s.uuid,err)
+			return false
+		}
+		st.pending = 0
+		st.used += total
+		return false
+	}
 	if st.pending >= flushThreshold {
 		total := st.pending
 		if _,err := database.Exec("UPDATE accounts SET used_bytes=used_bytes+? WHERE uuid=?",total,s.uuid); err != nil {
