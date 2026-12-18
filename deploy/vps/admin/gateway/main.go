@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -108,7 +107,7 @@ func getState(id string, used, limit int64) *accountState {
 	} else {
 		s.mu.Lock()
 		if used > s.used { s.used = used }
-		if limit > 0 { s.limit = limit }
+		s.limit = limit
 		s.mu.Unlock()
 	}
 	return s
@@ -506,8 +505,3 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed { log.Fatal(err) }
 }
 
-func init() {
-	if raw := os.Getenv("GATEWAY_MAX_MESSAGE_BYTES"); raw != "" {
-		if n,err := strconv.Atoi(raw); err == nil && n > 0 && n < maxMessageSize { log.Printf("configured max message size %d ignored; protocol default remains %d",n,maxMessageSize) }
-	}
-}
