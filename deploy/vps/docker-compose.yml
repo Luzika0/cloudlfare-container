@@ -217,7 +217,7 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     mem_limit: "${PNCAM_AUTOSCALE_CADDY_MIN_MB:-160}m"
-    cpus: "0.25"
+    cpus: "0.40"
     networks:
       - private
 
