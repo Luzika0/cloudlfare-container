@@ -145,8 +145,8 @@ services:
       - "8081"
       - "8082"
     mem_limit: "${PNCAM_AUTOSCALE_ADMIN_MIN_MB:-112}m"
-    cpus: "0.65"
-    pids_limit: 32
+    cpus: "1.5"
+    pids_limit: 64
     read_only: true
     tmpfs:
       - /tmp:size=8m,mode=1777
