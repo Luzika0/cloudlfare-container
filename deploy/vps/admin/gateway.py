@@ -8,8 +8,15 @@ from websockets.exceptions import ConnectionClosed
 DB = os.path.join(os.environ.get("DATA_DIR", "/data"), "pncam.sqlite3")
 UPSTREAM = os.environ.get("VPN_WS_UPSTREAM", "ws://vpn:8080/ws")
 sessions = {}
+sessions_by_uuid = {}
 pending_traffic = {}
 traffic_locks = {}
+
+# Keep maintenance bounded on small VPS instances.
+MONITOR_INTERVAL_SECONDS = 2.0
+CLEANUP_INTERVAL_SECONDS = 60.0
+STALE_DISCONNECT_REQUEST_SECONDS = 120
+TRAFFIC_FLUSH_BYTES = 262144
 
 def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")
@@ -139,9 +146,15 @@ async def flush_traffic(client_uuid):
         if amount <= 0:
             return
         await asyncio.to_thread(_flush_traffic_sync, client_uuid, amount)
-        pending_traffic[client_uuid] = max(0, pending_traffic.get(client_uuid, 0) - amount)
-        for session in sessions.values():
-            if session["uuid"] == client_uuid:
+        remaining = pending_traffic.get(client_uuid, 0) - amount
+        if remaining > 0:
+            pending_traffic[client_uuid] = remaining
+        else:
+            pending_traffic.pop(client_uuid, None)
+        # Update only this account's sessions instead of scanning every VPN session.
+        for session_id in tuple(sessions_by_uuid.get(client_uuid, ())):
+            session = sessions.get(session_id)
+            if session is not None:
                 session["used_bytes"] += amount
 
 def _read_monitor_state():
@@ -155,42 +168,75 @@ def _read_monitor_state():
     finally:
         con.close()
 
-def _delete_disconnect_request(request_id):
+def _delete_disconnect_requests(request_ids):
+    if not request_ids:
+        return
     con = db()
     try:
-        con.execute("DELETE FROM disconnect_requests WHERE id=?", (request_id,))
-        con.execute("DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')")
+        con.executemany("DELETE FROM disconnect_requests WHERE id=?", ((item,) for item in request_ids))
+        con.commit()
+    finally:
+        con.close()
+
+def _cleanup_stale_disconnect_requests():
+    """Remove abandoned admin-disconnect commands without touching live sessions."""
+    con = db()
+    try:
+        con.execute(
+            "DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now', ?)",
+            (f"-{STALE_DISCONNECT_REQUEST_SECONDS} seconds",))
         con.commit()
     finally:
         con.close()
 
 async def monitor_disconnects():
+    next_cleanup = time.monotonic()
     while True:
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(MONITOR_INTERVAL_SECONDS)
         # Keep SQLite I/O off the WebSocket event loop.
         requests, expired = await asyncio.to_thread(_read_monitor_state)
-        for session in list(sessions.values()):
-            if session["uuid"] in expired:
+
+        # Expiry is checked periodically; close each affected session only once.
+        for session in tuple(sessions.values()):
+            if session["uuid"] in expired and not session.get("_closing"):
+                session["_closing"] = True
                 for socket in (session["client"], session["upstream"]):
                     try: await socket.close(code=4003, reason="Account expired")
                     except Exception: pass
-        for client_uuid, amount in list(pending_traffic.items()):
-            if amount >= 262144:
+
+        for client_uuid, amount in tuple(pending_traffic.items()):
+            if amount >= TRAFFIC_FLUSH_BYTES:
                 await flush_traffic(client_uuid)
-        for request in requests:
-            try:
-                created = datetime.datetime.fromisoformat(request["created_at"]).timestamp()
-            except ValueError:
-                created = 0
-            if time.time() - created < 1.5:
-                continue
-            for session in list(sessions.values()):
-                if (session["uuid"] == request["uuid"] and request["created_at"] >= session["connected_at"]
-                    and (not request["fingerprint"] or request["fingerprint"] == session["fingerprint"])):
-                    for socket in (session["client"], session["upstream"]):
-                        try: await socket.close(code=4002, reason="Disconnected by administrator")
-                        except Exception: pass
-            await asyncio.to_thread(_delete_disconnect_request, request["id"])
+
+        # Process commands in one session pass and one SQLite write.
+        processed_ids = []
+        if requests:
+            session_snapshot = tuple(sessions.values())
+            for request in requests:
+                try:
+                    created = datetime.datetime.fromisoformat(request["created_at"]).timestamp()
+                except (TypeError, ValueError, OverflowError):
+                    created = 0
+                if time.time() - created < 1.5:
+                    continue
+                for session in session_snapshot:
+                    if (session["uuid"] == request["uuid"]
+                        and request["created_at"] >= session["connected_at"]
+                        and (not request["fingerprint"] or request["fingerprint"] == session["fingerprint"])
+                        and not session.get("_closing")):
+                        session["_closing"] = True
+                        for socket in (session["client"], session["upstream"]):
+                            try: await socket.close(code=4002, reason="Disconnected by administrator")
+                            except Exception: pass
+                processed_ids.append(request["id"])
+        if processed_ids:
+            await asyncio.to_thread(_delete_disconnect_requests, processed_ids)
+
+        # Periodically remove abandoned command rows. Never age-delete live sessions.
+        now = time.monotonic()
+        if now >= next_cleanup:
+            await asyncio.to_thread(_cleanup_stale_disconnect_requests)
+            next_cleanup = now + CLEANUP_INTERVAL_SECONDS
 
 async def relay(client):
     headers = client.request.headers
@@ -235,6 +281,7 @@ async def relay(client):
                    "used_bytes":quota["used_bytes"],"bandwidth_limit_bytes":quota["bandwidth_limit_bytes"],
                    "expires_at":quota["expires_at"]}
         sessions[session_id] = session
+        sessions_by_uuid.setdefault(client_uuid, set()).add(session_id)
 
         async def account_message(message):
             if session["expires_at"]:
@@ -252,7 +299,7 @@ async def relay(client):
             if limit > 0 and session["used_bytes"] + total >= limit:
                 await flush_traffic(client_uuid)
                 return False
-            if total >= 262144:
+            if total >= TRAFFIC_FLUSH_BYTES:
                 await flush_traffic(client_uuid)
             return True
 
@@ -283,13 +330,23 @@ async def relay(client):
             pass
     finally:
         sessions.pop(session_id, None)
-        await asyncio.to_thread(disconnected, session_id)
-        await flush_traffic(client_uuid)
-        if upstream is not None:
-            try: await upstream.close()
-            except Exception: pass
-        try: await client.close()
-        except Exception: pass
+        account_sessions = sessions_by_uuid.get(client_uuid)
+        if account_sessions is not None:
+            account_sessions.discard(session_id)
+            if not account_sessions:
+                sessions_by_uuid.pop(client_uuid, None)
+        # Always close both sockets even if database cleanup or accounting fails.
+        try:
+            await asyncio.to_thread(disconnected, session_id)
+        finally:
+            try:
+                await flush_traffic(client_uuid)
+            finally:
+                if upstream is not None:
+                    try: await upstream.close()
+                    except Exception: pass
+                try: await client.close()
+                except Exception: pass
 
 async def main():
     con = db()
@@ -297,6 +354,9 @@ async def main():
         # A gateway restart closes its old WebSockets; clear stale runtime rows.
         con.execute("DELETE FROM active_sessions")
         con.execute("DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')")
+        # These indexes speed up admission checks and disconnect queue maintenance.
+        con.execute("CREATE INDEX IF NOT EXISTS idx_active_sessions_uuid_ip ON active_sessions(uuid, client_ip)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_disconnect_requests_created_at ON disconnect_requests(created_at)")
         con.commit()
     finally:
         con.close()
