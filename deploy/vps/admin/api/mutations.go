@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var fingerprintPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -42,14 +43,17 @@ func (a *application) restartVPN()error{
 	return nil
 }
 func (a *application) createAccount(w http.ResponseWriter,r *http.Request,body map[string]any){
-	name,ok:=body["name"].(string);if !ok{name="VPN user"}
-	requested,ok:=body["uuid"].(string);if !ok||requested==""{requested=newUUID()};requested=strings.ToLower(requested)
+	name:="VPN user"
+	if raw,exists:=body["name"];exists{var ok bool;name,ok=raw.(string);if !ok{writeJSON(w,400,map[string]string{"error":"Invalid UUID/name or account limits"});return}}
+	requested:=""
+	if raw,exists:=body["uuid"];exists&&raw!=nil&&raw!=""&&raw!=false&&raw!=float64(0){requested=fmt.Sprint(raw)}
+	if requested==""{requested=newUUID()};requested=strings.ToLower(requested)
 	deviceLimit,exists,valid:=intField(body,"deviceLimit");if !exists{deviceLimit=1;valid=true}
 	hwidLimit,exists,validHWID:=intField(body,"hwidLimit");if !exists{hwidLimit=0;validHWID=true}
 	validityDays,exists,validValidity:=intField(body,"validityDays");if !exists{validityDays=0;validValidity=true}
 	bandwidthGB,exists,validBandwidth:=floatField(body,"bandwidthLimitGb");if !exists{bandwidthGB=0;validBandwidth=true}
 	ipLimit,exists,validIP:=intField(body,"clientIpLimit");if !exists{ipLimit=0;validIP=true}
-	if !uuidPattern.MatchString(requested)||len(name)>64||!valid||deviceLimit<1||deviceLimit>a.maxConnections||!validHWID||hwidLimit<0||hwidLimit>1000||!validValidity||validityDays<0||validityDays>36500||!validBandwidth||bandwidthGB<0||bandwidthGB>1000000||!validIP||ipLimit<0||ipLimit>65535{
+	if !uuidPattern.MatchString(requested)||utf8.RuneCountInString(name)>64||!valid||deviceLimit<1||deviceLimit>a.maxConnections||!validHWID||hwidLimit<0||hwidLimit>1000||!validValidity||validityDays<0||validityDays>36500||!validBandwidth||bandwidthGB<0||bandwidthGB>1000000||!validIP||ipLimit<0||ipLimit>65535{
 		writeJSON(w,400,map[string]string{"error":"Invalid UUID/name or account limits"});return
 	}
 	if strings.TrimSpace(name)==""{name="VPN user"}else{name=strings.TrimSpace(name)}
@@ -80,7 +84,7 @@ func (a *application) accountMutation(w http.ResponseWriter,r *http.Request){
 }
 func (a *application) patchAccount(w http.ResponseWriter,id string,body map[string]any){
 	enabled,hasEnabled,validEnabled:=boolField(body,"enabled")
-	name,hasName:=body["name"].(string);validName:=true;if _,exists:=body["name"];exists&&!hasName{validName=false}
+	name,validName:=body["name"].(string);_,hasName:=body["name"];if !hasName{validName=true}
 	deviceLimit,hasDevice,validDevice:=intField(body,"deviceLimit")
 	hwidLimit,hasHWID,validHWID:=intField(body,"hwidLimit")
 	validityDays,hasValidity,validValidity:=intField(body,"validityDays")
@@ -88,7 +92,7 @@ func (a *application) patchAccount(w http.ResponseWriter,id string,body map[stri
 	ipLimit,hasIP,validIP:=intField(body,"clientIpLimit")
 	restartValidity,hasRestart,validRestart:=boolField(body,"restartValidity")
 	resetIPs,hasReset,validReset:=boolField(body,"resetClientIps")
-	if (hasEnabled&&!validEnabled)||(hasName&&(!validName||len(strings.TrimSpace(name))>64))||(hasDevice&&(!validDevice||deviceLimit<1||deviceLimit>a.maxConnections))||(hasHWID&&(!validHWID||hwidLimit<0||hwidLimit>1000))||(hasValidity&&(!validValidity||validityDays<0||validityDays>36500))||(hasBandwidth&&(!validBandwidth||bandwidthGB<0||bandwidthGB>1000000))||(hasIP&&(!validIP||ipLimit<0||ipLimit>65535))||(hasRestart&&!validRestart)||(hasReset&&!validReset){
+	if (hasEnabled&&!validEnabled)||(hasName&&(!validName||utf8.RuneCountInString(strings.TrimSpace(name))>64))||(hasDevice&&(!validDevice||deviceLimit<1||deviceLimit>a.maxConnections))||(hasHWID&&(!validHWID||hwidLimit<0||hwidLimit>1000))||(hasValidity&&(!validValidity||validityDays<0||validityDays>36500))||(hasBandwidth&&(!validBandwidth||bandwidthGB<0||bandwidthGB>1000000))||(hasIP&&(!validIP||ipLimit<0||ipLimit>65535))||(hasRestart&&!validRestart)||(hasReset&&!validReset){
 		writeJSON(w,400,map[string]string{"error":"Invalid account settings"});return
 	}
 	tx,err:=a.db.Begin();if err!=nil{writeJSON(w,500,map[string]string{"error":"Database error"});return};defer tx.Rollback()

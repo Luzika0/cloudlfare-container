@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -151,7 +152,7 @@ func (a *application) setupStatus(w http.ResponseWriter,r *http.Request){
 func (a *application) setup(w http.ResponseWriter,r *http.Request){
 	if r.Method!=http.MethodPost{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};body,err:=readJSON(r);if err!=nil{writeJSON(w,400,map[string]string{"error":err.Error()});return}
 	supplied,_:=body["setupToken"].(string);if a.setupToken==""||supplied==""||!constantEqual(supplied,a.setupToken){writeJSON(w,403,map[string]string{"error":"Invalid first-run setup token."});return}
-	password,ok:=body["password"].(string);if !ok||len(password)<12||len(password)>256{writeJSON(w,400,map[string]string{"error":"Use an admin password with at least 12 characters."});return}
+	password,ok:=body["password"].(string);if !ok||utf8.RuneCountInString(password)<12||utf8.RuneCountInString(password)>256{writeJSON(w,400,map[string]string{"error":"Use an admin password with at least 12 characters."});return}
 	tx,err:=a.db.Begin();if err!=nil{writeJSON(w,500,map[string]string{"error":"Database error"});return};defer tx.Rollback()
 	var exists bool;_ = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM admin WHERE id=1)").Scan(&exists);if exists{writeJSON(w,409,map[string]string{"error":"Admin account is already configured."});return}
 	salt,err:=randomHex(16);if err!=nil{writeJSON(w,500,map[string]string{"error":"Could not create admin credentials"});return};digest,err:=hashPassword(password,salt);if err!=nil{writeJSON(w,500,map[string]string{"error":"Could not hash admin password"});return}
