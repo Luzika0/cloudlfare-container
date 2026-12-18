@@ -3,15 +3,16 @@ set -eu
 
 REPO="Luzika0/cloudlfare-container"
 BRANCH="${PNCAM_BRANCH:-vps}"
-case "$BRANCH" in
-  vps) ;;
-  *) fail "This installer only supports the vps branch. Set PNCAM_BRANCH=vps." ;;
-esac
 INSTALL_DIR="/opt/pncam-vps"
 COMPOSE_DIR="$INSTALL_DIR/deploy/vps"
 
 say() { printf '\n[PN-CAM] %s\n' "$*"; }
 fail() { printf '\n[PN-CAM] ERROR: %s\n' "$*" >&2; exit 1; }
+
+case "$BRANCH" in
+  vps) ;;
+  *) fail "This installer only supports the vps branch. Set PNCAM_BRANCH=vps." ;;
+esac
 
 # Ubuntu cloud-init/unattended-upgrades may hold APT locks during first boot.
 # Retry lock contention safely; never remove lock files or kill package processes.
