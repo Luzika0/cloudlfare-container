@@ -7,7 +7,8 @@ COPY gateway/main.go ./
 RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/pncam-gateway .
 
 FROM python:3.13-alpine3.22
-RUN apk add --no-cache libgcc
+RUN apk add --no-cache libgcc \
+    && pip install --no-cache-dir websockets==15.0.1
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY --from=gateway-builder /out/pncam-gateway /app/pncam-gateway
