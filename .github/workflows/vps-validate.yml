@@ -20,10 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Go for gateway
+      - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version: '1.24.x'
+      - name: Test Go Admin API foundation
+        working-directory: deploy/vps/admin/api
+        run: go mod tidy && go test ./...
       - name: Test Go WebSocket gateway
         working-directory: deploy/vps/admin/gateway
         run: go mod tidy && go test ./...
