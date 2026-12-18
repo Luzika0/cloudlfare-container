@@ -31,7 +31,7 @@ jobs:
         working-directory: deploy/vps/admin/gateway
         run: go mod tidy && go test ./...
       - name: Validate Python admin API
-        run: python3 -m py_compile deploy/vps/admin/server.py deploy/vps/admin/gateway.py deploy/vps/admin/autoscaler.py deploy/vps/admin/healthcheck.py
+        run: python3 -m py_compile deploy/vps/admin/server.py deploy/vps/admin/gateway.py deploy/vps/admin/autoscaler.py deploy/vps/admin/healthcheck.py deploy/vps/admin/supervisor.py
       - name: Validate POSIX installer and VPN entrypoints
         run: |
           sh -n deploy/vps/install.sh
