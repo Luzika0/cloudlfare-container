@@ -35,6 +35,11 @@ jobs:
       - name: Validate POSIX installer and VPN entrypoints
         run: |
           sh -n deploy/vps/install.sh
+          grep -Fq 'BRANCH="${PNCAM_BRANCH:-vps}"' deploy/vps/install.sh
+          grep -Fq 'This installer only supports the vps branch' deploy/vps/install.sh
+          grep -Fq 'VPN_CPUS=0.85' deploy/vps/install.sh
+          grep -Fq 'PNCAM_AUTOSCALE_INTERVAL_SECONDS=30' deploy/vps/install.sh
+          grep -Fq 'PNCAM_AUTOSCALE_HOST_RESERVE_MB=256' deploy/vps/install.sh
           sh -n deploy/vps/update.sh
           sh -n container_src/entrypoint-rust.sh
           sh -n deploy/vps/dns-cache/entrypoint.sh
