@@ -149,3 +149,11 @@ func TestDeviceListDeletionPreservesBans(t *testing.T){
 	_ = a.db.QueryRow("SELECT COUNT(*) FROM device_bans WHERE uuid=?",id).Scan(&bans)
 	if devices!=0||bans!=1{t.Fatalf("device deletion changed wrong records: devices=%d bans=%d",devices,bans)}
 }
+
+
+func TestPasswordHashMatchesLegacyPythonPBKDF2(t *testing.T){
+	got,err:=hashPassword("legacy-password","000102030405060708090a0b0c0d0e0f")
+	if err!=nil{t.Fatal(err)}
+	const expected="18befa0cab03c6e1051bbcff9eeb552055f321bd093d67e116245bec8c52236b"
+	if got!=expected{t.Fatalf("PBKDF2 compatibility mismatch: got %s",got)}
+}
