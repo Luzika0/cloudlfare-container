@@ -139,7 +139,7 @@ func (a *application) authenticated(r *http.Request)bool{
 func (a *application) handler()http.Handler{
 	mux:=http.NewServeMux();mux.HandleFunc("/",a.root)
 	mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};writeJSON(w,200,map[string]string{"status":"ok","service":"pncam-vps-admin"})})
-	mux.HandleFunc("/api/setup/status",a.setupStatus);mux.HandleFunc("/api/setup",a.setup);mux.HandleFunc("/api/login",a.login);mux.HandleFunc("/api/logout",a.logout);mux.HandleFunc("/api/accounts",a.accounts);mux.HandleFunc("/api/settings",a.settings);mux.HandleFunc("/api/devices",a.devices);return mux
+	mux.HandleFunc("/api/setup/status",a.setupStatus);mux.HandleFunc("/api/setup",a.setup);mux.HandleFunc("/api/login",a.login);mux.HandleFunc("/api/logout",a.logout);mux.HandleFunc("/api/accounts",a.accounts);mux.HandleFunc("/api/accounts/",a.accountMutation);mux.HandleFunc("/api/settings",a.settings);mux.HandleFunc("/api/devices",a.devices);mux.HandleFunc("/api/devices/ban",a.deviceMutation);mux.HandleFunc("/api/devices/unban",a.deviceMutation);mux.HandleFunc("/api/disconnect",a.disconnect);return mux
 }
 func (a *application) root(w http.ResponseWriter,r *http.Request){
 	if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};if r.URL.Path!="/"&&r.URL.Path!="/admin"&&r.URL.Path!="/admin/"{writeJSON(w,404,map[string]string{"error":"Not found"});return}
@@ -177,7 +177,7 @@ func (a *application) settings(w http.ResponseWriter,r *http.Request){
 	if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};if !a.requireAuth(w,r){return};address:=a.vpnAddress;if address==""{address=a.domain};writeJSON(w,200,map[string]any{"domain":a.domain,"vpnAddress":a.vpnAddress,"addressHost":address,"sniHost":a.domain,"wsHost":a.domain,"port":443,"transport":"ws","path":"/ws","maxConnections":a.maxConnections})
 }
 func (a *application) accounts(w http.ResponseWriter,r *http.Request){
-	if !a.requireAuth(w,r){return};if r.Method!=http.MethodGet{writeJSON(w,501,map[string]string{"error":"Account mutations are not yet implemented in the Go API"});return}
+	if !a.requireAuth(w,r){return};if r.Method==http.MethodPost{body,err:=readJSON(r);if err!=nil{writeJSON(w,400,map[string]string{"error":err.Error()});return};a.createAccount(w,r,body);return};if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return}
 	rows,err:=a.db.Query(`SELECT uuid,name,enabled,created_at,device_limit,hwid_limit,peak_devices,validity_days,first_used_at,expires_at,bandwidth_limit_bytes,used_bytes,client_ip_limit,
 		(SELECT COUNT(*) FROM devices d WHERE d.uuid=accounts.uuid) AS registered_devices,
 		COALESCE((SELECT GROUP_CONCAT(DISTINCT client_ip) FROM active_sessions s WHERE s.uuid=accounts.uuid AND s.client_ip<>''),'') AS client_ips FROM accounts ORDER BY created_at`)
@@ -189,7 +189,7 @@ func (a *application) accounts(w http.ResponseWriter,r *http.Request){
 	for onlineRows.Next(){var id,connected,fp,ip string;if err=onlineRows.Scan(&id,&connected,&fp,&ip);err!=nil{writeJSON(w,500,map[string]string{"error":"Database error"});return};online=append(online,map[string]any{"uuid":id,"connectedAt":connected,"fingerprint":fp,"clientIp":ip})};writeJSON(w,200,map[string]any{"accounts":result,"online":online})
 }
 func (a *application) devices(w http.ResponseWriter,r *http.Request){
-	if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};if !a.requireAuth(w,r){return};id:=strings.ToLower(r.URL.Query().Get("uuid"));if !uuidPattern.MatchString(id){writeJSON(w,400,map[string]string{"error":"Invalid UUID"});return}
+	if r.Method==http.MethodDelete{a.deleteDevices(w,r);return};if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};if !a.requireAuth(w,r){return};id:=strings.ToLower(r.URL.Query().Get("uuid"));if !uuidPattern.MatchString(id){writeJSON(w,400,map[string]string{"error":"Invalid UUID"});return}
 	var hwidLimit,peak int;err:=a.db.QueryRow("SELECT hwid_limit,peak_devices FROM accounts WHERE uuid=?",id).Scan(&hwidLimit,&peak);if errors.Is(err,sql.ErrNoRows){writeJSON(w,404,map[string]string{"error":"Account not found"});return};if err!=nil{writeJSON(w,500,map[string]string{"error":"Database error"});return}
 	rows,err:=a.db.Query("SELECT fingerprint,model,os,client,first_seen,last_seen,last_ip FROM devices WHERE uuid=? ORDER BY last_seen DESC",id);if err!=nil{writeJSON(w,500,map[string]string{"error":"Database error"});return};defer rows.Close()
 	onlineRows,err:=a.db.Query("SELECT fingerprint FROM active_sessions WHERE uuid=?",id);if err!=nil{writeJSON(w,500,map[string]string{"error":"Database error"});return};online:=map[string]bool{};for onlineRows.Next(){var fp string;if err=onlineRows.Scan(&fp);err!=nil{onlineRows.Close();writeJSON(w,500,map[string]string{"error":"Database error"});return};online[fp]=true};onlineRows.Close()

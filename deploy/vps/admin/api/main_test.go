@@ -80,3 +80,36 @@ func TestUUIDFileContainsOnlyEnabledAccounts(t *testing.T){
 	got,err:=os.ReadFile(a.uuidFile);if err!=nil{t.Fatal(err)}
 	if string(got)!="11111111-1111-4111-8111-111111111111"{t.Fatalf("unexpected UUID file: %q",got)}
 }
+
+
+func loginTestAdmin(t *testing.T,a *application) string {
+	t.Helper()
+	h:=a.handler()
+	status,_:=requestJSON(t,h,http.MethodPost,"/api/setup",map[string]any{"setupToken":"test-setup-token","password":"correct-horse-battery"},"")
+	if status!=201{t.Fatalf("setup status=%d",status)}
+	status,payload:=requestJSON(t,h,http.MethodPost,"/api/login",map[string]any{"password":"correct-horse-battery"},"")
+	if status!=200{t.Fatalf("login status=%d body=%#v",status,payload)}
+	token,ok:=payload["token"].(string);if !ok{t.Fatalf("missing token: %#v",payload)}
+	return token
+}
+
+func TestAccountPatchAndDeviceMutationRoutes(t *testing.T){
+	a:=testApp(t);token:=loginTestAdmin(t,a);h:=a.handler()
+	id:="11111111-1111-4111-8111-111111111111"
+	status,payload:=requestJSON(t,h,http.MethodPatch,"/api/accounts/"+id,map[string]any{"name":"Renamed user"} ,token)
+	if status!=200{t.Fatalf("account patch: %d %#v",status,payload)}
+	var name string
+	if err:=a.db.QueryRow("SELECT name FROM accounts WHERE uuid=?",id).Scan(&name);err!=nil||name!="Renamed user"{t.Fatalf("name update failed: %q %v",name,err)}
+	fp:="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	status,_=requestJSON(t,h,http.MethodPost,"/api/devices/ban",map[string]any{"uuid":id,"fingerprint":fp,"reason":"test ban"},token)
+	if status!=200{t.Fatalf("device ban status=%d",status)}
+	var bans int
+	if err:=a.db.QueryRow("SELECT COUNT(*) FROM device_bans WHERE uuid=? AND fingerprint=?",id,fp).Scan(&bans);err!=nil||bans!=1{t.Fatalf("ban not saved: %d %v",bans,err)}
+	status,_=requestJSON(t,h,http.MethodPost,"/api/devices/unban",map[string]any{"uuid":id,"fingerprint":fp},token)
+	if status!=200{t.Fatalf("device unban status=%d",status)}
+	if err:=a.db.QueryRow("SELECT COUNT(*) FROM device_bans WHERE uuid=? AND fingerprint=?",id,fp).Scan(&bans);err!=nil||bans!=0{t.Fatalf("ban not removed: %d %v",bans,err)}
+	status,_=requestJSON(t,h,http.MethodPost,"/api/disconnect",map[string]any{"uuid":id},token)
+	if status!=200{t.Fatalf("disconnect status=%d",status)}
+	var requests int
+	if err:=a.db.QueryRow("SELECT COUNT(*) FROM disconnect_requests WHERE uuid=?",id).Scan(&requests);err!=nil||requests<2{t.Fatalf("disconnect requests missing: %d %v",requests,err)}
+}
