@@ -1,7 +1,16 @@
-FROM python:3.13-alpine
+FROM golang:1.24-alpine3.22 AS gateway-builder
+RUN apk add --no-cache build-base
+WORKDIR /src
+COPY gateway/go.mod ./
+RUN go mod download
+COPY gateway/main.go ./
+RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/pncam-gateway .
+
+FROM python:3.13-alpine3.22
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY server.py gateway.py autoscaler.py healthcheck.py index.html ./
+COPY --from=gateway-builder /out/pncam-gateway /app/pncam-gateway
+COPY server.py autoscaler.py healthcheck.py index.html ./
 RUN pip install --no-cache-dir websockets==15.0.1 \
     && addgroup -S app && adduser -S -G app app \
     && mkdir -p /data /data-vpn \
