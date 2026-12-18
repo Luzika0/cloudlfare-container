@@ -116,7 +116,7 @@ func newApplication() (*application,error) {
 
 func utcNow() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000000Z07:00") }
 func randomHex(n int)(string,error){b:=make([]byte,n);if _,err:=rand.Read(b);err!=nil{return "",err};return hex.EncodeToString(b),nil}
-func hashPassword(password,salt string)(string,error){saltBytes,err:=hex.DecodeString(salt);if err!=nil{return "",err};key,err:=pbkdf2.Key(sha256.New,[]byte(password),saltBytes,passwordIterations,32);if err!=nil{return "",err};return hex.EncodeToString(key),nil}
+func hashPassword(password,salt string)(string,error){saltBytes,err:=hex.DecodeString(salt);if err!=nil{return "",err};key,err:=pbkdf2.Key(sha256.New,password,saltBytes,passwordIterations,32);if err!=nil{return "",err};return hex.EncodeToString(key),nil}
 func tokenHash(token string)string{sum:=sha256.Sum256([]byte(token));return hex.EncodeToString(sum[:])}
 func randomURLToken(n int)(string,error){b:=make([]byte,n);if _,err:=rand.Read(b);err!=nil{return "",err};return base64.RawURLEncoding.EncodeToString(b),nil}
 
