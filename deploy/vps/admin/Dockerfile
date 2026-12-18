@@ -1,7 +1,7 @@
 FROM golang:1.24-alpine3.22 AS gateway-builder
 RUN apk add --no-cache build-base
 WORKDIR /src
-COPY gateway/go.mod ./
+COPY gateway/go.mod gateway/go.sum ./
 RUN go mod download
 COPY gateway/main.go ./
 RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/pncam-gateway .
