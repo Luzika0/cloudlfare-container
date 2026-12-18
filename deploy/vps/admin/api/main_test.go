@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -112,4 +113,39 @@ func TestAccountPatchAndDeviceMutationRoutes(t *testing.T){
 	if status!=200{t.Fatalf("disconnect status=%d",status)}
 	var requests int
 	if err:=a.db.QueryRow("SELECT COUNT(*) FROM disconnect_requests WHERE uuid=?",id).Scan(&requests);err!=nil||requests<2{t.Fatalf("disconnect requests missing: %d %v",requests,err)}
+}
+
+
+func TestCreateAccountPersistsBeforeRestartFailure(t *testing.T){
+	a:=testApp(t);token:=loginTestAdmin(t,a);h:=a.handler()
+	t.Setenv("DOCKER_HOST","tcp://127.0.0.1:1")
+	id:="44444444-4444-4444-8444-444444444444"
+	status,payload:=requestJSON(t,h,http.MethodPost,"/api/accounts",map[string]any{
+		"uuid":id,"name":"New client","deviceLimit":3,"hwidLimit":2,"validityDays":30,
+		"bandwidthLimitGb":5.5,"clientIpLimit":2,
+	},token)
+	if status!=503||payload["saved"]!=true{t.Fatalf("expected saved response when restart is unavailable: %d %#v",status,payload)}
+	var name string;var devices,hwids,validity,ipLimit int;var quota int64
+	err:=a.db.QueryRow("SELECT name,device_limit,hwid_limit,validity_days,bandwidth_limit_bytes,client_ip_limit FROM accounts WHERE uuid=?",id).Scan(&name,&devices,&hwids,&validity,&quota,&ipLimit)
+	if err!=nil{t.Fatalf("account not persisted: %v",err)}
+	if name!="New client"||devices!=3||hwids!=2||validity!=30||quota!=5500000000||ipLimit!=2{t.Fatalf("unexpected persisted account: %q %d %d %d %d %d",name,devices,hwids,validity,quota,ipLimit)}
+	raw,err:=os.ReadFile(a.uuidFile);if err!=nil{t.Fatal(err)}
+	if !strings.Contains(string(raw),id){t.Fatalf("UUID file was not synchronized: %q",raw)}
+}
+
+func TestDeviceListDeletionPreservesBans(t *testing.T){
+	a:=testApp(t);token:=loginTestAdmin(t,a);h:=a.handler()
+	id:="11111111-1111-4111-8111-111111111111"
+	fp:="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	_,err:=a.db.Exec("INSERT INTO devices(uuid,fingerprint,model,os,client,first_seen,last_seen,last_ip) VALUES(?,?,?,?,?,?,?,?)",id,fp,"Phone","Android","Test","2026-01-01T00:00:00Z","2026-01-01T00:00:00Z","192.0.2.1")
+	if err!=nil{t.Fatal(err)}
+	_,err=a.db.Exec("INSERT INTO device_bans(uuid,fingerprint,reason,banned_at) VALUES(?,?,?,?)",id,fp,"retained ban",utcNow())
+	if err!=nil{t.Fatal(err)}
+	req:=httptest.NewRequest(http.MethodDelete,"/api/devices?uuid="+id,nil);req.Header.Set("Authorization","Bearer "+token)
+	rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+	if rec.Code!=200{t.Fatalf("delete devices status=%d body=%s",rec.Code,rec.Body.String())}
+	var devices,bans int
+	_ = a.db.QueryRow("SELECT COUNT(*) FROM devices WHERE uuid=?",id).Scan(&devices)
+	_ = a.db.QueryRow("SELECT COUNT(*) FROM device_bans WHERE uuid=?",id).Scan(&bans)
+	if devices!=0||bans!=1{t.Fatalf("device deletion changed wrong records: devices=%d bans=%d",devices,bans)}
 }
