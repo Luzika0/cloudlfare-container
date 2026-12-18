@@ -50,6 +50,10 @@ services:
     container_name: pncam-vless
     restart: unless-stopped
     env_file: .env
+    # UUID file is owned by Admin UID 100:GID 101 and remains mode 0640.
+    # Add the Admin group to the non-root VLESS process so it can read the file.
+    group_add:
+      - "101"
     environment:
       VLESS_UUIDS_FILE: /data/vless-uuids
       PNCAM_SERVER_MAX_CONNECTIONS: "${PNCAM_SERVER_MAX_CONNECTIONS:-3200}"
