@@ -156,11 +156,6 @@ async def flush_traffic(client_uuid):
             session = sessions.get(session_id)
             if session is not None:
                 session["used_bytes"] += amount
-    # Remove unused per-account locks after the final waiter has released them.
-    if (not sessions_by_uuid.get(client_uuid)
-            and not pending_traffic.get(client_uuid)
-            and not lock.locked()):
-        traffic_locks.pop(client_uuid, None)
 
 def _read_monitor_state():
     con = db()
