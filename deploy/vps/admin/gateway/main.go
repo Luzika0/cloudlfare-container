@@ -53,8 +53,10 @@ var (
 
 type accountState struct {
 	mu sync.Mutex
+	flushMu sync.Mutex
 	used int64
 	pending int64
+	flushing int64
 	limit int64
 }
 
@@ -209,7 +211,7 @@ func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
 	if quota.Valid { quotaBytes = quota.Int64 }
 	st := getState(id,usedBytes,quotaBytes)
 	st.mu.Lock()
-	if st.limit > 0 && st.used+st.pending >= st.limit {
+	if st.limit > 0 && st.used+st.pending+st.flushing >= st.limit {
 		st.mu.Unlock()
 		return admission{reason:"Bandwidth quota reached"},nil
 	}
@@ -261,14 +263,30 @@ func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
 }
 
 func flushTraffic(id string, st *accountState) error {
+	st.flushMu.Lock()
+	defer st.flushMu.Unlock()
+
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.pending == 0 { return nil }
 	amount := st.pending
+	if amount <= 0 {
+		st.mu.Unlock()
+		return nil
+	}
+	st.pending -= amount
+	st.flushing += amount
+	st.mu.Unlock()
+
 	_,err := database.Exec("UPDATE accounts SET used_bytes=used_bytes+? WHERE uuid=?",amount,id)
-	if err != nil { return err }
-	st.pending = 0
+	st.mu.Lock()
+	st.flushing -= amount
+	if err != nil {
+		// Keep failed bytes in the pending counter so a later flush can retry.
+		st.pending += amount
+		st.mu.Unlock()
+		return err
+	}
 	st.used += amount
+	st.mu.Unlock()
 	return nil
 }
 
@@ -276,28 +294,23 @@ func accountBytes(s *vpnSession, amount int) bool {
 	if amount <= 0 { return true }
 	if s.hasExpiry && !time.Now().Before(s.expiresAt) { return false }
 	st := s.account
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	n := int64(amount)
+	st.mu.Lock()
 	st.pending += n
-	if st.limit > 0 && st.used+st.pending >= st.limit {
-		total := st.pending
-		if _,err := database.Exec("UPDATE accounts SET used_bytes=used_bytes+? WHERE uuid=?",total,s.uuid); err != nil {
+	reachedQuota := st.limit > 0 && st.used+st.pending+st.flushing >= st.limit
+	shouldFlush := st.pending >= flushThreshold
+	st.mu.Unlock()
+
+	if reachedQuota {
+		if err := flushTraffic(s.uuid,st); err != nil {
 			log.Printf("quota accounting write failed for %s: %v",s.uuid,err)
-			return false
 		}
-		st.pending = 0
-		st.used += total
 		return false
 	}
-	if st.pending >= flushThreshold {
-		total := st.pending
-		if _,err := database.Exec("UPDATE accounts SET used_bytes=used_bytes+? WHERE uuid=?",total,s.uuid); err != nil {
-			log.Printf("traffic accounting write failed: %v",err)
-			return true
+	if shouldFlush {
+		if err := flushTraffic(s.uuid,st); err != nil {
+			log.Printf("traffic accounting write failed for %s: %v",s.uuid,err)
 		}
-		st.pending = 0
-		st.used += total
 	}
 	return true
 }
