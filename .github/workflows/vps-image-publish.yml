@@ -44,7 +44,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ghcr.io/luzika0/pncam-vless:latest
-            ghcr.io/luzika0/pncam-vless:${{ github.sha }}
+            ghcr.io/luzika0/pncam-vless:vps-latest
+            ghcr.io/luzika0/pncam-vless:vps-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
