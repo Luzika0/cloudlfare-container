@@ -108,7 +108,6 @@ func getState(id string, used, limit int64) *accountState {
 		states[id] = s
 	} else {
 		s.mu.Lock()
-		if used > s.used { s.used = used }
 		s.limit = limit
 		s.mu.Unlock()
 	}
