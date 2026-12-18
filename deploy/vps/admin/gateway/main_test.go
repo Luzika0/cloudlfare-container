@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -28,4 +29,23 @@ func TestFingerprintMatchesHeaderContract(t *testing.T) {
 	if len(got) != 64 { t.Fatalf("fingerprint length = %d, want 64",len(got)) }
 	r.Header.Set("X-HWID","short")
 	if got := deviceFingerprint(r); got != "" { t.Fatalf("short fingerprint = %q, want empty",got) }
+}
+
+func TestQuotaBoundaryIsEnforcedAndPersisted(t *testing.T) {
+	oldDB := database
+	testDB, err := sql.Open("sqlite3", ":memory:")
+	if err != nil { t.Fatal(err) }
+	testDB.SetMaxOpenConns(1)
+	if _,err = testDB.Exec("CREATE TABLE accounts(uuid TEXT PRIMARY KEY, used_bytes INTEGER NOT NULL); INSERT INTO accounts(uuid,used_bytes) VALUES('quota-test',95)"); err != nil {
+		t.Fatal(err)
+	}
+	database = testDB
+	defer func() { database = oldDB; _ = testDB.Close() }()
+
+	state := &accountState{used:95,limit:100}
+	session := &vpnSession{uuid:"quota-test",account:state}
+	if accountBytes(session,5) { t.Fatal("message at the quota boundary must be rejected") }
+	var used int64
+	if err = testDB.QueryRow("SELECT used_bytes FROM accounts WHERE uuid='quota-test'").Scan(&used); err != nil { t.Fatal(err) }
+	if used != 100 { t.Fatalf("persisted usage = %d, want 100",used) }
 }
