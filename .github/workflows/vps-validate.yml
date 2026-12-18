@@ -20,6 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Go for gateway
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+      - name: Test Go WebSocket gateway
+        working-directory: deploy/vps/admin/gateway
+        run: go test ./...
       - name: Validate Python admin API
         run: python3 -m py_compile deploy/vps/admin/server.py deploy/vps/admin/gateway.py deploy/vps/admin/autoscaler.py deploy/vps/admin/healthcheck.py
       - name: Validate POSIX installer and VPN entrypoints
