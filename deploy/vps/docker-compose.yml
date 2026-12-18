@@ -28,8 +28,8 @@ services:
       - ./warp/wg0.conf:/etc/wireguard/wg0.conf:ro
     dns:
       - 172.20.0.53
-    mem_limit: 64m
-    cpus: "0.10"
+    mem_limit: 48m
+    cpus: "0.08"
     pids_limit: 32
     healthcheck:
       test: ["CMD", "/usr/local/bin/warp-healthcheck"]
@@ -46,10 +46,14 @@ services:
           - vpn
 
   vpn:
-    image: ghcr.io/luzika0/pncam-vless:aeed8706640198adab58001366bb5ac940dcd133
+    image: ghcr.io/luzika0/pncam-vless:latest
     container_name: pncam-vless
     restart: unless-stopped
     env_file: .env
+    # UUID file is owned by Admin UID 100:GID 101 and remains mode 0640.
+    # Add the Admin group to the non-root VLESS process so it can read the file.
+    group_add:
+      - "101"
     environment:
       VLESS_UUIDS_FILE: /data/vless-uuids
       PNCAM_SERVER_MAX_CONNECTIONS: "${PNCAM_SERVER_MAX_CONNECTIONS:-3200}"
@@ -58,7 +62,7 @@ services:
       PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS: "${PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS:-10}"
     # Shares the WARP namespace; the warp service provides private DNS alias "vpn".
     network_mode: "service:warp"
-    cpus: "${VPN_CPUS:-1}"
+    cpus: "${VPN_CPUS:-0.85}"
     mem_limit: "${VPN_MEMORY_LIMIT:-256m}"
     pids_limit: 64
     ulimits:
@@ -90,8 +94,8 @@ services:
     restart: unless-stopped
     environment:
       DNS_WARM_INTERVAL: "${DNS_WARM_INTERVAL:-300}"
-    mem_limit: 64m
-    cpus: "0.10"
+    mem_limit: 48m
+    cpus: "0.05"
     pids_limit: 16
     read_only: true
     tmpfs:
@@ -122,26 +126,26 @@ services:
       VLESS_UUID_FILE: /data-vpn/vless-uuids
       DOCKER_HOST: tcp://docker-proxy:2375
       PNCAM_AUTOSCALE_ENABLED: "${PNCAM_AUTOSCALE_ENABLED:-1}"
-      PNCAM_AUTOSCALE_INTERVAL_SECONDS: "${PNCAM_AUTOSCALE_INTERVAL_SECONDS:-15}"
-      PNCAM_AUTOSCALE_HOST_RESERVE_MB: "${PNCAM_AUTOSCALE_HOST_RESERVE_MB:-96}"
-      PNCAM_AUTOSCALE_HEADROOM_MB: "${PNCAM_AUTOSCALE_HEADROOM_MB:-32}"
-      PNCAM_AUTOSCALE_STEP_MB: "${PNCAM_AUTOSCALE_STEP_MB:-64}"
+      PNCAM_AUTOSCALE_INTERVAL_SECONDS: "${PNCAM_AUTOSCALE_INTERVAL_SECONDS:-30}"
+      PNCAM_AUTOSCALE_HOST_RESERVE_MB: "${PNCAM_AUTOSCALE_HOST_RESERVE_MB:-256}"
+      PNCAM_AUTOSCALE_HEADROOM_MB: "${PNCAM_AUTOSCALE_HEADROOM_MB:-64}"
+      PNCAM_AUTOSCALE_STEP_MB: "${PNCAM_AUTOSCALE_STEP_MB:-32}"
       PNCAM_AUTOSCALE_UP_PERCENT: "${PNCAM_AUTOSCALE_UP_PERCENT:-75}"
       PNCAM_AUTOSCALE_DOWN_PERCENT: "${PNCAM_AUTOSCALE_DOWN_PERCENT:-35}"
       PNCAM_AUTOSCALE_UP_SAMPLES: "${PNCAM_AUTOSCALE_UP_SAMPLES:-3}"
       PNCAM_AUTOSCALE_DOWN_SECONDS: "${PNCAM_AUTOSCALE_DOWN_SECONDS:-900}"
       PNCAM_AUTOSCALE_COOLDOWN_SECONDS: "${PNCAM_AUTOSCALE_COOLDOWN_SECONDS:-300}"
-      PNCAM_AUTOSCALE_ADMIN_MIN_MB: "${PNCAM_AUTOSCALE_ADMIN_MIN_MB:-96}"
-      PNCAM_AUTOSCALE_ADMIN_MAX_MB: "${PNCAM_AUTOSCALE_ADMIN_MAX_MB:-192}"
+      PNCAM_AUTOSCALE_ADMIN_MIN_MB: "${PNCAM_AUTOSCALE_ADMIN_MIN_MB:-112}"
+      PNCAM_AUTOSCALE_ADMIN_MAX_MB: "${PNCAM_AUTOSCALE_ADMIN_MAX_MB:-160}"
       PNCAM_AUTOSCALE_VPN_MIN_MB: "${VPN_MEMORY_LIMIT:-256m}"
-      PNCAM_AUTOSCALE_VPN_MAX_MB: "${PNCAM_AUTOSCALE_VPN_MAX_MB:-512}"
+      PNCAM_AUTOSCALE_VPN_MAX_MB: "${PNCAM_AUTOSCALE_VPN_MAX_MB:-320}"
       PNCAM_AUTOSCALE_CADDY_MIN_MB: "${PNCAM_AUTOSCALE_CADDY_MIN_MB:-160}"
-      PNCAM_AUTOSCALE_CADDY_MAX_MB: "${PNCAM_AUTOSCALE_CADDY_MAX_MB:-256}"
+      PNCAM_AUTOSCALE_CADDY_MAX_MB: "${PNCAM_AUTOSCALE_CADDY_MAX_MB:-192}"
     expose:
       - "8081"
       - "8082"
-    mem_limit: "${PNCAM_AUTOSCALE_ADMIN_MIN_MB:-96}m"
-    cpus: "1.00"
+    mem_limit: "${PNCAM_AUTOSCALE_ADMIN_MIN_MB:-112}m"
+    cpus: "0.65"
     pids_limit: 32
     read_only: true
     tmpfs:
@@ -179,8 +183,8 @@ services:
       POST: "1"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    mem_limit: 128m
-    cpus: "0.10"
+    mem_limit: 48m
+    cpus: "0.05"
     read_only: true
     tmpfs:
       - /run
@@ -213,7 +217,7 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     mem_limit: "${PNCAM_AUTOSCALE_CADDY_MIN_MB:-160}m"
-    cpus: "0.50"
+    cpus: "0.40"
     networks:
       - private
 
