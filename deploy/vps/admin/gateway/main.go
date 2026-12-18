@@ -471,12 +471,16 @@ func monitor() {
 			_,_ = database.Exec("DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-120 seconds')")
 			nextCleanup=time.Now().Add(cleanupEvery)
 		}
-		for _,s := range snapshot {
-			s.account.mu.Lock()
-			due := s.account.pending >= flushThreshold
-			s.account.mu.Unlock()
+		// Multiple sessions can share one account. Flush each account once,
+		// rather than repeatedly locking the same counter for every session.
+		accountStates := make(map[string]*accountState)
+		for _,s := range snapshot { accountStates[s.uuid] = s.account }
+		for id,st := range accountStates {
+			st.mu.Lock()
+			due := st.pending >= flushThreshold
+			st.mu.Unlock()
 			if due {
-				if err := flushTraffic(s.uuid,s.account); err != nil { log.Printf("periodic traffic flush failed: %v",err) }
+				if err := flushTraffic(id,st); err != nil { log.Printf("periodic traffic flush failed: %v",err) }
 			}
 		}
 	}
