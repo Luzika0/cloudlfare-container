@@ -85,6 +85,7 @@ func initializeSchema(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS disconnect_requests(
 			id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS service_nonces(nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
 	}
 	for _, statement := range statements { if _, err := db.Exec(statement); err != nil { return err } }
 	columns := map[string]string{"device_limit":"INTEGER NOT NULL DEFAULT 1","hwid_limit":"INTEGER NOT NULL DEFAULT 0","peak_devices":"INTEGER NOT NULL DEFAULT 0","validity_days":"INTEGER NOT NULL DEFAULT 0","first_used_at":"TEXT","expires_at":"TEXT","bandwidth_limit_bytes":"INTEGER NOT NULL DEFAULT 0","used_bytes":"INTEGER NOT NULL DEFAULT 0","client_ip_limit":"INTEGER NOT NULL DEFAULT 0"}
@@ -140,6 +141,8 @@ func (a *application) authenticated(r *http.Request)bool{
 func (a *application) handler()http.Handler{
 	mux:=http.NewServeMux();mux.HandleFunc("/",a.root)
 	mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};writeJSON(w,200,map[string]string{"status":"ok","service":"pncam-vps-admin"})})
+	mux.Handle("/internal/v1/customer/accounts", a.serviceAuth(http.HandlerFunc(a.customerAccounts)))
+	mux.Handle("/internal/v1/customer/accounts/", a.serviceAuth(http.HandlerFunc(a.customerAccount)))
 	mux.HandleFunc("/api/setup/status",a.setupStatus);mux.HandleFunc("/api/setup",a.setup);mux.HandleFunc("/api/login",a.login);mux.HandleFunc("/api/logout",a.logout);mux.HandleFunc("/api/accounts",a.accounts);mux.HandleFunc("/api/accounts/",a.accountMutation);mux.HandleFunc("/api/settings",a.settings);mux.HandleFunc("/api/devices",a.devices);mux.HandleFunc("/api/devices/ban",a.deviceMutation);mux.HandleFunc("/api/devices/unban",a.deviceMutation);mux.HandleFunc("/api/disconnect",a.disconnect);return mux
 }
 func (a *application) root(w http.ResponseWriter,r *http.Request){
