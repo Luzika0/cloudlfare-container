@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"io"
@@ -109,4 +108,3 @@ func (a *application) serviceAuth(next http.Handler) http.Handler {
 	})
 }
 
-var _ = sql.ErrNoRows
