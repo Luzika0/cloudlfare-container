@@ -73,7 +73,7 @@ var (
 	telegramKeysExpiry time.Time
 )
 
-func (a *application) customerSchema() error {
+func initializeCustomerSchema(db *sql.DB) error {
 	statements := []string{
 		`CREATE TABLE IF NOT EXISTS customers(
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -103,7 +103,7 @@ func (a *application) customerSchema() error {
 			expires_at INTEGER NOT NULL)`,
 	}
 	for _, statement := range statements {
-		if _, err := a.db.Exec(statement); err != nil { return err }
+		if _, err := db.Exec(statement); err != nil { return err }
 	}
 	return nil
 }
