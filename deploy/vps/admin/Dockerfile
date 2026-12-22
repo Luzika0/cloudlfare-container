@@ -20,7 +20,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY --from=go-builder /out/pncam-gateway /app/pncam-gateway
 COPY --from=go-builder /out/pncam-admin-api /app/pncam-admin-api
-COPY autoscaler.py healthcheck.py supervisor.py index.html ./
+COPY autoscaler.py healthcheck.py supervisor.py index.html customer.html ./
 RUN addgroup -S app && adduser -S -G app app \
     && mkdir -p /data /data-vpn \
     && chown -R app:app /app /data /data-vpn
