@@ -5,19 +5,17 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
+		"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
-	"errors"
+		"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
-	"strings"
+	"database/sql"
+		"strings"
 	"sync"
 	"time"
 )
@@ -74,11 +72,6 @@ var (
 	telegramKeys telegramJWKSet
 	telegramKeysExpiry time.Time
 )
-
-func initializeCustomerSchema(db interface{ Exec(string, ...any) (any, error) }) error {
-	// Kept as a concrete database migration below; this declaration is not used.
-	return nil
-}
 
 func (a *application) customerSchema() error {
 	statements := []string{
@@ -298,20 +291,13 @@ func (a *application) customerAccounts(w http.ResponseWriter,r *http.Request) {
 	result:=[]map[string]any{}
 	for rows.Next(){
 		var uuid,name,created string;var enabled bool;var deviceLimit,hwidLimit,peak,validity,clientIPLimit,devices,online int
-		var firstUsed,expires sqlNullString;var bandwidth,used int64
+		var firstUsed,expires sql.NullString;var bandwidth,used int64
 		if err=rows.Scan(&uuid,&name,&enabled,&created,&deviceLimit,&hwidLimit,&peak,&validity,&firstUsed,&expires,&bandwidth,&used,&clientIPLimit,&devices,&online);err!=nil{writeJSON(w,500,map[string]string{"error":"Could not read VPN account"});return}
 		var firstValue,expiresValue any;if firstUsed.Valid{firstValue=firstUsed.String};if expires.Valid{expiresValue=expires.String}
 		result=append(result,map[string]any{"uuid":uuid,"name":name,"enabled":enabled,"createdAt":created,"deviceLimit":deviceLimit,"hwidLimit":hwidLimit,"peakDevices":peak,"validityDays":validity,"firstUsedAt":firstValue,"expiresAt":expiresValue,"bandwidthLimitBytes":bandwidth,"usedBytes":used,"clientIpLimit":clientIPLimit,"registeredDevices":devices,"onlineSessions":online})
 	}
 	if err=rows.Err();err!=nil{writeJSON(w,500,map[string]string{"error":"Could not read VPN accounts"});return}
 	writeJSON(w,200,map[string]any{"accounts":result})
-}
-
-type sqlNullString struct { String string; Valid bool }
-func (n *sqlNullString) Scan(value any) error {
-	if value==nil { n.String="";n.Valid=false;return nil }
-	switch v:=value.(type){case string:n.String=v;case []byte:n.String=string(v);default:n.String=strconv.FormatInt(value.(int64),10)}
-	n.Valid=true;return nil
 }
 
 func (a *application) customerLogout(w http.ResponseWriter,r *http.Request) {
@@ -345,6 +331,3 @@ func (a *application) customerPortal(w http.ResponseWriter,r *http.Request) {
 	w.Header().Set("Content-Type","text/html; charset=utf-8");w.Header().Set("Cache-Control","no-store");w.Header().Set("X-Frame-Options","DENY");w.WriteHeader(200);_,_=w.Write(raw)
 }
 
-// Ensure the JWT parser never accepts a PEM certificate or a non-RSA key by accident.
-var _ = x509.RSA
-var _ = pem.Block{}
