@@ -60,6 +60,7 @@ func openDatabase() (*sql.DB, error) {
 	db.SetMaxOpenConns(8); db.SetMaxIdleConns(4); db.SetConnMaxLifetime(0)
 	if err = db.Ping(); err != nil { db.Close(); return nil, err }
 	if err = initializeSchema(db); err != nil { db.Close(); return nil, err }
+	if err = initializeCustomerSchema(db); err != nil { db.Close(); return nil, err }
 	return db, nil
 }
 
@@ -140,7 +141,16 @@ func (a *application) authenticated(r *http.Request)bool{
 func (a *application) handler()http.Handler{
 	mux:=http.NewServeMux();mux.HandleFunc("/",a.root)
 	mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};writeJSON(w,200,map[string]string{"status":"ok","service":"pncam-vps-admin"})})
-	mux.HandleFunc("/api/setup/status",a.setupStatus);mux.HandleFunc("/api/setup",a.setup);mux.HandleFunc("/api/login",a.login);mux.HandleFunc("/api/logout",a.logout);mux.HandleFunc("/api/accounts",a.accounts);mux.HandleFunc("/api/accounts/",a.accountMutation);mux.HandleFunc("/api/settings",a.settings);mux.HandleFunc("/api/devices",a.devices);mux.HandleFunc("/api/devices/ban",a.deviceMutation);mux.HandleFunc("/api/devices/unban",a.deviceMutation);mux.HandleFunc("/api/disconnect",a.disconnect);return mux
+	mux.HandleFunc("/api/setup/status",a.setupStatus);mux.HandleFunc("/api/setup",a.setup);mux.HandleFunc("/api/login",a.login);mux.HandleFunc("/api/logout",a.logout);mux.HandleFunc("/api/accounts",a.accounts);mux.HandleFunc("/api/accounts/",a.accountMutation);mux.HandleFunc("/api/settings",a.settings);mux.HandleFunc("/api/devices",a.devices);mux.HandleFunc("/api/devices/ban",a.deviceMutation);mux.HandleFunc("/api/devices/unban",a.deviceMutation);mux.HandleFunc("/api/disconnect",a.disconnect)
+	mux.HandleFunc("/api/auth/telegram/start",a.telegramLoginStart)
+	mux.HandleFunc("/api/auth/telegram/callback",a.telegramLoginCallback)
+	mux.HandleFunc("/api/customer/me",a.customerMe)
+	mux.HandleFunc("/api/customer/accounts",a.customerAccounts)
+	mux.HandleFunc("/api/customer/logout",a.customerLogout)
+	mux.HandleFunc("/api/customer/link",a.adminLinkCustomerAccount)
+	mux.HandleFunc("/portal",a.customerPortal)
+	mux.HandleFunc("/portal/",a.customerPortal)
+	return mux
 }
 func (a *application) root(w http.ResponseWriter,r *http.Request){
 	if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};if r.URL.Path!="/"&&r.URL.Path!="/admin"&&r.URL.Path!="/admin/"{writeJSON(w,404,map[string]string{"error":"Not found"});return}
