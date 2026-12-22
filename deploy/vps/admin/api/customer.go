@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto"
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 		"encoding/base64"
@@ -146,9 +145,12 @@ func (a *application) telegramLoginCallback(w http.ResponseWriter, r *http.Reque
 	if code == "" || state == "" { writeJSON(w, 400, map[string]string{"error":"Invalid Telegram login response"}); return }
 
 	var loginState telegramLoginState
-	err := a.db.QueryRow("SELECT state,verifier,nonce,expires_at FROM telegram_login_states WHERE state=?", state).Scan(&loginState.State, &loginState.Verifier, &loginState.Nonce, &loginState.ExpiresAt)
-	if err != nil { writeJSON(w, 400, map[string]string{"error":"Login session expired. Please try again."}); return }
-	if _, err = a.db.Exec("DELETE FROM telegram_login_states WHERE state=?", state); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not complete login"}); return }
+	tx, err := a.db.Begin()
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not complete login"}); return }
+	err = tx.QueryRow("SELECT state,verifier,nonce,expires_at FROM telegram_login_states WHERE state=?", state).Scan(&loginState.State, &loginState.Verifier, &loginState.Nonce, &loginState.ExpiresAt)
+	if err != nil { _ = tx.Rollback(); writeJSON(w, 400, map[string]string{"error":"Login session expired. Please try again."}); return }
+	if _, err = tx.Exec("DELETE FROM telegram_login_states WHERE state=?", state); err != nil { _ = tx.Rollback(); writeJSON(w, 500, map[string]string{"error":"Could not complete login"}); return }
+	if err = tx.Commit(); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not complete login"}); return }
 	if loginState.ExpiresAt <= time.Now().Unix() { writeJSON(w, 400, map[string]string{"error":"Login session expired. Please try again."}); return }
 
 	tokens, err := exchangeTelegramCode(code, loginState.Verifier)
