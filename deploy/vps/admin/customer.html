@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10243a"><title>PN-CAM Customer Portal</title>
+<style>
+:root{color-scheme:light;--navy:#10243a;--ink:#183047;--muted:#708194;--line:#e3eaf0;--teal:#0d927f;--bg:#f4f7fa}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+header{background:var(--navy);color:#fff;padding:18px max(20px,calc((100% - 980px)/2));display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{font-weight:850;letter-spacing:.3px}.brand span{color:#48d6c1}.sub{font-size:11px;color:#a9bac8;letter-spacing:1.2px}
+main{max-width:980px;margin:38px auto;padding:0 18px}.panel{background:white;border:1px solid var(--line);border-radius:18px;padding:26px;box-shadow:0 10px 30px #1c38500c}
+h1{font-size:27px;line-height:1.2;margin:0 0 8px}h2{font-size:18px;margin:0 0 12px}.muted{color:var(--muted)}
+button,.button{display:inline-flex;align-items:center;justify-content:center;gap:9px;border:0;border-radius:10px;background:var(--teal);color:white;padding:12px 17px;font:700 14px inherit;text-decoration:none;cursor:pointer}
+button.secondary{background:#edf3f6;color:#29465d}.telegram{margin-top:20px;background:#229ed9}.hidden{display:none!important}
+.top{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:20px}.profile{display:flex;align-items:center;gap:12px}.avatar{width:44px;height:44px;border-radius:50%;object-fit:cover;background:#e6eef2}.avatar-fallback{display:grid;place-items:center;font-weight:800;color:#276b70}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px;margin-top:18px}.account{border:1px solid var(--line);border-radius:13px;padding:17px;min-width:0}.account strong{display:block;font-size:15px}.meta{font-size:12px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere}.status{display:inline-block;padding:4px 8px;border-radius:20px;font-size:11px;font-weight:800;background:#e8f7f1;color:#087665}.status.off{background:#fff0f0;color:#b44747}.notice{padding:12px 14px;border-radius:10px;background:#f1f6f8;color:#536b7d;margin-top:16px;font-size:13px}.error{color:#b43e4d}.footer{text-align:center;color:#8b99a6;font-size:11px;margin:25px 0}
+@media(max-width:600px){header{padding:15px 17px}main{margin:20px auto}.panel{padding:20px}.top{align-items:flex-start;flex-direction:column}.top button{width:100%}h1{font-size:24px}}
+</style>
+</head>
+<body>
+<header><div><div class="brand">PN-<span>CAM</span></div><div class="sub">CUSTOMER PORTAL</div></div><div class="sub">SECURE VPN ACCOUNT ACCESS</div></header>
+<main>
+<section id="login" class="panel">
+<h1>Welcome to PN-CAM</h1><p class="muted">Sign in with Telegram to view your VPN subscriptions and connected accounts.</p>
+<a class="button telegram" href="/api/auth/telegram/start" aria-label="Continue with Telegram">
+<svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.7 4.4 18.6 19c-.2 1-1 1.3-1.8.8l-5-3.7-2.4 2.3c-.3.3-.5.5-1 .5l.4-5.1 9.3-8.4c.4-.4-.1-.6-.6-.3L6 12.4 1 10.8c-1.1-.3-1.1-1.1.2-1.6L20.4 1.8c.9-.3 1.7.2 1.3 2.6Z"/></svg>
+Continue with Telegram</a>
+<p id="loginError" class="notice error hidden">Telegram login was cancelled or could not be completed. Please try again.</p>
+<div class="notice">We request your Telegram profile only. Your phone number is not requested.</div>
+</section>
+<section id="dashboard" class="hidden">
+<div class="top panel">
+<div class="profile"><img id="avatar" class="avatar hidden" alt=""><div id="avatarFallback" class="avatar avatar-fallback">P</div><div><h1 id="greeting">My account</h1><div id="username" class="muted"></div></div></div>
+<button id="logout" class="secondary" type="button">Sign out</button>
+</div>
+<div class="panel"><h2>My VPN accounts</h2><p class="muted">Only VPN accounts assigned to your Telegram profile are shown here.</p><div id="accounts" class="cards"></div><div id="empty" class="notice hidden">No VPN account has been assigned to this profile yet. Contact the administrator if you already purchased a subscription.</div><div id="loadError" class="notice error hidden">Could not load your VPN accounts. Refresh and try again.</div></div>
+</section>
+<div class="footer">PN-CAM · Customer self-service</div>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+async function request(path,options={}){const response=await fetch(path,{credentials:"same-origin",cache:"no-store",...options});if(!response.ok)throw new Error("Request failed");return response.json()}
+function showLogin(){el("login").classList.remove("hidden");el("dashboard").classList.add("hidden");if(new URLSearchParams(location.search).get("login")==="cancelled")el("loginError").classList.remove("hidden")}
+function showDashboard(data){const customer=data.customer||{};el("login").classList.add("hidden");el("dashboard").classList.remove("hidden");el("greeting").textContent=customer.name||"My account";el("username").textContent=customer.username?"@"+customer.username:"Signed in with Telegram";if(customer.photoUrl){el("avatar").src=customer.photoUrl;el("avatar").classList.remove("hidden");el("avatarFallback").classList.add("hidden")}else{el("avatarFallback").textContent=(customer.name||"P").slice(0,1).toUpperCase()}}
+async function loadAccounts(){try{const data=await request("/api/customer/accounts");const target=el("accounts");target.replaceChildren();const accounts=data.accounts||[];el("empty").classList.toggle("hidden",accounts.length!==0);for(const account of accounts){const card=document.createElement("article");card.className="account";const name=document.createElement("strong");name.textContent=account.name||"VPN account";const status=document.createElement("span");status.className="status"+(account.enabled?"":" off");status.textContent=account.enabled?"Enabled":"Disabled";const expiry=document.createElement("div");expiry.className="meta";expiry.textContent="Expires: "+(account.expiresAt||"Not started / not set");const devices=document.createElement("div");devices.className="meta";devices.textContent="Devices: "+account.registeredDevices+" / "+account.deviceLimit;const usage=document.createElement("div");usage.className="meta";usage.textContent="Traffic used: "+(Number(account.usedBytes||0)/1e9).toFixed(2)+" GB";card.append(name,status,expiry,devices,usage);target.append(card)}}catch(_){el("loadError").classList.remove("hidden")}}
+async function init(){try{const data=await request("/api/customer/me");showDashboard(data);await loadAccounts()}catch(_){showLogin()}}
+el("logout").addEventListener("click",async()=>{try{await request("/api/customer/logout",{method:"POST"})}finally{location.href="/portal"}});
+init();
+</script>
+</body></html>
