@@ -67,6 +67,7 @@ jobs:
           DOMAIN: vpn.example.com
           BOOTSTRAP_UUID: 00000000-0000-4000-8000-000000000001
           SETUP_TOKEN: ci-only-test-token
+          CUSTOMER_SERVICE_HMAC_SECRET: ci-only-test-secret-01234567890123456789012345678901
         run: docker compose config --quiet
       - name: Verify VLESS can join the UUID file group
         working-directory: deploy/vps
@@ -74,6 +75,7 @@ jobs:
           DOMAIN: vpn.example.com
           BOOTSTRAP_UUID: 00000000-0000-4000-8000-000000000001
           SETUP_TOKEN: ci-only-test-token
+          CUSTOMER_SERVICE_HMAC_SECRET: ci-only-test-secret-01234567890123456789012345678901
         run: |
           docker compose config --format json | python3 -c 'import json,sys; c=json.load(sys.stdin); groups=c["services"]["vpn"].get("group_add", []); assert "101" in [str(g) for g in groups], f"VLESS supplemental group missing: {groups}"'
           grep -Fq 'addgroup -S app && adduser -S -G app app' admin/Dockerfile
