@@ -8,7 +8,7 @@
 		Referrer-Policy "no-referrer"
 	}
 
-	@admin path /admin* /api/*
+	@admin path /admin* /api/* /portal*
 	handle @admin {
 		reverse_proxy admin:8081
 	}
