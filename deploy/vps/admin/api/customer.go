@@ -317,8 +317,15 @@ func (a *application) adminLinkCustomerAccount(w http.ResponseWriter,r *http.Req
 	subject,_:=body["telegramId"].(string);uuid,_:=body["uuid"].(string)
 	subject=strings.TrimSpace(subject);uuid=strings.ToLower(strings.TrimSpace(uuid))
 	if subject=="" || len(subject)>128 || !uuidPattern.MatchString(uuid){writeJSON(w,400,map[string]string{"error":"Valid telegramId and UUID are required"});return}
+	now := utcNow()
+	// Admins may assign an account before the customer has completed their first Telegram login.
+	// The placeholder is upgraded with the verified Telegram profile on first successful login.
+	if _, err = a.db.Exec(`INSERT INTO customers(telegram_sub,status,created_at,updated_at)
+		VALUES(?,'active',?,?) ON CONFLICT(telegram_sub) DO NOTHING`, subject, now, now); err != nil {
+		writeJSON(w,500,map[string]string{"error":"Could not create customer record"});return
+	}
 	var customerID int64
-	if err=a.db.QueryRow("SELECT id FROM customers WHERE telegram_sub=?",subject).Scan(&customerID);err!=nil{writeJSON(w,404,map[string]string{"error":"Customer not found"});return}
+	if err=a.db.QueryRow("SELECT id FROM customers WHERE telegram_sub=?",subject).Scan(&customerID);err!=nil{writeJSON(w,500,map[string]string{"error":"Could not load customer"});return}
 	var exists int
 	if err=a.db.QueryRow("SELECT 1 FROM accounts WHERE uuid=?",uuid).Scan(&exists);err!=nil{writeJSON(w,404,map[string]string{"error":"VPN account not found"});return}
 	_,err=a.db.Exec("INSERT INTO customer_accounts(customer_id,account_uuid,created_at) VALUES(?,?,?)",customerID,uuid,utcNow())
