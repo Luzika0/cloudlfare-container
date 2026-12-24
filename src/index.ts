@@ -1,3 +1,4 @@
+import { internal, type State } from "./authority";
 import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
 
@@ -26,6 +27,8 @@ interface Account {
   clientIps?: string[];
 }
 interface Bindings {
+  PROVISION_TOKEN?: string;
+  ADMISSION_SECRET?: string;
   MY_CONTAINER: DurableObjectNamespace<MyContainer>;
   PNCAM_ADMIN_PASSWORD: string;
   CF_ACCOUNT_ID?: string;
@@ -214,6 +217,7 @@ export class MyContainer extends DurableObject<Bindings> {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/internal/v1/")) return internal(request, this.env, this.ctx, () => this.getAccounts());
     if (url.pathname === "/admin" || url.pathname === "/admin/") {
       return this.env.ASSETS.fetch(new Request(new URL("/admin.html", url.origin)));
     }
@@ -600,7 +604,14 @@ export class MyContainer extends DurableObject<Bindings> {
         online.sort((a, b) => a.connectedAt.localeCompare(b.connectedAt));
         return { accounts, online };
       });
-      return json({ accounts: Object.values(accounts), online });
+      const managed = await this.ctx.storage.list<State>({prefix:"managed:"});
+      const summaries = Array.from(managed.values(), ({policy,used}) => ({
+        uuid:policy.uuid, name:"Portal · "+policy.planId, enabled:policy.enabled,
+        deviceLimit:policy.deviceLimit, clientIpLimit:policy.clientIpLimit,
+        expiresAt:policy.expiresAt, bandwidthLimitBytes:policy.bandwidthLimitBytes,
+        usedBytes:used, managed:true
+      }));
+      return json({ accounts: [...Object.values(accounts), ...summaries], online });
     }
     if (url.pathname === "/api/disconnect" && request.method === "POST") {
       const body = (await request.json().catch(() => ({}))) as { uuid?: string };
@@ -629,6 +640,7 @@ export class MyContainer extends DurableObject<Bindings> {
         return json({ error: "Allowed client IP count must be an integer from 0 to 65535 (0 = unlimited)" }, 400);
       }
       const accounts = await this.getAccounts();
+      if (await this.ctx.storage.get("managed:"+uuid)) return json({error:"Portal-managed UUID"},409);
       if (accounts[uuid]) return json({ error: "UUID already exists" }, 409);
       const name = typeof body.name === "string" ? body.name.trim().slice(0, 64) : "";
       accounts[uuid] = { uuid, deviceLimit, name: name || "VPN user", enabled: true, createdAt: new Date().toISOString(),
@@ -800,6 +812,7 @@ app.get("/", (c) => c.text("PN-CAM VLESS over WebSocket is running.\nWebSocket e
 app.get("/health", (c) => c.json({ status: "ok", component: "worker", service: "pn-cam-vless-ws" }));
 app.get("/admin", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw));
 app.get("/admin/", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw));
+app.all("/internal/v1/*", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw));
 app.all("/api/*", (c) => c.env.MY_CONTAINER.getByName("vless-ws-apac-se", { locationHint: "apac-se" }).fetch(c.req.raw));
 app.get("/ws", (c) => {
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.text("Expected Upgrade: websocket", 426);
