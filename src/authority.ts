@@ -80,7 +80,7 @@ export async function internal(r:Request,env:{PROVISION_TOKEN?:string;ADMISSION_
   const token=env.PROVISION_TOKEN??"",secret=env.ADMISSION_SECRET??"";
   if(put&&(token.trim().length<32||token===secret||await digest(r.headers.get("Authorization")??"")!==await digest("Bearer "+token)))return fail(401);
   if(!r.body)return fail(400);
-  const reader=r.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+  const reader=r.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
   let raw="",size=0,b:Body;
   try{
     for(;;){const part=await reader.read();if(part.done)break;
