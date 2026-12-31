@@ -567,7 +567,7 @@ export class MyContainer extends DurableObject<Bindings> {
     }
     if (url.pathname === "/api/settings" && request.method === "GET") {
       const settings = await this.ctx.storage.get<{ addressHost?: string; sniHost?: string; vpnHost?: string }>(VPN_SETTINGS_KEY);
-      return json({ addressHost: settings?.addressHost ?? "104.18.36.89", sniHost: settings?.sniHost ?? settings?.vpnHost ?? "" });
+      return json({ addressHost: settings?.addressHost ?? "", sniHost: settings?.sniHost ?? settings?.vpnHost ?? "" });
     }
     if (url.pathname === "/api/settings" && request.method === "PATCH") {
       const body = await request.json().catch(() => ({})) as { addressHost?: string; sniHost?: string };

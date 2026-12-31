@@ -65,7 +65,6 @@ func (a *application) createAccount(w http.ResponseWriter,r *http.Request,body m
 		writeJSON(w,500,map[string]string{"error":"Could not save account"});return
 	}
 	if err=a.syncUUIDs();err!=nil{writeJSON(w,503,map[string]any{"error":err.Error(),"saved":true});return}
-	if err=a.restartVPN();err!=nil{writeJSON(w,503,map[string]any{"error":err.Error(),"saved":true});return}
 	writeJSON(w,201,map[string]any{"account":map[string]any{"uuid":requested,"name":name,"enabled":true,"deviceLimit":deviceLimit,"hwidLimit":hwidLimit,"peakDevices":0,"validityDays":validityDays,"firstUsedAt":nil,"expiresAt":nil,"bandwidthLimitGb":bandwidthGB,"bandwidthLimitBytes":quota,"usedBytes":0,"clientIpLimit":ipLimit,"clientIps":[]string{}}})
 }
 
@@ -119,7 +118,7 @@ func (a *application) patchAccount(w http.ResponseWriter,id string,body map[stri
 	if err!=nil{writeJSON(w,500,map[string]string{"error":"Could not queue disconnect"});return}
 	if err=tx.Commit();err!=nil{writeJSON(w,500,map[string]string{"error":"Could not update account"});return}
 	if hasEnabled||(hasValidity||hasBandwidth)&&!(hasReset&&resetIPs){
-		if hasEnabled{if err=a.syncUUIDs();err==nil{err=a.restartVPN()}}else{_,err=a.db.Exec("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",id,"",utcNow())}
+		if hasEnabled{err=a.syncUUIDs()}else{_,err=a.db.Exec("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",id,"",utcNow())}
 		if err!=nil{writeJSON(w,503,map[string]any{"error":err.Error(),"saved":true});return}
 	}
 	var row struct{UUID,Name,Created string;Enabled bool;Device,HWID,Peak,Validity,IP int;First,Expiry sql.NullString;Quota,Used int64}
@@ -135,7 +134,7 @@ func (a *application) deleteAccount(w http.ResponseWriter,id string){
 	result,err:=tx.Exec("DELETE FROM accounts WHERE uuid=?",id);if err!=nil{writeJSON(w,500,map[string]string{"error":"Could not delete account"});return};count,_:=result.RowsAffected();if count==0{writeJSON(w,404,map[string]string{"error":"Account not found"});return}
 	if _,err=tx.Exec("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",id,"",utcNow());err!=nil{writeJSON(w,500,map[string]string{"error":"Could not queue disconnect"});return}
 	if err=tx.Commit();err!=nil{writeJSON(w,500,map[string]string{"error":"Could not delete account"});return}
-	if err=a.syncUUIDs();err==nil{err=a.restartVPN()};if err!=nil{writeJSON(w,503,map[string]any{"error":err.Error(),"saved":true});return};writeJSON(w,200,map[string]bool{"ok":true})
+	if err=a.syncUUIDs();err!=nil{writeJSON(w,503,map[string]any{"error":err.Error(),"saved":true});return};writeJSON(w,200,map[string]bool{"ok":true})
 }
 func (a *application) deviceMutation(w http.ResponseWriter,r *http.Request){
 	if r.Method!=http.MethodPost{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};if !a.requireAuth(w,r){return};body,err:=readJSON(r);if err!=nil{writeJSON(w,400,map[string]string{"error":err.Error()});return}

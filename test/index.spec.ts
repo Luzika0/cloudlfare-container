@@ -595,7 +595,7 @@ it("rejects non-WebSocket requests before starting the container", async () => {
       headers: { Authorization: "Bearer " + token },
     }));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ addressHost: "104.18.36.89", sniHost: "" });
+    expect(await response.json()).toEqual({ addressHost: "", sniHost: "" });
   });
 
   it("returns a clear 503 when custom-domain discovery is not configured", async () => {

@@ -86,6 +86,13 @@ func initializeSchema(db *sql.DB) error {
 			id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS service_nonces(nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS resellers(id TEXT PRIMARY KEY,name TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,price_scale INTEGER NOT NULL DEFAULT 100000,balance_minor INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS reseller_customers(reseller_id TEXT NOT NULL,account_uuid TEXT NOT NOT NULL,PRIMARY KEY(reseller_id,account_uuid))`,
+		`CREATE TABLE IF NOT EXISTS subscription_plans(id TEXT PRIMARY KEY,name TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,validity_days INTEGER NOT NULL DEFAULT 30,bandwidth_bytes INTEGER NOT NULL DEFAULT 0,public_ip_limit INTEGER NOT NULL DEFAULT 1,price_minor INTEGER NOT NULL DEFAULT 149,currency TEXT NOT NULL DEFAULT 'USD',created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,tenant_type TEXT NOT NULL,tenant_id TEXT NOT NULL,plan_id TEXT NOT NULL DEFAULT '',account_uuid TEXT NOT NULL DEFAULT '',currency TEXT NOT NULL,amount_minor INTEGER NOT NULL,provider TEXT NOT NULL,status TEXT NOT NULL,receipt_path TEXT NOT NULL DEFAULT '',idempotency_key TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL,expires_at TEXT,reviewed_at TEXT)`,
+		`CREATE TABLE IF NOT EXISTS reseller_ledger(id INTEGER PRIMARY KEY AUTOINCREMENT,reseller_id TEXT NOT NULL,delta_minor INTEGER NOT NULL,balance_after_minor INTEGER NOT NULL,reason TEXT NOT NULL,reference_id TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS vpn_nodes(id TEXT PRIMARY KEY,name TEXT NOT NULL,region TEXT NOT NULL DEFAULT 'SG',hostname TEXT NOT NULL DEFAULT '',public_ip TEXT NOT NULL DEFAULT '',state TEXT NOT NULL DEFAULT 'pending',weight INTEGER NOT NULL DEFAULT 100,capacity INTEGER NOT NULL DEFAULT 0,last_heartbeat TEXT,software_version TEXT NOT NULL DEFAULT '',monthly_cost_minor INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL DEFAULT '',details TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL)`,
 	}
 	for _, statement := range statements { if _, err := db.Exec(statement); err != nil { return err } }
 	columns := map[string]string{"device_limit":"INTEGER NOT NULL DEFAULT 1","hwid_limit":"INTEGER NOT NULL DEFAULT 0","peak_devices":"INTEGER NOT NULL DEFAULT 0","validity_days":"INTEGER NOT NULL DEFAULT 0","first_used_at":"TEXT","expires_at":"TEXT","bandwidth_limit_bytes":"INTEGER NOT NULL DEFAULT 0","used_bytes":"INTEGER NOT NULL DEFAULT 0","client_ip_limit":"INTEGER NOT NULL DEFAULT 0"}
@@ -105,7 +112,9 @@ func initializeSchema(db *sql.DB) error {
 func newApplication() (*application,error) {
 	db,err:=openDatabase(); if err!=nil{return nil,err}
 	dataDir:=env("DATA_DIR","/data")
-	a:=&application{db:db,uuidFile:env("VLESS_UUID_FILE",filepath.Join(dataDir,"vless-uuids")),domain:env("DOMAIN",""),vpnAddress:env("VPN_ADDRESS","104.18.36.89"),setupToken:env("SETUP_TOKEN",""),maxConnections:3200}
+	domain:=env("DOMAIN","")
+	vpnAddress:=env("VPN_ADDRESS",domain)
+	a:=&application{db:db,uuidFile:env("VLESS_UUID_FILE",filepath.Join(dataDir,"vless-uuids")),domain:domain,vpnAddress:vpnAddress,setupToken:env("SETUP_TOKEN",""),maxConnections:3200}
 	if n,e:=strconv.Atoi(env("PNCAM_SERVER_MAX_CONNECTIONS","3200"));e==nil&&n>0{a.maxConnections=n}
 	bootstrap:=strings.ToLower(env("BOOTSTRAP_UUID",""));var count,adminCount int
 	_ = db.QueryRow("SELECT COUNT(*) FROM accounts").Scan(&count);_ = db.QueryRow("SELECT COUNT(*) FROM admin WHERE id=1").Scan(&adminCount)
@@ -167,7 +176,7 @@ func constantEqual(a,b string)bool{if len(a)!=len(b){return false};var v byte;fo
 func newUUID()string{b:=make([]byte,16);if _,err:=rand.Read(b);err!=nil{return ""};b[6]=(b[6]&0x0f)|0x40;b[8]=(b[8]&0x3f)|0x80;h:=hex.EncodeToString(b);return h[:8]+"-"+h[8:12]+"-"+h[12:16]+"-"+h[16:20]+"-"+h[20:]}
 func (a *application) login(w http.ResponseWriter,r *http.Request){
 	if r.Method!=http.MethodPost{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};body,err:=readJSON(r);if err!=nil{writeJSON(w,400,map[string]string{"error":err.Error()});return}
-	ip:=strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"),",")[0]);if ip==""{host,_,e:=net.SplitHostPort(r.RemoteAddr);if e==nil{ip=host}else{ip=r.RemoteAddr}}
+	ip:="";if host,_,e:=net.SplitHostPort(r.RemoteAddr);e==nil{ip=host}else{ip=r.RemoteAddr}
 	now:=time.Now().Unix();loginMu.Lock();attempt,exists:=loginFailures[ip];if exists&&attempt.BlockedUntil>now{loginMu.Unlock();writeJSON(w,429,map[string]string{"error":"Too many failed logins. Wait five minutes and try again."});return};if exists&&now-attempt.WindowStart>900{delete(loginFailures,ip);exists=false};loginMu.Unlock()
 	password,ok:=body["password"].(string);var salt,stored string;err=a.db.QueryRow("SELECT salt,password_hash FROM admin WHERE id=1").Scan(&salt,&stored);if errors.Is(err,sql.ErrNoRows){writeJSON(w,409,map[string]string{"error":"Create the admin password first."});return};if err!=nil{writeJSON(w,500,map[string]string{"error":"Database error"});return}
 	actual,hashErr:=hashPassword(password,salt);if !ok||hashErr!=nil||!constantEqual(actual,stored){loginMu.Lock();attempt,exists=loginFailures[ip];if !exists{attempt=loginAttempt{WindowStart:now}};attempt.Count++;if attempt.Count>=5{attempt.BlockedUntil=now+300};loginFailures[ip]=attempt;loginMu.Unlock();writeJSON(w,401,map[string]string{"error":"Invalid password"});return}

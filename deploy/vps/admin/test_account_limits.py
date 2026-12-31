@@ -25,6 +25,15 @@ gateway = load("pncam_gateway_test", ROOT / "gateway.py")
 db_path = os.path.join(TEMP, "pncam.sqlite3")
 account_uuid = "11111111-1111-4111-8111-111111111111"
 
+assert gateway.resolve_client_ip({
+    "CF-Connecting-IP": "198.51.100.10",
+    "X-Real-IP": "198.51.100.11",
+    "X-Forwarded-For": "198.51.100.12",
+}, ("172.20.0.20", 1234)) == ""
+assert gateway.resolve_client_ip({
+    "X-PNCAM-Client-IP": "203.0.113.20",
+}, ("172.20.0.20", 1234)) == "203.0.113.20"
+
 with sqlite3.connect(db_path) as con:
     con.execute("""INSERT INTO accounts(uuid,name,enabled,created_at,device_limit,hwid_limit,
         validity_days,bandwidth_limit_bytes,used_bytes,client_ip_limit)

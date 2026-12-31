@@ -31,6 +31,20 @@ func TestFingerprintMatchesHeaderContract(t *testing.T) {
 	if got := deviceFingerprint(r); got != "" { t.Fatalf("short fingerprint = %q, want empty",got) }
 }
 
+func TestResolveIPIgnoresForgedForwardingHeaders(t *testing.T) {
+	r := httptest.NewRequest("GET","http://example.test/ws",nil)
+	r.Header.Set("CF-Connecting-IP","198.51.100.10")
+	r.Header.Set("X-Real-IP","198.51.100.11")
+	r.Header.Set("X-Forwarded-For","198.51.100.12")
+	if got := resolveIP(r); got != "" {
+		t.Fatalf("forged forwarding headers must be ignored, got %q", got)
+	}
+	r.Header.Set("X-PNCAM-Client-IP","203.0.113.20")
+	if got := resolveIP(r); got != "203.0.113.20" {
+		t.Fatalf("trusted Caddy header = %q, want 203.0.113.20", got)
+	}
+}
+
 func TestQuotaBoundaryIsEnforcedAndPersisted(t *testing.T) {
 	oldDB := database
 	testDB, err := sql.Open("sqlite3", ":memory:")

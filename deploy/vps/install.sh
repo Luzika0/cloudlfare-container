@@ -2,16 +2,35 @@
 set -eu
 
 REPO="Luzika0/cloudlfare-container"
-BRANCH="${PNCAM_BRANCH:-vps}"
+BRANCH="${PNCAM_BRANCH:-feature/pncam-v4-vps-only}"
 INSTALL_DIR="/opt/pncam-vps"
 COMPOSE_DIR="$INSTALL_DIR/deploy/vps"
+DEPLOYMENT_MODE="${PNCAM_MODE:-standalone}"
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --mode)
+      [ "$#" -ge 2 ] || fail "--mode requires standalone, controller, or node"
+      DEPLOYMENT_MODE="$2"
+      shift 2
+      ;;
+    *)
+      fail "Unknown installer argument: $1"
+      ;;
+  esac
+done
+
+case "$DEPLOYMENT_MODE" in
+  standalone|controller|node) ;;
+  *) fail "Unsupported deployment mode: $DEPLOYMENT_MODE" ;;
+esac
 
 say() { printf '\n[PN-CAM] %s\n' "$*"; }
 fail() { printf '\n[PN-CAM] ERROR: %s\n' "$*" >&2; exit 1; }
 
 case "$BRANCH" in
-  vps) ;;
-  *) fail "This installer only supports the vps branch. Set PNCAM_BRANCH=vps." ;;
+  vps|main|feature/pncam-v4-vps-only) ;;
+  *) fail "Unsupported implementation branch: $BRANCH" ;;
 esac
 
 # Ubuntu cloud-init/unattended-upgrades may hold APT locks during first boot.
@@ -50,11 +69,6 @@ OS_ID="${ID:-unknown}"
 OS_VERSION="${VERSION_ID:-unknown}"
 OS_LIKE="${ID_LIKE:-}"
 
-# WARP is mandatory for VPN egress. Check host tunnel prerequisites now.
-say "Checking mandatory Cloudflare WARP host prerequisites."
-[ -c /dev/net/tun ] || fail "/dev/net/tun is required; installation is blocked."
-command -v modprobe >/dev/null 2>&1 || fail "modprobe is required; installation is blocked."
-modprobe wireguard >/dev/null 2>&1 || fail "The host WireGuard kernel module could not be loaded; installation is blocked."
 
 install_docker_systemd() {
   command -v systemctl >/dev/null 2>&1 || fail "This distribution requires systemd for Docker service management."
@@ -401,11 +415,11 @@ if [ ! -f "$COMPOSE_DIR/.env" ]; then
   BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
   SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
   CUSTOMER_SERVICE_HMAC_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-  printf 'DOMAIN=%s\nVPN_ADDRESS=104.18.36.89\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nCUSTOMER_SERVICE_HMAC_SECRET=%s\nVPN_CPUS=0.85\nVPN_MEMORY_LIMIT=256m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=512\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=3200\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\nPNCAM_AUTOSCALE_ENABLED=1\nPNCAM_AUTOSCALE_INTERVAL_SECONDS=30\nPNCAM_AUTOSCALE_HOST_RESERVE_MB=256\nPNCAM_AUTOSCALE_HEADROOM_MB=64\nPNCAM_AUTOSCALE_STEP_MB=32\nPNCAM_AUTOSCALE_ADMIN_MIN_MB=112\nPNCAM_AUTOSCALE_ADMIN_MAX_MB=160\nPNCAM_AUTOSCALE_VPN_MAX_MB=320\nPNCAM_AUTOSCALE_CADDY_MIN_MB=160\nPNCAM_AUTOSCALE_CADDY_MAX_MB=192\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" "$CUSTOMER_SERVICE_HMAC_SECRET" > "$COMPOSE_DIR/.env"
+  printf 'DEPLOYMENT_MODE=%s\nDOMAIN=%s\nVPN_ADDRESS=%s\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nCUSTOMER_SERVICE_HMAC_SECRET=%s\nWARP_ENABLED=0\nIPV6_ENABLED=0\nVPN_CPUS=0.85\nVPN_MEMORY_LIMIT=256m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=512\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=3200\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\nPNCAM_AUTOSCALE_ENABLED=1\nPNCAM_AUTOSCALE_INTERVAL_SECONDS=30\nPNCAM_AUTOSCALE_HOST_RESERVE_MB=256\nPNCAM_AUTOSCALE_HEADROOM_MB=64\nPNCAM_AUTOSCALE_STEP_MB=32\nPNCAM_AUTOSCALE_ADMIN_MIN_MB=112\nPNCAM_AUTOSCALE_ADMIN_MAX_MB=160\nPNCAM_AUTOSCALE_VPN_MAX_MB=320\nPNCAM_AUTOSCALE_CADDY_MIN_MB=160\nPNCAM_AUTOSCALE_CADDY_MAX_MB=192\n' "$DEPLOYMENT_MODE" "$DOMAIN" "$VPS_IP" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" "$CUSTOMER_SERVICE_HMAC_SECRET" > "$COMPOSE_DIR/.env"
 else
   if ! grep -q '^DOMAIN=' "$COMPOSE_DIR/.env"; then printf '\nDOMAIN=%s\n' "$DOMAIN" >> "$COMPOSE_DIR/.env"; fi
   sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN/" "$COMPOSE_DIR/.env"
-  if ! grep -q '^VPN_ADDRESS=' "$COMPOSE_DIR/.env"; then printf 'VPN_ADDRESS=104.18.36.89\n' >> "$COMPOSE_DIR/.env"; fi
+  if ! grep -q '^VPN_ADDRESS=' "$COMPOSE_DIR/.env"; then printf 'VPN_ADDRESS=\n' >> "$COMPOSE_DIR/.env"; fi
   if ! grep -q '^BOOTSTRAP_UUID=' "$COMPOSE_DIR/.env" || [ -z "$(sed -n 's/^BOOTSTRAP_UUID=//p' "$COMPOSE_DIR/.env")" ]; then
     BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
     sed -i '/^BOOTSTRAP_UUID=/d' "$COMPOSE_DIR/.env"
@@ -461,33 +475,43 @@ set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 60 3200
 set_resource_default PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS 25 10
 chmod 600 "$COMPOSE_DIR/.env"
 
-prepare_warp_profile
-
-# Install the required dual-stack WARP profile without exposing its private key.
-mkdir -p "$COMPOSE_DIR/warp"
-WARP_TARGET="$COMPOSE_DIR/warp/wg0.conf"
-[ ! -d "$WARP_TARGET" ] || rmdir "$WARP_TARGET" 2>/dev/null || fail "Unexpected non-empty directory at $WARP_TARGET"
-WARP_TEMP="$WARP_TARGET.tmp"
-install -m 600 "$PROFILE_SOURCE" "$WARP_TEMP"
-if ! grep -Eq '^[[:space:]]*Address[[:space:]]*=.*[0-9.]+/[0-9]+.*:' "$WARP_TEMP" ||
-   ! grep -Eq '^[[:space:]]*AllowedIPs[[:space:]]*=.*0\.0\.0\.0/0.*::/0' "$WARP_TEMP" ||
-   ! grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$WARP_TEMP" ||
-   ! grep -Fq '[Peer]' "$WARP_TEMP" ||
-   ! grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$WARP_TEMP" ||
-   ! grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$WARP_TEMP"; then
-  rm -f "$WARP_TEMP"; fail "Prepared WARP profile failed dual-stack validation."
-fi
-chmod 600 "$WARP_TEMP"
-mv -f "$WARP_TEMP" "$WARP_TARGET"
+printf 'Enable Cloudflare WARP egress? [y/N] '
+IFS= read -r ENABLE_WARP
+WARP_ENABLED=0
+case "$ENABLE_WARP" in
+  y|Y|yes|YES)
+    [ -c /dev/net/tun ] || fail "/dev/net/tun is required for WARP."
+    command -v modprobe >/dev/null 2>&1 && modprobe wireguard >/dev/null 2>&1 || true
+    prepare_warp_profile
+    mkdir -p "$COMPOSE_DIR/warp"
+    WARP_TARGET="$COMPOSE_DIR/warp/wg0.conf"
+    [ ! -d "$WARP_TARGET" ] || rmdir "$WARP_TARGET" 2>/dev/null || fail "Unexpected non-empty directory at $WARP_TARGET"
+    WARP_TEMP="$WARP_TARGET.tmp"
+    install -m 600 "$PROFILE_SOURCE" "$WARP_TEMP"
+    if ! grep -Eq '^[[:space:]]*Address[[:space:]]*=.*[0-9.]+/[0-9]+.*:' "$WARP_TEMP" ||
+       ! grep -Eq '^[[:space:]]*AllowedIPs[[:space:]]*=.*0\.0\.0\.0/0.*::/0' "$WARP_TEMP" ||
+       ! grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "$WARP_TEMP" ||
+       ! grep -Fq '[Peer]' "$WARP_TEMP" ||
+       ! grep -Eq '^[[:space:]]*PublicKey[[:space:]]*=' "$WARP_TEMP" ||
+       ! grep -Eq '^[[:space:]]*Endpoint[[:space:]]*=' "$WARP_TEMP"; then
+      rm -f "$WARP_TEMP"; fail "Prepared WARP profile failed dual-stack validation."
+    fi
+    chmod 600 "$WARP_TEMP"
+    mv -f "$WARP_TEMP" "$WARP_TARGET"
+    WARP_ENABLED=1
+    say "Cloudflare WARP egress enabled."
+    ;;
+  *)
+    say "Cloudflare WARP disabled; using direct VPS egress."
+    mkdir -p "$COMPOSE_DIR/warp"
+    [ -e "$COMPOSE_DIR/warp/wg0.conf" ] || : > "$COMPOSE_DIR/warp/wg0.conf"
+    ;;
+esac
 if grep -q '^WARP_ENABLED=' "$COMPOSE_DIR/.env"; then
-  sed -i 's/^WARP_ENABLED=.*/WARP_ENABLED=1/' "$COMPOSE_DIR/.env"
+  sed -i "s/^WARP_ENABLED=.*/WARP_ENABLED=$WARP_ENABLED/" "$COMPOSE_DIR/.env"
 else
-  printf 'WARP_ENABLED=1\n' >> "$COMPOSE_DIR/.env"
+  printf 'WARP_ENABLED=%s\n' "$WARP_ENABLED" >> "$COMPOSE_DIR/.env"
 fi
-chmod 600 "$COMPOSE_DIR/.env"
-WARP_ENABLED=1
-say "Mandatory WARP wrapper profile configured."
-WARP_ENABLED=1
 
 say "Validating Docker Compose configuration..."
 cd "$COMPOSE_DIR"

@@ -148,7 +148,7 @@ func metadata(r *http.Request, key, fallback string, limit int) string {
 }
 
 func resolveIP(r *http.Request) string {
-	for _, key := range []string{"X-PNCAM-Client-IP", "CF-Connecting-IP", "X-Real-IP"} {
+	for _, key := range []string{"X-PNCAM-Client-IP"} {
 		raw := strings.Trim(strings.TrimSpace(r.Header.Get(key)), "[]")
 		if ip := net.ParseIP(raw); ip != nil { return ip.String() }
 	}

@@ -126,7 +126,7 @@ The easiest method is to copy the VLESS share link or scan the QR code from the 
 | Setting | Value |
 |---|---|
 | Protocol | VLESS |
-| Address | The Fixed VPN address: 104.18.36.89 |
+| Address | The configured VPS hostname or public IPv4 address |
 | Port | 443 |
 | UUID | Copy from the admin panel |
 | Encryption | none |
@@ -136,10 +136,10 @@ The easiest method is to copy the VLESS share link or scan the QR code from the 
 | SNI | The hostname selected during installation |
 | WebSocket Host | The hostname selected during installation |
 
-The admin panel generates a share link using the fixed VPN address `104.18.36.89` as the connection address and the installed hostname for TLS SNI and WebSocket Host:
+The admin panel generates a share link using the configured VPS hostname or public IPv4 address and the installed hostname for TLS SNI and WebSocket Host:
 
 ```text
-vless://UUID@104.18.36.89:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&host=vpn.example.com&path=%2Fws#PN-CAM-VPS
+vless://UUID@vpn.example.com:443?encryption=none&security=tls&sni=vpn.example.com&type=ws&host=vpn.example.com&path=%2Fws#PN-CAM-VPS
 ```
 
 ## Cloudflare WARP outbound wrapper

@@ -7,7 +7,7 @@ DATA = os.environ.get("DATA_DIR", "/data")
 DB = os.path.join(DATA, "pncam.sqlite3")
 UUID_FILE = os.environ.get("VLESS_UUID_FILE", os.path.join(DATA, "vless-uuids"))
 DOMAIN = os.environ.get("DOMAIN", "")
-VPN_ADDRESS = os.environ.get("VPN_ADDRESS") or "104.18.36.89"
+VPN_ADDRESS = os.environ.get("VPN_ADDRESS") or DOMAIN
 SETUP_TOKEN = os.environ.get("SETUP_TOKEN", "")
 MAX_CONNECTION_LIMIT = max(1, int(os.environ.get("PNCAM_SERVER_MAX_CONNECTIONS", "3200")))
 DOCKER_HOST = os.environ.get("DOCKER_HOST", "docker-proxy:2375")
@@ -54,6 +54,13 @@ with db() as con:
         id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS resellers(id TEXT PRIMARY KEY,name TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,price_scale INTEGER NOT NULL DEFAULT 100000,balance_minor INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS reseller_customers(reseller_id TEXT NOT NULL,account_uuid TEXT NOT NULL,PRIMARY KEY(reseller_id,account_uuid));
+      CREATE TABLE IF NOT EXISTS subscription_plans(id TEXT PRIMARY KEY,name TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,validity_days INTEGER NOT NULL DEFAULT 30,bandwidth_bytes INTEGER NOT NULL DEFAULT 0,public_ip_limit INTEGER NOT NULL DEFAULT 1,price_minor INTEGER NOT NULL DEFAULT 149,currency TEXT NOT NULL DEFAULT 'USD',created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY,tenant_type TEXT NOT NULL,tenant_id TEXT NOT NULL,plan_id TEXT NOT NULL DEFAULT '',account_uuid TEXT NOT NULL DEFAULT '',currency TEXT NOT NULL,amount_minor INTEGER NOT NULL,provider TEXT NOT NULL,status TEXT NOT NULL,receipt_path TEXT NOT NULL DEFAULT '',idempotency_key TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL,expires_at TEXT,reviewed_at TEXT);
+      CREATE TABLE IF NOT EXISTS reseller_ledger(id INTEGER PRIMARY KEY AUTOINCREMENT,reseller_id TEXT NOT NULL,delta_minor INTEGER NOT NULL,balance_after_minor INTEGER NOT NULL,reason TEXT NOT NULL,reference_id TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS vpn_nodes(id TEXT PRIMARY KEY,name TEXT NOT NULL,region TEXT NOT NULL DEFAULT 'SG',hostname TEXT NOT NULL DEFAULT '',public_ip TEXT NOT NULL DEFAULT '',state TEXT NOT NULL DEFAULT 'pending',weight INTEGER NOT NULL DEFAULT 100,capacity INTEGER NOT NULL DEFAULT 0,last_heartbeat TEXT,software_version TEXT NOT NULL DEFAULT '',monthly_cost_minor INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL DEFAULT '',details TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL);
     """)
     account_columns = {row[1] for row in con.execute("PRAGMA table_info(accounts)")}
     for column, definition in (
@@ -94,19 +101,6 @@ def sync_uuids():
     return uuids
 
 sync_uuids()
-
-def restart_vpn():
-    # The socket proxy exposes container restart only to this private service.
-    host, port = DOCKER_HOST.removeprefix("tcp://").split(":", 1)
-    conn = http.client.HTTPConnection(host, int(port), timeout=8)
-    try:
-        conn.request("POST", "/v1.44/containers/pncam-vless/restart?t=10")
-        response = conn.getresponse()
-        detail = response.read(1024).decode("utf-8", "replace")
-        if response.status not in (204, 304):
-            raise RuntimeError("Docker could not restart the VPN service (HTTP %s): %s" % (response.status, detail))
-    finally:
-        conn.close()
 
 def send_json(handler, status, data):
     raw = json.dumps(data, separators=(",", ":")).encode()
@@ -259,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
                          device_limit,hwid_limit,validity_days,int(round(bandwidth_gb*1000000000)),client_ip_limit))
                 except sqlite3.IntegrityError:
                     send_json(self, 409, {"error":"UUID already exists"}); return
-            try: sync_uuids(); restart_vpn()
+            try: sync_uuids()
             except Exception as e: send_json(self, 503, {"error":str(e),"saved":True}); return
             send_json(self, 201, {"account":{"uuid":requested,"name":name.strip() or "VPN user","enabled":True,"deviceLimit":device_limit,"hwidLimit":hwid_limit,"peakDevices":0,"validityDays":validity_days,"firstUsedAt":None,"expiresAt":None,
                 "bandwidthLimitGb":bandwidth_gb,"bandwidthLimitBytes":int(round(bandwidth_gb*1000000000)),
@@ -353,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
                 first_used_at,expires_at,bandwidth_limit_bytes,used_bytes,client_ip_limit FROM accounts WHERE uuid=?""",(uuid,)).fetchone()
         if "enabled" in body or (("validityDays" in body or "bandwidthLimitGb" in body) and body.get("resetClientIps") is not True):
             try:
-                if "enabled" in body: sync_uuids(); restart_vpn()
+                if "enabled" in body: sync_uuids()
                 else:
                     import datetime
                     with db() as con: con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
@@ -385,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
             if not cur.rowcount: send_json(self,404,{"error":"Account not found"}); return
             con.execute("INSERT INTO disconnect_requests(uuid,fingerprint,created_at) VALUES(?,?,?)",
                 (account_uuid,"",datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds")))
-        try: sync_uuids(); restart_vpn()
+        try: sync_uuids()
         except Exception as e: send_json(self,503,{"error":str(e),"saved":True}); return
         send_json(self,200,{"ok":True})
 

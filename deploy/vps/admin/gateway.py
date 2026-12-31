@@ -41,11 +41,9 @@ def meta(headers, key, fallback, limit=80):
     return "".join(c for c in value if c >= " " and c != "\x7f")[:limit] or fallback
 
 def resolve_client_ip(headers, remote_address=None):
-    # Match the main Worker: prefer the explicit original-client-IP header,
-    # then Cloudflare's header. Caddy sets these from CF-Connecting-IP.
-    # Never fall back to remote_address: behind a reverse proxy it is Caddy's
-    # private/proxy address, not the VPN client's public IP.
-    for key in ("X-PNCAM-Client-IP", "CF-Connecting-IP", "X-Real-IP"):
+    # Caddy overwrites this header from its trusted socket peer. Client-supplied
+    # forwarding headers are removed and must never influence IP leases.
+    for key in ("X-PNCAM-Client-IP",):
         raw = headers.get(key, "").strip()
         if not raw:
             continue
