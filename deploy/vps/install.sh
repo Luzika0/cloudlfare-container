@@ -2,17 +2,18 @@
 set -eu
 
 REPO="Luzika0/cloudlfare-container"
-BRANCH="${PNCAM_BRANCH:-vps}"
+BRANCH="${PNCAM_BRANCH:-feature/vps-only}"
 INSTALL_DIR="/opt/pncam-vps"
 COMPOSE_DIR="$INSTALL_DIR/deploy/vps"
 
 say() { printf '\n[PN-CAM] %s\n' "$*"; }
 fail() { printf '\n[PN-CAM] ERROR: %s\n' "$*" >&2; exit 1; }
 
-case "$BRANCH" in
-  vps) ;;
-  *) fail "This installer only supports the vps branch. Set PNCAM_BRANCH=vps." ;;
-esac
+[ "$BRANCH" = feature/vps-only ] || fail "Expected feature/vps-only"
+if [ "$#" -gt 0 ]; then
+  [ "$#" = 2 ] && [ "$1" = --mode ] && [ "$2" = standalone ] || fail "Only --mode standalone is supported"
+fi
+umask 077
 
 # Ubuntu cloud-init/unattended-upgrades may hold APT locks during first boot.
 # Retry lock contention safely; never remove lock files or kill package processes.
@@ -50,11 +51,15 @@ OS_ID="${ID:-unknown}"
 OS_VERSION="${VERSION_ID:-unknown}"
 OS_LIKE="${ID_LIKE:-}"
 
-# WARP is mandatory for VPN egress. Check host tunnel prerequisites now.
-say "Checking mandatory Cloudflare WARP host prerequisites."
-[ -c /dev/net/tun ] || fail "/dev/net/tun is required; installation is blocked."
-command -v modprobe >/dev/null 2>&1 || fail "modprobe is required; installation is blocked."
-modprobe wireguard >/dev/null 2>&1 || fail "The host WireGuard kernel module could not be loaded; installation is blocked."
+if [ -z "${WARP_ENABLED:-}" ] && [ -f "$COMPOSE_DIR/.env" ]; then
+  WARP_ENABLED=$(sed -n 's/^WARP_ENABLED=//p' "$COMPOSE_DIR/.env")
+fi
+WARP_ENABLED=${WARP_ENABLED:-0}
+case "$WARP_ENABLED" in
+  0) ;;
+  1) modprobe wireguard || fail "WARP requires kernel WireGuard" ;;
+  *) fail "Set WARP_ENABLED to 0 or 1" ;;
+esac
 
 install_docker_systemd() {
   command -v systemctl >/dev/null 2>&1 || fail "This distribution requires systemd for Docker service management."
@@ -274,8 +279,16 @@ EOF
   fi
 }
 
-configure_tcp_bbr
-
+if [ "${PNCAM_BBR:-0}" = 1 ]; then configure_tcp_bbr; fi
+if [ "${PNCAM_DNS:-manual}" = manual ]; then
+  DOMAIN=${DOMAIN:-}
+  if [ -z "$DOMAIN" ]; then
+    printf 'DNS hostname already pointing at this VPS: '
+    read -r DOMAIN
+  fi
+  python3 -c 'import re,sys; sys.exit(not (len(sys.argv[1])<=253 and "." in sys.argv[1] and all(re.fullmatch("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?",x) for x in sys.argv[1].split("."))))' "$DOMAIN" || fail "Invalid hostname"
+else
+  [ "$PNCAM_DNS" = cloudflare ] || fail "Unknown DNS provider"
 say "Cloudflare DNS setup (DNS-only / grey cloud)."
 printf 'Create an API token with Zone:Read, DNS:Read, and DNS:Edit permissions.\n'
 printf 'The token is used only now and is not written to disk.\n'
@@ -372,6 +385,7 @@ VPS_IP="$(printf '%s' "$DNS_RESULT" | cut -d'|' -f2)"
 DNS_ACTION="$(printf '%s' "$DNS_RESULT" | cut -d'|' -f3)"
 [ -n "$DOMAIN" ] && [ -n "$VPS_IP" ] || fail "Could not read Cloudflare DNS result."
 say "DNS record $DNS_ACTION: $DOMAIN -> $VPS_IP (DNS-only)."
+fi
 
 if [ -e "$INSTALL_DIR" ]; then
   say "Existing installation found at $INSTALL_DIR."
@@ -401,11 +415,11 @@ if [ ! -f "$COMPOSE_DIR/.env" ]; then
   BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
   SETUP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
   CUSTOMER_SERVICE_HMAC_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-  printf 'DOMAIN=%s\nVPN_ADDRESS=104.18.36.89\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nCUSTOMER_SERVICE_HMAC_SECRET=%s\nVPN_CPUS=0.85\nVPN_MEMORY_LIMIT=256m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=512\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=3200\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\nPNCAM_AUTOSCALE_ENABLED=1\nPNCAM_AUTOSCALE_INTERVAL_SECONDS=30\nPNCAM_AUTOSCALE_HOST_RESERVE_MB=256\nPNCAM_AUTOSCALE_HEADROOM_MB=64\nPNCAM_AUTOSCALE_STEP_MB=32\nPNCAM_AUTOSCALE_ADMIN_MIN_MB=112\nPNCAM_AUTOSCALE_ADMIN_MAX_MB=160\nPNCAM_AUTOSCALE_VPN_MAX_MB=320\nPNCAM_AUTOSCALE_CADDY_MIN_MB=160\nPNCAM_AUTOSCALE_CADDY_MAX_MB=192\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" "$CUSTOMER_SERVICE_HMAC_SECRET" > "$COMPOSE_DIR/.env"
+  printf 'DOMAIN=%s\nVPN_ADDRESS=\nACME_EMAIL=\nBOOTSTRAP_UUID=%s\nSETUP_TOKEN=%s\nCUSTOMER_SERVICE_HMAC_SECRET=%s\nVPN_CPUS=0.85\nVPN_MEMORY_LIMIT=256m\nPNCAM_SERVER_MAX_CONNECTIONS=3200\nPNCAM_SERVER_MAX_TLS_HANDSHAKES=512\nPNCAM_SERVER_MAX_CONNECTIONS_PER_IP=3200\nPNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS=10\nPNCAM_AUTOSCALE_ENABLED=1\nPNCAM_AUTOSCALE_INTERVAL_SECONDS=30\nPNCAM_AUTOSCALE_HOST_RESERVE_MB=256\nPNCAM_AUTOSCALE_HEADROOM_MB=64\nPNCAM_AUTOSCALE_STEP_MB=32\nPNCAM_AUTOSCALE_ADMIN_MIN_MB=112\nPNCAM_AUTOSCALE_ADMIN_MAX_MB=160\nPNCAM_AUTOSCALE_VPN_MAX_MB=320\nPNCAM_AUTOSCALE_CADDY_MIN_MB=160\nPNCAM_AUTOSCALE_CADDY_MAX_MB=192\n' "$DOMAIN" "$BOOTSTRAP_UUID" "$SETUP_TOKEN" "$CUSTOMER_SERVICE_HMAC_SECRET" > "$COMPOSE_DIR/.env"
 else
   if ! grep -q '^DOMAIN=' "$COMPOSE_DIR/.env"; then printf '\nDOMAIN=%s\n' "$DOMAIN" >> "$COMPOSE_DIR/.env"; fi
   sed -i "s/^DOMAIN=.*/DOMAIN=$DOMAIN/" "$COMPOSE_DIR/.env"
-  if ! grep -q '^VPN_ADDRESS=' "$COMPOSE_DIR/.env"; then printf 'VPN_ADDRESS=104.18.36.89\n' >> "$COMPOSE_DIR/.env"; fi
+  if ! grep -q '^VPN_ADDRESS=' "$COMPOSE_DIR/.env"; then printf 'VPN_ADDRESS=\n' >> "$COMPOSE_DIR/.env"; fi
   if ! grep -q '^BOOTSTRAP_UUID=' "$COMPOSE_DIR/.env" || [ -z "$(sed -n 's/^BOOTSTRAP_UUID=//p' "$COMPOSE_DIR/.env")" ]; then
     BOOTSTRAP_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
     sed -i '/^BOOTSTRAP_UUID=/d' "$COMPOSE_DIR/.env"
@@ -461,6 +475,7 @@ set_resource_default PNCAM_SERVER_MAX_CONNECTIONS_PER_IP 60 3200
 set_resource_default PNCAM_SERVER_SHUTDOWN_TIMEOUT_SECS 25 10
 chmod 600 "$COMPOSE_DIR/.env"
 
+if [ "$WARP_ENABLED" = 1 ]; then
 prepare_warp_profile
 
 # Install the required dual-stack WARP profile without exposing its private key.
@@ -485,9 +500,10 @@ else
   printf 'WARP_ENABLED=1\n' >> "$COMPOSE_DIR/.env"
 fi
 chmod 600 "$COMPOSE_DIR/.env"
-WARP_ENABLED=1
-say "Mandatory WARP wrapper profile configured."
-WARP_ENABLED=1
+else
+  sed -i "/^WARP_ENABLED=/d" "$COMPOSE_DIR/.env"
+  echo WARP_ENABLED=0 >> "$COMPOSE_DIR/.env"
+fi
 
 say "Validating Docker Compose configuration..."
 cd "$COMPOSE_DIR"
@@ -496,8 +512,7 @@ SERVICES="$(docker compose config --services)"
 for REQUIRED_SERVICE in warp dns-cache vpn admin docker-proxy caddy; do
   printf "%s\n" "$SERVICES" | grep -Fxq "$REQUIRED_SERVICE" || fail "Docker Compose is missing required service: $REQUIRED_SERVICE."
 done
-[ -s "$WARP_TARGET" ] || fail "The mandatory WARP profile is missing."
-say "Validated all six services and required WARP/DNS files."
+if [ "$WARP_ENABLED" = 1 ]; then [ -s "$WARP_TARGET" ] || fail "Missing WARP profile"; fi
 
 say "Pulling the prebuilt Rust VPN image from GitHub Container Registry..."
 docker compose pull vpn || fail "Could not pull the prebuilt VPN image. Check that the GitHub Actions image build completed and the GHCR package is public."
@@ -505,7 +520,7 @@ docker compose pull vpn || fail "Could not pull the prebuilt VPN image. Check th
 say "Building the small admin image and starting all services..."
 docker compose up -d --build --remove-orphans || fail "Compose startup failed. Check: cd $COMPOSE_DIR && docker compose logs"
 
-say "Waiting for admin, VPN, mandatory WARP wrapper, and Caddy readiness..."
+say "Waiting for admin, VPN, network wrapper, and Caddy readiness..."
 READY=0
 ATTEMPT=1
 while [ "$ATTEMPT" -le 60 ]; do

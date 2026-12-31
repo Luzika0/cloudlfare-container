@@ -38,16 +38,17 @@ var (
 	sessionMu sync.RWMutex
 	sessions = map[string]*vpnSession{}
 	nextID atomic.Uint64
+	writePool sync.Pool
 	upgrader = websocket.Upgrader{
-		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		ReadBufferSize: 4096, WriteBufferSize: 4096, WriteBufferPool: &writePool,
 		EnableCompression: false,
 		CheckOrigin: func(r *http.Request) bool { return true },
 	}
 	dialer = websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
-		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		ReadBufferSize: 4096, WriteBufferSize: 4096, WriteBufferPool: &writePool,
 		EnableCompression: false,
-		Proxy: http.ProxyFromEnvironment,
+
 	}
 )
 
@@ -387,6 +388,8 @@ func relay(w http.ResponseWriter, r *http.Request) {
 		_ = client.Close()
 		return
 	}
+	// Only replace the authenticated UUID, retaining the customer identity for accounting.
+	copy(first[1:17],engineID)
 	upstream,_,err := dialer.Dial(upstreamURL,http.Header{"Host":[]string{"container"}})
 	if err != nil {
 		log.Printf("upstream WebSocket connect failed: %v",err)
@@ -504,7 +507,14 @@ func monitor() {
 	}
 }
 
+var engineID []byte
 func main() {
+ if file:=env("ENGINE_UUID_FILE","");file!=""{
+  raw,e:=os.ReadFile(file)
+  if e!=nil{log.Fatal("cannot read engine UUID")}
+  engineID,e=hex.DecodeString(strings.ReplaceAll(string(raw),"-",""))
+  if e!=nil||len(engineID)!=16{log.Fatal("invalid engine credential")}
+ }
 	if err := openDatabase(); err != nil { log.Fatalf("open gateway database: %v",err) }
 	defer database.Close()
 	if _,err := database.Exec("DELETE FROM active_sessions; DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')"); err != nil {

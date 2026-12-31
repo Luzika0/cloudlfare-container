@@ -113,7 +113,18 @@ func newApplication() (*application,error) {
 	if count==0&&adminCount==0&&uuidPattern.MatchString(bootstrap){_,err=db.Exec("INSERT INTO accounts(uuid,name,enabled,created_at) VALUES(?,?,1,?)",bootstrap,"Primary",utcNow());if err!=nil{db.Close();return nil,err}}
 	if err=os.MkdirAll(filepath.Dir(a.uuidFile),0750);err!=nil{db.Close();return nil,err}
 	if _,err=os.Stat(a.uuidFile);errors.Is(err,os.ErrNotExist){if err=os.WriteFile(a.uuidFile,[]byte{},0640);err!=nil{db.Close();return nil,err}}
-	if err=a.syncUUIDs();err!=nil{db.Close();return nil,err}
+	if file:=env("ENGINE_UUID_FILE","");file!=""{
+        raw,e:=os.ReadFile(file)
+        if errors.Is(e,os.ErrNotExist){
+            id:=newUUID()
+            if id==""{db.Close();return nil,errors.New("engine credential generation failed")}
+            raw=[]byte(id)
+            e=os.WriteFile(file+".tmp",raw,0640)
+            if e==nil{e=os.Rename(file+".tmp",file)}
+        }
+        if e!=nil||!uuidPattern.MatchString(string(raw)){db.Close();return nil,errors.New("invalid engine credential file")}
+    }
+    if err=a.syncUUIDs();err!=nil{db.Close();return nil,err}
 	return a,nil
 }
 
@@ -123,7 +134,9 @@ func hashPassword(password,salt string)(string,error){saltBytes,err:=hex.DecodeS
 func tokenHash(token string)string{sum:=sha256.Sum256([]byte(token));return hex.EncodeToString(sum[:])}
 func randomURLToken(n int)(string,error){b:=make([]byte,n);if _,err:=rand.Read(b);err!=nil{return "",err};return base64.RawURLEncoding.EncodeToString(b),nil}
 
+var uuidMu sync.Mutex
 func (a *application) syncUUIDs()error{
+	uuidMu.Lock();defer uuidMu.Unlock()
 	rows,err:=a.db.Query("SELECT uuid FROM accounts WHERE enabled=1 ORDER BY created_at");if err!=nil{return err};var values []string
 	for rows.Next(){var id string;if err=rows.Scan(&id);err!=nil{rows.Close();return err};values=append(values,id)}
 	if err=rows.Err();err!=nil{rows.Close();return err};rows.Close()
