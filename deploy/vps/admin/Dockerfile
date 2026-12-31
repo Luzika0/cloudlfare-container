@@ -4,7 +4,7 @@ RUN apk add --no-cache build-base
 WORKDIR /src/gateway
 COPY gateway/go.mod gateway/go.sum ./
 RUN go mod download
-COPY gateway/main.go ./
+COPY gateway/main.go gateway/metrics.go ./
 RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/pncam-gateway .
 
 WORKDIR /src/api

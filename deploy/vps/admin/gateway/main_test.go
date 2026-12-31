@@ -61,3 +61,11 @@ func TestTrustedPeer(t *testing.T) {
  r.Header.Add("X-PNCAM-Client-IP","203.0.113.4")
  if resolveIP(r)!=""{t.Fatal("ambiguous proxy header")}
 }
+
+func TestLinuxHostCounters(t *testing.T) {
+ total,idle,ok:=hostCPU("/proc")
+ if !ok || total<=idle{t.Fatalf("invalid CPU accounting %d %d",total,idle)}
+ m:=map[string]any{}
+ hostStats("/proc",m)
+ if m["ramPct"]==nil||m["uptimeSec"]==nil{t.Fatal(m)}
+}

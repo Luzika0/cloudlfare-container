@@ -204,8 +204,16 @@ func (a *application) logout(w http.ResponseWriter,r *http.Request){
 	if r.Method!=http.MethodPost{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};token:=strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer ");if _,err:=a.db.Exec("DELETE FROM sessions WHERE token_hash=?",tokenHash(token));err!=nil{writeJSON(w,500,map[string]string{"error":"Database error"});return};writeJSON(w,200,map[string]bool{"ok":true})
 }
 func (a *application) requireAuth(w http.ResponseWriter,r *http.Request)bool{if !a.authenticated(r){writeJSON(w,401,map[string]string{"error":"Unauthorized"});return false};return true}
+func gatewayStatus() map[string]any {
+ raw,err:=os.ReadFile(filepath.Join(env("DATA_DIR","/data"),"gateway-status.json"))
+ var values map[string]any
+ if err!=nil||json.Unmarshal(raw,&values)!=nil{return nil}
+ stamp,ok:=values["sampledAt"].(float64)
+ if !ok||time.Since(time.Unix(int64(stamp),0))>15*time.Second{return nil}
+ return values
+}
 func (a *application) settings(w http.ResponseWriter,r *http.Request){
-	if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};if !a.requireAuth(w,r){return};address:=a.vpnAddress;if address==""{address=a.domain};writeJSON(w,200,map[string]any{"domain":a.domain,"vpnAddress":a.vpnAddress,"addressHost":address,"sniHost":a.domain,"wsHost":a.domain,"port":443,"transport":"ws","path":"/ws","maxConnections":a.maxConnections})
+	if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};if !a.requireAuth(w,r){return};address:=a.vpnAddress;if address==""{address=a.domain};writeJSON(w,200,map[string]any{"domain":a.domain,"vpnAddress":a.vpnAddress,"metrics":gatewayStatus(),"addressHost":address,"sniHost":a.domain,"wsHost":a.domain,"port":443,"transport":"ws","path":"/ws","maxConnections":a.maxConnections})
 }
 func (a *application) accounts(w http.ResponseWriter,r *http.Request){
 	if !a.requireAuth(w,r){return};if r.Method==http.MethodPost{body,err:=readJSON(r);if err!=nil{writeJSON(w,400,map[string]string{"error":err.Error()});return};a.createAccount(w,r,body);return};if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return}

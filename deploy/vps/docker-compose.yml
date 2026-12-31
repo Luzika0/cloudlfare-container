@@ -158,6 +158,8 @@ services:
     volumes:
       - admin_data:/data
       - vless_data:/data-vpn
+      - /proc/stat:/host/proc/stat:ro
+      - /proc/uptime:/host/proc/uptime:ro
       - /proc/meminfo:/host/proc/meminfo:ro
     healthcheck:
       test:

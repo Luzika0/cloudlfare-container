@@ -62,6 +62,7 @@ type accountState struct {
 }
 
 type vpnSession struct {
+	command atomic.Uint32
 	id string
 	uuid string
 	fingerprint string
@@ -400,6 +401,10 @@ func relay(w http.ResponseWriter, r *http.Request) {
 	configureConn(upstream)
 	s := &vpnSession{id:sessionID,uuid:id,fingerprint:fp,connectedAt:admitted.connectedAt,
 		client:client,upstream:upstream,account:admitted.state}
+	s.command.Store(command(first))
+    // Header and command may arrive in distinct WebSocket messages.
+    var prefix []byte
+    if s.command.Load()==0 {prefix=append(prefix,first[:min(len(first),274)]...)}
 	if admitted.expiresAt != "" {
 		s.expiresAt,err = parseTime(admitted.expiresAt)
 		if err == nil { s.hasExpiry = true }
@@ -427,6 +432,7 @@ func relay(w http.ResponseWriter, r *http.Request) {
 	}
 	if err = upstream.WriteMessage(websocket.BinaryMessage,first); err != nil { return }
 
+	upload.Add(uint64(len(first)))
 	errs := make(chan error,2)
 	forward := func(dst,src *websocket.Conn) {
 		for {
@@ -439,6 +445,14 @@ func relay(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if writeErr := dst.WriteMessage(mt,payload); writeErr != nil { errs <- writeErr; return }
+			if src==client{
+                if len(prefix)>0 {
+                    prefix=append(prefix,payload[:min(len(payload),274-len(prefix))]...)
+                    s.command.Store(command(prefix))
+                    if s.command.Load()!=0||len(prefix)==274{prefix=nil}
+                }
+                upload.Add(uint64(len(payload)))
+            }else{download.Add(uint64(len(payload)))}
 		}
 	}
 	go forward(upstream,client)
@@ -521,6 +535,7 @@ func main() {
 		log.Fatalf("initialize gateway: %v",err)
 	}
 	go monitor()
+	go reportMetrics()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws",relay)
 	addr := env("GATEWAY_ADDR","0.0.0.0:8082")
