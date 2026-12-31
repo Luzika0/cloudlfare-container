@@ -257,3 +257,5 @@ docker compose up -d --force-recreate
 Recheck the account list, quotas and client access. Local tests use python test_database.py and python admin/test_vps_stack.py with Go 1.24, a C compiler and websockets 15 or later. The latter uses a WebSocket echo peer in place of Rust.
 
 See [offline D1 recovery](migration/README.md) before migrating pn-worker-portal data.
+
+The default Linux AMD64 image is pinned by digest. Its private WebSocket Host is `container`. A custom build from this repository uses `VPN_WS_HOST=vpn:8080` with the corresponding VPN_IMAGE override. This internal setting is independent of the public DOMAIN. Verify both together before upgrades. ARM64 requires a separately tested image.

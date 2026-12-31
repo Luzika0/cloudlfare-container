@@ -365,6 +365,11 @@ func vlessUUID(payload []byte) (string,bool) {
 		uint64(b[10])<<40|uint64(b[11])<<32|uint64(b[12])<<24|uint64(b[13])<<16|uint64(b[14])<<8|uint64(b[15])),true
 }
 
+func engineHeaders() http.Header {
+    if host:=env("VPN_WS_HOST","");host!="" {return http.Header{"Host":[]string{host}}}
+    return nil
+}
+
 func relay(w http.ResponseWriter, r *http.Request) {
 	client,err := upgrader.Upgrade(w,r,nil)
 	if err != nil { return }
@@ -392,7 +397,7 @@ func relay(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only replace the authenticated UUID, retaining the customer identity for accounting.
 	copy(first[1:17],engineID)
-	upstream,_,err := dialer.Dial(upstreamURL,nil)
+	upstream,_,err := dialer.Dial(upstreamURL,engineHeaders())
 	if err != nil {
 		log.Printf("upstream WebSocket connect failed: %v",err)
 		_,_ = database.Exec("DELETE FROM active_sessions WHERE session_id=?",sessionID)

@@ -44,7 +44,7 @@ services:
           - vpn
 
   vpn:
-    image: ghcr.io/luzika0/pncam-vless:latest
+    image: ${VPN_IMAGE:-ghcr.io/luzika0/pncam-vless@sha256:228b4e15521379608e60545cff69c818b182bee62308e17ab64f9bc1037d3028}
     container_name: pncam-vless
     restart: unless-stopped
     env_file: .env
@@ -123,6 +123,7 @@ services:
       CUSTOMER_SERVICE_HMAC_SECRET: ${CUSTOMER_SERVICE_HMAC_SECRET:-}
       PNCAM_SERVER_MAX_CONNECTIONS: ${PNCAM_SERVER_MAX_CONNECTIONS:-3200}
       DATA_DIR: /data
+      VPN_WS_HOST: "${VPN_WS_HOST:-container}"
       ENGINE_UUID_FILE: /data-vpn/engine-uuid
       VLESS_UUID_FILE: /data-vpn/vless-uuids
       DOCKER_HOST: tcp://docker-proxy:2375
