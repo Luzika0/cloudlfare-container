@@ -14,20 +14,20 @@ class Migration(unittest.TestCase):
         db = sqlite3.connect(self.source)
         db.executescript(Path(__file__).with_name("portal.sql").read_text())
         db.executescript("""
-        INSERT INTO portal_members VALUES ('alice','Alice',NULL,NULL,1700000000);
-        INSERT INTO portal_members VALUES ('seller','Shop',NULL,NULL,1700000000);
+        INSERT INTO portal_members VALUES ('99999999999999999992','Alice',NULL,NULL,1700000000);
+        INSERT INTO portal_members VALUES ('99999999999999999991','Shop',NULL,NULL,1700000000);
         INSERT INTO portal_managed(telegram_sub,uuid,plan_id,expires_at,quota_epoch)
-        VALUES ('alice','11111111-1111-4111-8111-111111111111','trial',2000000000,2);
+        VALUES ('99999999999999999992','11111111-1111-4111-8111-111111111111','trial',2000000000,2);
         INSERT INTO vpn_meter VALUES ('11111111-1111-4111-8111-111111111111',1,'',500);
         INSERT INTO vpn_meter VALUES ('11111111-1111-4111-8111-111111111111',2,'',127);
         INSERT INTO vpn_manual VALUES ('22222222-2222-4222-8222-222222222222','Manual',1710000000,4,2,30,NULL,4096,1,1,NULL);
-        INSERT INTO portal_resellers VALUES ('seller',1,1700000000);
-        INSERT INTO reseller_orders VALUES ('paid','seller',5,20,1700000000,1700000900,'txn_first',1700000400,0,NULL);
-        INSERT INTO reseller_orders VALUES ('wallet','seller',4,20,1700000000,1700000900,'txn_next',1700000400,0,NULL);
+        INSERT INTO portal_resellers VALUES ('99999999999999999991',1,1700000000);
+        INSERT INTO reseller_orders VALUES ('paid','99999999999999999991',5,20,1700000000,1700000900,'txn_first',1700000400,0,NULL);
+        INSERT INTO reseller_orders VALUES ('wallet','99999999999999999991',4,20,1700000000,1700000900,'txn_next',1700000400,0,NULL);
         INSERT INTO reseller_intents VALUES ('wallet','credit',NULL);
-        INSERT INTO reseller_debits VALUES ('renew','seller',2,20,'renew',1700000000,1702000000,1700000000);
-        INSERT INTO reseller_customers VALUES ('33333333-3333-4333-8333-333333333333','handle','seller','Client',1700000000,NULL,2,1024,1,0,NULL);
-        INSERT INTO portal_checkouts VALUES ('pay','sensitive','alice','44444444-4444-4444-8444-444444444444','1m',149,'live','paid',1700000000,0,1700000001);
+        INSERT INTO reseller_debits VALUES ('renew','99999999999999999991',2,20,'renew',1700000000,1702000000,1700000000);
+        INSERT INTO reseller_customers VALUES ('33333333-3333-4333-8333-333333333333','handle','99999999999999999991','Client',1700000000,NULL,2,1024,1,0,NULL);
+        INSERT INTO portal_checkouts VALUES ('pay','sensitive','99999999999999999992','44444444-4444-4444-8444-444444444444','1m',149,'live','paid',1700000000,0,1700000001);
         INSERT INTO portal_khpay VALUES ('pay','txn_test',1700000900,NULL);
         INSERT INTO pn_events VALUES ('evt','node','test',1700000000,'Fixture');
         """)
@@ -86,6 +86,38 @@ class Migration(unittest.TestCase):
         self.db.execute("UPDATE accounts SET used_bytes=999")
         self.db.commit()
         with self.assertRaisesRegex(ValueError,"drift"):
+            migrate(self.source,self.target,True)
+
+    def test_exact_owners(self):
+        import json
+        import uuid
+        first,second="99999999999999999991","99999999999999999992"
+        with sqlite3.connect(self.source) as db:
+            db.execute("INSERT INTO portal_resellers VALUES (?,1,1700000000)",(second,))
+            db.executemany("INSERT INTO reseller_customers VALUES (?,?,?,?,1700000000,NULL,1,0,1,0,NULL)",
+                [(str(uuid.uuid4()),"card"+str(i),second if i%2 else first,"Fixture") for i in range(40)])
+        with self.assertRaises(ValueError):
+            migrate(self.source,self.target,True,["99999999999999999993"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM accounts").fetchone()[0],0)
+        private={}
+        dump=self.source.with_suffix(".sql")
+        recovered=self.source.with_suffix(".sqlite")
+        with sqlite3.connect(self.source) as src:
+            dump.write_text("\n".join(src.iterdump()))
+        unpack(dump,recovered)
+        migrate(recovered,self.target,True,[first,second],private)
+        restored=json.loads(json.dumps(private))
+        self.assertEqual(restored["before"],restored["after"])
+        self.assertEqual(restored["after"][first]["customers"],21)
+        self.assertEqual(restored["after"][second]["customers"],20)
+        self.assertEqual(restored["after"][first]["wallet_cents"],40)
+        self.assertEqual(restored["after"][second]["wallet_cents"],0)
+        self.assertEqual(self.db.execute("SELECT distinct owner,typeof(owner) FROM d1_reseller_customers ORDER BY owner").fetchall(),[(first,"text"),(second,"text")])
+
+    def test_rounded_owner(self):
+        with sqlite3.connect(self.source) as db:
+            db.execute("UPDATE portal_members SET telegram_sub='1.0000000000000e+20' WHERE display_name='Alice'")
+        with self.assertRaisesRegex(ValueError,"imprecise"):
             migrate(self.source,self.target,True)
 
     def test_unknown_schema(self):

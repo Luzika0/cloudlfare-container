@@ -39,3 +39,19 @@ The default dry run opens both inputs read-only. Apply uses one transaction and 
 The d1_ tables are recovery records. They do not expose a new portal or activate payments. Keep customer and reseller access disabled until a compatible identity service requires a fresh verified Telegram sign-in and matches the exact stored subject. Never match by display name or imported chat link. Reissue share tokens after verification. Use the existing VPS admin setup with an independent secret. Do not reuse portal sessions.
 
 Block cutover for unresolved links, missing external restrictions or assets, financial differences, unreviewed reseller funding, or outstanding payment callbacks. Verify expiry, revocation, usage, ownership and isolation against staging. Keep both systems from accepting writes simultaneously. After separate approval, switch only during a maintenance window. Roll back rehearsal by discarding the staging copy. For an approved deployment rollback stop writers, reconcile post-cutover payments and usage, restore the verified backup using the parent README, restore previous configuration and routes, then reopen only one authority. Do not overwrite new transactions from an older backup.
+
+## Required reseller reconciliation
+
+Use a protected file outside the repository with each required reseller subject on its own line. Enter the original decimal text exactly, including leading zeros. Never open it in a spreadsheet that auto-converts numeric IDs. Do not commit the file or attach private reconciliation output to a public issue. Set file permissions to owner-only.
+
+```sh
+umask 077
+python3 migration/portal.py /private/portal.sqlite /private/staging.sqlite \
+  --owners-file /private/required.txt --reconcile > /private/before.json
+python3 migration/portal.py /private/portal.sqlite /private/staging.sqlite \
+  --owners-file /private/required.txt --reconcile --apply > /private/after.json
+```
+
+Verify both named owners appear before applying. Missing required owners fail closed. Dry runs without an existing snapshot show null for after. Apply compares every owner and complete customer records before commit. Compare before and after by the exact string key. Metrics include nondeleted customer count, count including deletions, purchased and allocated IP slots, available slots and wallet cents. Nondeleted includes expired or suspended rows. The source funding view determines allocation.
+
+Keep IDs quoted as text in exports. The importer rejects nontext or nondecimal subjects, including rounded exponential notation. Recovery columns use TEXT and private JSON uses string keys. Any future portal/API must pass these as opaque strings through request validation, SQL parameters, JSON and display. No Number, parseInt, floating point, signed BIGINT, arithmetic or numeric sorting. A previously rounded decimal cannot be repaired from its digits alone. Check the required list against an independent trusted record.

@@ -47,6 +47,31 @@ def open_file(path, mode):
     return db
 
 
+IDENTITY = {"owner", "telegram_sub", "friend", "inviter"}
+
+
+def valid_id(subject):
+    return isinstance(subject,str) and subject.isascii() and subject.isdecimal() and 1<=len(subject)<=32
+
+
+def owners(db, prefix=""):
+    rows = db.execute(f"""SELECT b.owner,b.purchased,b.allocated,w.credit_cents,
+            count(c.uuid),count(CASE WHEN c.deleted_at IS NULL THEN c.uuid END)
+        FROM {prefix}reseller_balance b
+        JOIN {prefix}reseller_wallet w ON w.owner=b.owner
+        LEFT JOIN {prefix}reseller_customers c ON c.owner=b.owner
+        GROUP BY b.owner ORDER BY b.owner""")
+    result = {}
+    for key,purchased,allocated,credit,total,current in rows:
+        require(valid_id(key) and key not in result,"Imprecise or duplicate owner")
+        require(all(type(x) is int for x in (purchased,allocated,credit)), "Invalid reseller balance")
+        result[key] = dict(purchased=purchased,allocated=allocated,available=purchased-allocated,
+                           wallet_cents=credit,customers=current,including_deleted=total)
+    require(len(result)==db.execute(f"SELECT count(*) FROM {prefix}portal_resellers").fetchone()[0],
+            "Missing reseller balance")
+    return result
+
+
 def stage(source, work):
     # Only execute the reviewed local schema. Never replay source triggers or views.
     work.executescript(Path(__file__).with_name("portal.sql").read_text())
@@ -59,6 +84,9 @@ def stage(source, work):
             return [row[1] for row in db.execute(f"PRAGMA table_xinfo({table})")]
         cols = fields(work)
         require(set(fields(source)) == set(cols), "Unsupported columns in "+table)
+        for col in IDENTITY.intersection(cols):
+            require(all(valid_id(r[0]) for r in source.execute(f"SELECT {col} FROM {table}")),
+                    "Invalid or imprecise identity in "+table)
         # Preserve rowid ordering for equal-time reseller allocation priority.
         select = ",".join(cols)
         order = " ORDER BY rowid" if table == "reseller_customers" else ""
@@ -101,11 +129,13 @@ def accounts(db):
     return result
 
 
-def migrate(source, target, apply=False):
+def migrate(source, target, apply=False, required=(), details=None):
     require(not source.samefile(target), "Source and destination must be separate")
     with closing(open_file(source,"ro")) as src, closing(sqlite3.connect(":memory:")) as work, \
             closing(open_file(target,"rw" if apply else "ro")) as dst:
         names = stage(src, work)
+        before = owners(work)
+        require(all(valid_id(key) and key in before for key in required), "Required reseller missing or invalid")
         mapped = accounts(work)
         require("accounts" in tables(dst), "Initialize the VPS database first")
         require(set(FIELDS.split(",")) <= {r[1] for r in dst.execute("PRAGMA table_info(accounts)")},
@@ -128,7 +158,8 @@ def migrate(source, target, apply=False):
             digest.update(json.dumps([t,columns,rows],sort_keys=True).encode())
             require(repeat or dest not in existing,"Unexpected partial snapshot")
             if apply and not repeat:
-                dst.execute(f"CREATE TABLE {dest} ({','.join(columns)})")
+                declarations = [c+" TEXT" if c in IDENTITY else c for c in columns]
+                dst.execute(f"CREATE TABLE {dest} ({','.join(declarations)})")
                 dst.executemany(f"INSERT INTO {dest} VALUES ({','.join('?' for _ in columns)})",rows)
             if repeat or apply:
                 require(list(dst.execute("SELECT * FROM "+dest+" ORDER BY rowid"))==rows,
@@ -138,6 +169,11 @@ def migrate(source, target, apply=False):
                 dst.execute(f"INSERT INTO accounts({FIELDS}) VALUES ({','.join('?' for _ in row)})",row)
             found = dst.execute(f"SELECT {FIELDS} FROM accounts WHERE lower(uuid)=?",(key,)).fetchall()
             require(found==([row] if apply or repeat else []), "Account conflict or drift")
+        after = owners(dst,"d1_") if apply or repeat else None
+        if after is not None:
+            require(before==after,"Reseller counts or balances differ")
+        if details is not None:
+            details.update(before=before,after=after)
         totals = {}
         for label,query in TOTALS.items():
             value = work.execute("SELECT "+query).fetchone()[0] or 0
@@ -168,9 +204,17 @@ if __name__=="__main__":
     cli.add_argument("source",type=Path)
     cli.add_argument("staging",type=Path)
     cli.add_argument("--apply",action="store_true")
+    cli.add_argument("--owners-file", type=Path, help="Private newline-delimited required reseller subjects")
+    cli.add_argument("--reconcile", action="store_true", help="Include private reseller IDs and balances in stdout")
     args=cli.parse_args()
     try:
-        print(json.dumps(migrate(args.source,args.staging,args.apply),indent=2))
+        required = args.owners_file.read_text().splitlines() if args.owners_file else []
+        require(not args.owners_file or (required and len(set(required))==len(required)), "Invalid owner list")
+        details = {} if args.reconcile else None
+        report = migrate(args.source,args.staging,args.apply,required,details)
+        if details is not None:
+            report["resellers"] = details
+        print(json.dumps(report,indent=2))
     except (sqlite3.Error, ValueError, OSError, OverflowError) as error:
         reason = str(error) if type(error) is ValueError else type(error).__name__
         cli.exit(1,"Import aborted: "+reason+"\n")
