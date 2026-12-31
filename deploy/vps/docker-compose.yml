@@ -12,8 +12,6 @@ services:
       - ALL
     cap_add:
       - NET_ADMIN
-    devices:
-      - /dev/net/tun:/dev/net/tun
     sysctls:
       net.ipv4.conf.all.src_valid_mark: "1"
       net.ipv6.conf.all.disable_ipv6: "0"
@@ -25,7 +23,7 @@ services:
       - /run:size=8m,mode=755
       - /tmp:size=8m,mode=1777
     volumes:
-      - ./warp/wg0.conf:/etc/wireguard/wg0.conf:ro
+      - ./warp:/etc/wireguard:ro
     dns:
       - 172.20.0.53
     mem_limit: 48m
@@ -118,6 +116,7 @@ services:
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      TRUSTED_PROXY_IP: "172.20.0.54"
       VPN_ADDRESS: ${VPN_ADDRESS:-}
       BOOTSTRAP_UUID: ${BOOTSTRAP_UUID:?Set BOOTSTRAP_UUID in .env}
       SETUP_TOKEN: ${SETUP_TOKEN:?Set SETUP_TOKEN in .env}
@@ -220,7 +219,8 @@ services:
     mem_limit: "${PNCAM_AUTOSCALE_CADDY_MIN_MB:-160}m"
     cpus: "0.40"
     networks:
-      - private
+      private:
+        ipv4_address: 172.20.0.54
 
 networks:
   private:

@@ -148,11 +148,17 @@ func metadata(r *http.Request, key, fallback string, limit int) string {
 }
 
 func resolveIP(r *http.Request) string {
-	for _, key := range []string{"X-PNCAM-Client-IP", "CF-Connecting-IP", "X-Real-IP"} {
-		raw := strings.Trim(strings.TrimSpace(r.Header.Get(key)), "[]")
-		if ip := net.ParseIP(raw); ip != nil { return ip.String() }
-	}
-	return ""
+ host,_,err:=net.SplitHostPort(r.RemoteAddr)
+ if err!=nil{return ""}
+ peer:=net.ParseIP(host)
+ if peer==nil{return ""}
+ if peer.Equal(net.ParseIP(os.Getenv("TRUSTED_PROXY_IP"))) {
+  values:=r.Header.Values("X-PNCAM-Client-IP")
+  if len(values)!=1{return ""}
+  peer=net.ParseIP(values[0])
+  if peer==nil{return ""}
+ }
+ return peer.String()
 }
 
 type admission struct {
