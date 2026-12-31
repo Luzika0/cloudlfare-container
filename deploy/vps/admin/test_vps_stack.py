@@ -61,7 +61,7 @@ def main():
             assert json.load(response)["status"] == "ok"
         db = sqlite3.connect(root / "pncam.sqlite3")
         stack.callback(db.close)
-        db.execute("UPDATE accounts SET device_limit=4, client_ip_limit=1")
+        db.execute("UPDATE accounts SET device_limit=4, client_ip_limit=1, expires_at='2099-01-01T00:00:00+00:00'")
         db.commit()
         engine = uuid.UUID((root / "engine").read_text())
         assert engine != account
@@ -85,6 +85,7 @@ def main():
                     assert exc.rcvd.code == 1013
                 else:
                     raise AssertionError("unauthorized admission")
+        assert db.execute("SELECT expires_at FROM accounts").fetchone()[0] == "2099-01-01T00:00:00+00:00"
         time.sleep(5.2)
         status = json.loads((root / "gateway-status.json").read_text())
         assert status["engine"] and status["tcp"] == status["udp"] == 1

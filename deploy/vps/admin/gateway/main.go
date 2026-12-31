@@ -255,7 +255,8 @@ func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
 	if expires.Valid { expiryText = expires.String }
 	if !firstUsed.Valid || firstUsed.String == "" {
 		expiryValue := any(nil)
-		if validityDays > 0 {
+		if expires.Valid { expiryValue = expires.String }
+		if validityDays > 0 && !expires.Valid {
 			expiryText = now.Add(time.Duration(validityDays)*24*time.Hour).Format("2006-01-02T15:04:05.999999999-07:00")
 			expiryValue = expiryText
 		}
