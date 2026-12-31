@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/gorilla/websocket"
-	"net/http"
 
 	"os"
 	"path/filepath"
@@ -83,7 +82,7 @@ func reportMetrics() {
 		m["sessions"], m["tcp"], m["udp"] = len(sessions), tcp, udp
 		sessionMu.RUnlock()
 		start := time.Now()
-		if conn, _, e := probe.Dial(upstreamURL, http.Header{"Host": []string{"container"}}); e == nil {
+		if conn, _, e := probe.Dial(upstreamURL, nil); e == nil {
 			m["engine"] = true
 			m["engineConnectMs"] = float64(time.Since(start)) / float64(time.Millisecond)
 			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1000, ""), time.Now().Add(time.Second))

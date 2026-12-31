@@ -391,7 +391,7 @@ func relay(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only replace the authenticated UUID, retaining the customer identity for accounting.
 	copy(first[1:17],engineID)
-	upstream,_,err := dialer.Dial(upstreamURL,http.Header{"Host":[]string{"container"}})
+	upstream,_,err := dialer.Dial(upstreamURL,nil)
 	if err != nil {
 		log.Printf("upstream WebSocket connect failed: %v",err)
 		_,_ = database.Exec("DELETE FROM active_sessions WHERE session_id=?",sessionID)

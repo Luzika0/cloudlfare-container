@@ -39,6 +39,8 @@ cp -p "$COMPOSE_DIR/.env" "$BACKUP_DIR/deployment.env"
 printf '%s\n' "$OLD_ADMIN_IMAGE_ID" > "$BACKUP_DIR/old-admin-image-id"
 chmod 0600 "$BACKUP_DIR/old-admin-image-id"
 
+docker compose exec -T admin python - backup < database.py > "$BACKUP_DIR/pncam.sqlite3" || fail "Database snapshot failed"
+[ -s "$BACKUP_DIR/pncam.sqlite3" ] || fail "Empty database snapshot"
 WORK="$(mktemp -d)"
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT HUP INT TERM

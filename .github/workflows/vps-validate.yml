@@ -59,6 +59,8 @@ jobs:
         run: python3 deploy/vps/admin/test_dashboard_js.py
       - name: Test standalone admission and telemetry
         run: python3 deploy/vps/admin/test_vps_stack.py
+      - name: Verify SQLite snapshot and restore
+        run: python3 deploy/vps/test_database.py
       - name: Prepare CI-only environment
         working-directory: deploy/vps
         run: |

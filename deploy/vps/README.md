@@ -232,3 +232,26 @@ Container CPU and memory values are **limits, not reservations**. The listed ser
 - The Docker API proxy is attached only to the private Compose network and is not published to a host port. It is configured for container operations and POST requests so the admin service can restart the VPN container. Access to Docker's API is highly privileged; keep the admin service and VPS patched and use a strong admin password.
 - The installer stores the generated setup token in the root-only `.env` file (mode 600) and prints it once for first-run setup. It does not install unrelated server applications. Docker Engine, its container runtime, and the Compose-managed VPN support services are required for this deployment. On updates, Compose can remove obsolete containers belonging to this PN-CAM Compose project; it must not remove unrelated Docker projects or host packages.
 - Do not publish `.env`, the SQLite volume, or the one-time setup token.
+
+## Standalone migration and recovery
+
+Use an isolated VPS first. Keep the original Compose project name, directory and volumes. Save the old checkout, image digests, Caddyfile, .env, and any WireGuard profile privately. From the existing deploy/vps directory use the new database.py with the old running admin service.
+
+```sh
+umask 077
+docker compose exec -T admin python - backup < database.py > pncam-backup.sqlite3
+```
+
+Check the exit code and store the snapshot off-host with restricted access. Drain clients and repeat immediately before cutover. Replace the stack files together. Keep BOOTSTRAP_UUID and existing secrets. Clear VPN_ADDRESS if it still points at the old shared proxy. Set DOMAIN to the direct DNS name. Use WARP_ENABLED=0 for direct traffic or retain 1 with a validated dual-stack profile. Validate with docker compose config -q and recreate the complete stack in a maintenance window with docker compose up -d --build --force-recreate. Verify /admin, account balances and a real /ws client before restoring traffic. Avoid volume deletion. The existing update.sh handles subsequent admin-only changes and now snapshots SQLite first.
+
+The Go gateway admits the original customer UUID and rewrites only the internal VLESS UUID for the private engine. Protect the engine-uuid file in vless_data. Never expose port 8080. Recreate both admin and vpn if that file is replaced. The dashboard samples host CPU, memory, uptime, gateway payload rates, VLESS commands and the internal engine WebSocket handshake every five seconds. This probe excludes public network latency. Stale data expires after 15 seconds.
+
+For rollback stop the stack, restore the previous configuration and images together, and reuse the same volumes. No new database schema is required. Restore the snapshot only if necessary because it reverts newer usage and account changes. With all database writers stopped and database.py present, run from deploy/vps.
+
+```sh
+docker compose stop
+docker compose run --rm --no-deps -T -v "$PWD/database.py:/tmp/database.py:ro" admin python /tmp/database.py restore-offline < pncam-backup.sqlite3
+docker compose up -d --force-recreate
+```
+
+Recheck the account list, quotas and client access. Local tests use python test_database.py and python admin/test_vps_stack.py with Go 1.24, a C compiler and websockets 15 or later. The latter uses a WebSocket echo peer in place of Rust.
