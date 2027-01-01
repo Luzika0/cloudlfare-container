@@ -47,7 +47,6 @@ services:
     image: ${VPN_IMAGE:-ghcr.io/luzika0/pncam-vless@sha256:228b4e15521379608e60545cff69c818b182bee62308e17ab64f9bc1037d3028}
     container_name: pncam-vless
     restart: unless-stopped
-    env_file: .env
     # UUID file is owned by Admin UID 100:GID 101 and remains mode 0640.
     # Add the Admin group to the non-root VLESS process so it can read the file.
     group_add:
@@ -120,7 +119,6 @@ services:
       VPN_ADDRESS: ${VPN_ADDRESS:-}
       BOOTSTRAP_UUID: ${BOOTSTRAP_UUID:?Set BOOTSTRAP_UUID in .env}
       SETUP_TOKEN: ${SETUP_TOKEN:?Set SETUP_TOKEN in .env}
-      CUSTOMER_SERVICE_HMAC_SECRET: ${CUSTOMER_SERVICE_HMAC_SECRET:-}
       PNCAM_SERVER_MAX_CONNECTIONS: ${PNCAM_SERVER_MAX_CONNECTIONS:-3200}
       DATA_DIR: /data
       VPN_WS_HOST: "${VPN_WS_HOST:-container}"

@@ -8,13 +8,6 @@
 		Referrer-Policy "no-referrer"
 	}
 
-	@customer_internal path /internal/*
-	handle @customer_internal {
-		reverse_proxy admin:8081 {
-			header_up X-PNCAM-Client-IP {remote_host}
-		}
-	}
-
 	@admin path /admin* /api/*
 	handle @admin {
 		reverse_proxy admin:8081 {

@@ -38,7 +38,7 @@ def generate(directory):
     admin["volumes"] = ["admin_data:/data", "vless_data:/data-vpn"]
     admin["environment"] = dict(
         DOMAIN="localhost", BOOTSTRAP_UUID=str(uuid.uuid4()),
-        SETUP_TOKEN=secrets.token_hex(24), CUSTOMER_SERVICE_HMAC_SECRET=secrets.token_hex(32),
+        SETUP_TOKEN=secrets.token_hex(24),
         TRUSTED_PROXY_IP="172.29.251.54", VPN_WS_HOST="container",
         DATA_DIR="/data", ENGINE_UUID_FILE="/data-vpn/engine-uuid",
         VLESS_UUID_FILE="/data-vpn/vless-uuids", PNCAM_AUTOSCALE_ENABLED="0",
@@ -47,7 +47,6 @@ def generate(directory):
     del warp["volumes"]
     warp["environment"] = {"WARP_ENABLED": "0"}
     vpn = services["vpn"]
-    del vpn["env_file"]
     vpn["environment"].update(PNCAM_SERVER_MAX_CONNECTIONS="32",
                               PNCAM_SERVER_MAX_CONNECTIONS_PER_IP="16",
                               PNCAM_SERVER_MAX_TLS_HANDSHAKES="8")
