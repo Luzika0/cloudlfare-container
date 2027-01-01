@@ -126,11 +126,18 @@ def stage(source, work):
 
 
 def accounts(db):
-    rows = db.execute("""SELECT a.*,coalesce(v.name,c.name,m.display_name) name,
+    # Without a renewal service, a monthly slot must not become permanent.
+    rows = db.execute("""SELECT a.*,
+           CASE WHEN f.prior_slots+f.funded>f.lifetime AND f.funded>0 THEN
+              min(k.following,coalesce((SELECT min(x.ends_at) FROM reseller_coverage x
+                  WHERE x.owner=f.owner AND x.starts_at<=k.observed AND x.ends_at>k.observed),k.following))
+           END funding_end,coalesce(v.name,c.name,m.display_name) name,
            coalesce(v.created_at,c.created_at,m.created_at) created_at,
            coalesce(v.validity_days,0) days,v.first_used,coalesce(q.used,0) used
         FROM vpn_access a LEFT JOIN vpn_manual v ON a.uuid=v.uuid
         LEFT JOIN reseller_customers c ON c.uuid=a.uuid
+        LEFT JOIN reseller_funding f ON f.uuid=a.uuid
+        CROSS JOIN reseller_clock k
         LEFT JOIN portal_managed p ON p.uuid=a.uuid
         LEFT JOIN portal_members m ON m.telegram_sub=p.telegram_sub
         LEFT JOIN vpn_meter q ON a.uuid=q.uuid AND a.quota_epoch=q.epoch""")
@@ -140,6 +147,8 @@ def accounts(db):
         key = str(uuid.UUID(r["uuid"]))
         require(key not in result and key == r["uuid"].lower(), "Duplicate or malformed UUID")
         expire = r["expires_at"]
+        if r["funding_end"] is not None:
+            expire = min(expire, r["funding_end"])
         if expire == 253402300799 or (r["days"] and r["first_used"] is None):
             expire = None
         require(r["blocked"] in (0,1) and r["created_at"] is not None, "Invalid entitlement")
@@ -150,6 +159,8 @@ def accounts(db):
 
 def migrate(source, target, apply=False, required=(), details=None):
     require(not source.samefile(target), "Source and destination must be separate")
+    if apply:
+        require(source.stat().st_mode & 0o077 == 0, "Offline archive must be owner-only")
     with closing(open_file(source,"ro")) as src, closing(sqlite3.connect(":memory:")) as work, \
             closing(open_file(target,"rw" if apply else "ro")) as dst:
         names = stage(src, work)
@@ -165,54 +176,50 @@ def migrate(source, target, apply=False, required=(), details=None):
         require(dst.execute("PRAGMA integrity_check").fetchall()==[("ok",)], "Target integrity failure")
         dst.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
         existing = tables(dst)
-        repeat = "d1_snapshot" in existing
-        if apply and not repeat:
-            dst.execute("CREATE TABLE d1_snapshot(digest TEXT PRIMARY KEY, report TEXT NOT NULL)")
-        require(not (existing & {"d1_"+name for name in names}) or repeat, "Partial snapshot")
+        require(not any(t.lower().startswith(("d1_", "portal_", "reseller_")) for t in existing),
+                "Legacy business tables detected. Use a clean staging backup")
+        repeat = "vpn_import" in existing
+        # Keep the sanitized archive offline. Only a one-way manifest digest
+        # may accompany account data into the admin database.
         digest = hashlib.sha256()
         counts = {}
         for t in sorted(names):
-            dest = "d1_"+t
             cursor = work.execute("SELECT * FROM "+t)
             columns = [d[0] for d in cursor.description]
             rows = list(cursor)
             counts[t] = len(rows)
             digest.update(json.dumps([t,columns,rows],sort_keys=True).encode())
-            require(repeat or dest not in existing,"Unexpected partial snapshot")
-            if apply and not repeat:
-                declarations = [c+" TEXT" if c in IDENTITY else c for c in columns]
-                dst.execute(f"CREATE TABLE {dest} ({','.join(declarations)})")
-                dst.executemany(f"INSERT INTO {dest} VALUES ({','.join('?' for _ in columns)})",rows)
-            if repeat or apply:
-                require(list(dst.execute("SELECT * FROM "+dest+" ORDER BY rowid"))==rows,
-                        "Snapshot mismatch in "+t)
+        digest.update(json.dumps(mapped,sort_keys=True).encode())
+        if repeat:
+            require(dst.execute("SELECT * FROM vpn_import").fetchall()==[(digest.hexdigest(),)],
+                    "Different snapshot. Restore a clean staging backup first")
+        elif apply:
+            dst.execute("CREATE TABLE vpn_import(digest TEXT PRIMARY KEY)")
+            dst.execute("INSERT INTO vpn_import VALUES (?)",(digest.hexdigest(),))
         for key,row in mapped.items():
             if apply and not repeat:
                 dst.execute(f"INSERT INTO accounts({FIELDS}) VALUES ({','.join('?' for _ in row)})",row)
             found = dst.execute(f"SELECT {FIELDS} FROM accounts WHERE lower(uuid)=?",(key,)).fetchall()
             require(found==([row] if apply or repeat else []), "Account conflict or drift")
-        after = owners(dst,"d1_") if apply or repeat else None
-        if after is not None:
-            require(before==after,"Reseller counts or balances differ")
+        verified = None
+        if apply or repeat:
+            # Every mapped row above was read back from the destination.
+            # Join to the offline ownership list without persisting IDs.
+            verified = dict.fromkeys(before,0)
+            for key,owner in work.execute("SELECT uuid,owner FROM reseller_customers WHERE deleted_at IS NULL"):
+                require(key.lower() in mapped, "Unmapped reseller customer")
+                verified[owner] += 1
+            require(all(n==before[k]["customers"] for k,n in verified.items()), "Customer count mismatch")
         if details is not None:
-            details.update(before=before,after=after)
+            details.update(before=before,verified_accounts=verified)
         totals = {}
         for label,query in TOTALS.items():
             value = work.execute("SELECT "+query).fetchone()[0] or 0
             require(type(value) is int,"Noninteger financial or usage value")
-            if apply or repeat:
-                actual = dst.execute("SELECT "+query.replace("FROM ","FROM d1_")).fetchone()[0] or 0
-                require(value==actual, "Reconciliation failed for "+label)
             totals[label] = value
         report = dict(counts=counts,totals=totals,accounts=len(mapped),unresolved_external_links=orphan,
                       current_used_bytes=sum(r[-1] for r in mapped.values()),
                       reauthentication_required=True,receipt_binaries="not present in source schema")
-        encoded = json.dumps(report,sort_keys=True)
-        if repeat:
-            require(dst.execute("SELECT * FROM d1_snapshot").fetchall()==[(digest.hexdigest(),encoded)],
-                    "Different snapshot. Restore a clean staging backup first")
-        elif apply:
-            dst.execute("INSERT INTO d1_snapshot VALUES (?,?)",(digest.hexdigest(),encoded))
         if apply:
             dst.commit()
         return report

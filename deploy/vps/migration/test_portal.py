@@ -32,6 +32,7 @@ class Migration(unittest.TestCase):
         INSERT INTO pn_events VALUES ('evt','node','test',1700000000,'Fixture');
         """)
         db.close()
+        self.source.chmod(0o600)
         self.db=sqlite3.connect(self.target)
         self.addCleanup(self.db.close)
         self.db.execute("CREATE TABLE accounts("+FIELDS+",PRIMARY KEY(uuid))")
@@ -50,8 +51,11 @@ class Migration(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(),source)
         self.assertEqual(self.db.execute("SELECT name,enabled,device_limit,client_ip_limit,bandwidth_limit_bytes,used_bytes FROM accounts ORDER BY name").fetchall(),
                          [('Alice',1,64,1,30000000000,127),('Client',1,64,2,1024,0),('Manual',0,4,2,4096,0)])
-        self.assertEqual(self.db.execute("SELECT callback_hash FROM d1_portal_checkouts").fetchone(),('',))
-        self.assertEqual(self.db.execute("SELECT transaction_id FROM d1_portal_khpay").fetchone(),('txn_test',))
+        self.assertEqual(self.db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall(),
+                         [('accounts',),('vpn_import',)])
+        self.assertEqual(self.db.execute("PRAGMA table_info(vpn_import)").fetchone()[1],"digest")
+        for private in (b"txn_test",b"99999999999999999991",b"live_checkout_cents",b"sensitive"):
+            self.assertNotIn(private,self.target.read_bytes())
         self.assertIsNone(self.db.execute("SELECT expires_at FROM accounts WHERE name='Manual'").fetchone()[0])
 
     def test_sql_dump(self):
@@ -107,12 +111,37 @@ class Migration(unittest.TestCase):
         unpack(dump,recovered)
         migrate(recovered,self.target,True,[first,second],private)
         restored=json.loads(json.dumps(private))
-        self.assertEqual(restored["before"],restored["after"])
-        self.assertEqual(restored["after"][first]["customers"],21)
-        self.assertEqual(restored["after"][second]["customers"],20)
-        self.assertEqual(restored["after"][first]["wallet_cents"],40)
-        self.assertEqual(restored["after"][second]["wallet_cents"],0)
-        self.assertEqual(self.db.execute("SELECT distinct owner,typeof(owner) FROM d1_reseller_customers ORDER BY owner").fetchall(),[(first,"text"),(second,"text")])
+        self.assertEqual(restored["verified_accounts"],{first:21,second:20})
+        self.assertEqual(restored["before"][first]["wallet_cents"],40)
+        self.assertEqual(restored["before"][second]["wallet_cents"],0)
+        self.assertEqual(recovered.stat().st_mode & 0o777,0o600)
+        with sqlite3.connect(recovered) as archive:
+            self.assertEqual(archive.execute("SELECT distinct owner,typeof(owner) FROM reseller_customers ORDER BY owner").fetchall(),
+                             [(first,"text"),(second,"text")])
+            self.assertEqual(archive.execute("SELECT transaction_id FROM portal_khpay").fetchone(),('txn_test',))
+            self.assertEqual(archive.execute("SELECT callback_hash FROM portal_checkouts").fetchone(),('',))
+
+    def test_legacy_snapshot_refused_without_deleting(self):
+        self.db.execute("CREATE TABLE d1_portal_orders(secret)")
+        self.db.execute("INSERT INTO d1_portal_orders VALUES ('private')")
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError,"clean"):
+            migrate(self.source,self.target,True)
+        self.assertEqual(self.db.execute("SELECT * FROM d1_portal_orders").fetchall(),[("private",)])
+
+    def test_archive_permissions(self):
+        self.source.chmod(0o644)
+        with self.assertRaisesRegex(ValueError,"owner-only"):
+            migrate(self.source,self.target,True)
+
+    def test_monthly_slots_cannot_turn_into_permanent_access(self):
+        with sqlite3.connect(self.source) as db:
+            db.execute("UPDATE reseller_orders SET quantity=1 WHERE id='paid'")
+            db.execute("""UPDATE reseller_debits SET starts_at=(SELECT first_day FROM reseller_clock),
+                       ends_at=(SELECT following FROM reseller_clock)""")
+            expected=db.execute("SELECT datetime(following,'unixepoch') FROM reseller_clock").fetchone()
+        migrate(self.source,self.target,True)
+        self.assertEqual(self.db.execute("SELECT datetime(expires_at) FROM accounts WHERE name='Client'").fetchone(),expected)
 
     def test_rounded_owner(self):
         with sqlite3.connect(self.source) as db:
