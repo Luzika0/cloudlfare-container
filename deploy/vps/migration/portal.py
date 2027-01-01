@@ -65,6 +65,7 @@ def owners(db, prefix=""):
     for key,purchased,allocated,credit,total,current in rows:
         require(valid_id(key) and key not in result,"Imprecise or duplicate owner")
         require(all(type(x) is int for x in (purchased,allocated,credit)), "Invalid reseller balance")
+        require(credit >= 0, "Negative reseller wallet")
         result[key] = dict(purchased=purchased,allocated=allocated,available=purchased-allocated,
                            wallet_cents=credit,customers=current,including_deleted=total)
     require(len(result)==db.execute(f"SELECT count(*) FROM {prefix}portal_resellers").fetchone()[0],
@@ -95,6 +96,24 @@ def stage(source, work):
         require(work.execute(f"SELECT count(*) FROM {table}").fetchone() ==
                 source.execute(f"SELECT count(*) FROM {table}").fetchone(), "Source count mismatch")
     require(not work.execute("PRAGMA foreign_key_check").fetchone(), "Broken source relationships")
+    # Even deleted records participate in the projection's LEFT JOINs.
+    require(not work.execute("""SELECT 1 FROM (
+        SELECT uuid FROM vpn_manual UNION ALL SELECT uuid FROM portal_managed
+        UNION ALL SELECT uuid FROM reseller_customers
+    ) GROUP BY lower(uuid) HAVING count(*)>1""").fetchone(), "Duplicate account UUID")
+    require(not work.execute("""SELECT 1 FROM reseller_customers
+        WHERE typeof(expires_at) NOT IN ('null','integer')
+        UNION ALL SELECT 1 FROM portal_managed WHERE typeof(expires_at)<>'integer'
+        UNION ALL SELECT 1 FROM vpn_manual WHERE typeof(first_used) NOT IN ('null','integer')
+        LIMIT 1""").fetchone(), "Invalid expiration or first use")
+    require(not work.execute("""SELECT 1 FROM reseller_periods p
+        LEFT JOIN reseller_periods prev ON prev.id=p.previous_id
+        WHERE p.previous_id IS NOT NULL AND
+          (prev.id IS NULL OR prev.root_id<>p.root_id OR prev.starts_at>=p.starts_at)""").fetchone(),
+        "Invalid renewal predecessor")
+    require(not work.execute("""SELECT 1 FROM vpn_meter m JOIN vpn_access a
+        ON m.uuid=a.uuid COLLATE NOCASE AND m.epoch=a.quota_epoch
+        WHERE m.uuid<>a.uuid""").fetchone(), "Usage UUID case mismatch")
     require(not work.execute("SELECT 1 FROM vpn_leases WHERE spent IS NULL").fetchone(),
             "Unsettled leases. Drain and reconcile reservations before export.")
     require(not work.execute("""SELECT 1 FROM portal_khpay k JOIN reseller_orders r
@@ -136,6 +155,9 @@ def migrate(source, target, apply=False, required=(), details=None):
         names = stage(src, work)
         before = owners(work)
         require(all(valid_id(key) and key in before for key in required), "Required reseller missing or invalid")
+        orphan = work.execute("""SELECT count(*) FROM portal_members m WHERE m.vpn_uuid IS NOT NULL
+                     AND NOT EXISTS (SELECT 1 FROM vpn_access a WHERE a.uuid=m.vpn_uuid)""").fetchone()[0]
+        require(not apply or not orphan, "Unresolved external VPN links")
         mapped = accounts(work)
         require("accounts" in tables(dst), "Initialize the VPS database first")
         require(set(FIELDS.split(",")) <= {r[1] for r in dst.execute("PRAGMA table_info(accounts)")},
@@ -182,8 +204,6 @@ def migrate(source, target, apply=False, required=(), details=None):
                 actual = dst.execute("SELECT "+query.replace("FROM ","FROM d1_")).fetchone()[0] or 0
                 require(value==actual, "Reconciliation failed for "+label)
             totals[label] = value
-        orphan = work.execute("""SELECT count(*) FROM portal_members m WHERE m.vpn_uuid IS NOT NULL
-                     AND NOT EXISTS (SELECT 1 FROM vpn_access a WHERE a.uuid=m.vpn_uuid)""").fetchone()[0]
         report = dict(counts=counts,totals=totals,accounts=len(mapped),unresolved_external_links=orphan,
                       current_used_bytes=sum(r[-1] for r in mapped.values()),
                       reauthentication_required=True,receipt_binaries="not present in source schema")

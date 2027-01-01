@@ -126,5 +126,62 @@ class Migration(unittest.TestCase):
         with self.assertRaises(ValueError):
             migrate(self.source,self.target,True)
 
+    def assert_rejected(self, sql, reason):
+        with sqlite3.connect(self.source) as src:
+            src.executescript(sql)
+        with self.assertRaisesRegex(ValueError,reason):
+            migrate(self.source,self.target,True)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM accounts").fetchone(),(0,))
+        self.assertFalse(self.db.execute("SELECT 1 FROM sqlite_master WHERE name LIKE 'd1_%'").fetchone())
+
+    def test_deleted_uuid_collision(self):
+        self.assert_rejected("""UPDATE vpn_manual SET deleted_at=1,validity_days=0,
+            uuid=(SELECT uuid FROM portal_managed)""","Duplicate")
+
+    def test_missing_owner(self):
+        self.assert_rejected("DELETE FROM portal_resellers","Broken source")
+
+    def test_unresolved_link(self):
+        self.assert_rejected("UPDATE portal_members SET vpn_uuid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' WHERE display_name='Shop'",
+                             "Unresolved")
+
+    def test_negative_wallet(self):
+        self.assert_rejected("UPDATE reseller_debits SET quantity=8","Negative")
+
+    def test_mismatched_usage(self):
+        self.assert_rejected("""UPDATE vpn_manual SET uuid='AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
+            INSERT INTO vpn_meter SELECT lower(uuid),1,'',100 FROM vpn_manual""","case")
+
+    def test_invalid_expiration(self):
+        self.assert_rejected("UPDATE reseller_customers SET expires_at='invalid'","expiration")
+
+    def test_broken_renewal(self):
+        self.assert_rejected("""INSERT INTO reseller_periods VALUES
+            ('next','paid','missing',1700000000,1702000000,1,1,20,'renew',1700000000)""","renewal")
+
+    def test_funding_priority_and_restore(self):
+        with sqlite3.connect(self.source) as src:
+            src.execute("UPDATE portal_managed SET expires_at=1700000000")
+            for i,name in enumerate(("Zulu","Alpha"),4):
+                src.execute("""INSERT INTO reseller_customers VALUES
+                    (?,?, '99999999999999999991',?,1700000000,NULL,4,1024,1,0,NULL)""",
+                    (str(i)*8+"-1111-4111-8111-111111111111",name,name))
+            dump=self.source.with_suffix(".sql")
+            dump.write_text("\n".join(src.iterdump()))
+        recovered=self.source.with_suffix(".sqlite")
+        unpack(dump,recovered)
+        with sqlite3.connect(self.target.with_suffix(".bak")) as backup:
+            self.db.backup(backup)
+            migrate(recovered,self.target,True)
+            self.assertEqual(self.db.execute("""SELECT name,enabled,client_ip_limit FROM accounts
+                WHERE name IN ('Zulu','Alpha','Client') ORDER BY name""").fetchall(),
+                [('Alpha',0,1),('Client',1,2),('Zulu',1,3)])
+            self.assertEqual(self.db.execute("SELECT expires_at FROM accounts WHERE name='Alice'").fetchone(),
+                             ('2023-11-14T22:13:20+00:00',))
+            backup.backup(self.db)
+        self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchall(),[("ok",)])
+        self.assertEqual(self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(),[("accounts",)])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM accounts").fetchone(),(0,))
+
 if __name__=="__main__":
     unittest.main()
