@@ -2,6 +2,8 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
+	"strings"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -76,4 +78,48 @@ func TestIPSlotAdmissionKeepsExistingPolicy(t *testing.T) {
 		got, err := hasIPSlot(tx,tc.id,tc.ip,tc.limit)
 		if err != nil || got != tc.want { t.Errorf("hasIPSlot(%q,%q,%d)=%v, %v; want %v",tc.id,tc.ip,tc.limit,got,err,tc.want) }
 	}
+}
+
+func TestAdmissionLimitsPublicIPsNotConnections(t *testing.T) {
+	oldDB := database
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil { t.Fatal(err) }
+	db.SetMaxOpenConns(1)
+	database = db
+	const id = "ip-only-test"
+	defer func() {
+		database = oldDB
+		stateMu.Lock()
+		delete(states,id)
+		stateMu.Unlock()
+		_ = db.Close()
+	}()
+	_,err = db.Exec(`CREATE TABLE accounts(
+		uuid TEXT PRIMARY KEY, enabled INTEGER, device_limit INTEGER,
+		hwid_limit INTEGER, validity_days INTEGER, first_used_at TEXT,
+		expires_at TEXT, client_ip_limit INTEGER, bandwidth_limit_bytes INTEGER, used_bytes INTEGER);
+		CREATE TABLE active_sessions(session_id TEXT PRIMARY KEY, uuid TEXT, fingerprint TEXT, connected_at TEXT, client_ip TEXT);
+		CREATE INDEX idx_active_sessions_uuid_ip ON active_sessions(uuid,client_ip);
+		INSERT INTO accounts VALUES('ip-only-test',1,1,0,0,NULL,NULL,1,0,0);`)
+	if err != nil { t.Fatal(err) }
+	request := httptest.NewRequest("GET","http://example.test/ws",nil)
+	accept := func(ip,session string) {
+		t.Helper()
+		got,err := admit(id,"",ip,session,request)
+		if err != nil || got.reason != "" || got.state == nil { t.Fatalf("admit %s: %v, %v",session,got.reason,err) }
+	}
+	// The stored legacy connection limit is 1, but all 100 sessions from the
+	// same public IP must share just one IP slot.
+	for i:=0;i<100;i++ { accept("192.0.2.1",fmt.Sprintf("session-%d",i)) }
+	for _, ip := range []string{"192.0.2.2",""} {
+		got,err := admit(id,"",ip,"rejected",request)
+		if err != nil || !strings.Contains(strings.ToLower(got.reason),"client ip") { t.Fatalf("expected IP rejection for %q, got %q, %v",ip,got.reason,err) }
+	}
+	if _,err=db.Exec("DELETE FROM active_sessions WHERE session_id <> 'session-99'"); err != nil { t.Fatal(err) }
+	got,err := admit(id,"","192.0.2.2","still-rejected",request)
+	if err != nil || !strings.Contains(got.reason,"IP limit") { t.Fatalf("IP slot released too early: %v, %v",got.reason,err) }
+	if _,err=db.Exec("DELETE FROM active_sessions"); err != nil { t.Fatal(err) }
+	accept("192.0.2.2","new-ip")
+	if _,err=db.Exec("UPDATE accounts SET client_ip_limit=0 WHERE uuid=?",id); err != nil { t.Fatal(err) }
+	accept("192.0.2.3","unlimited-ip")
 }

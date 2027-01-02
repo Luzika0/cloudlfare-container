@@ -59,7 +59,7 @@ def admit(client_uuid, fp, headers, session_id, client_ip):
     con = db()
     try:
         con.execute("BEGIN IMMEDIATE")
-        account = con.execute("""SELECT enabled,device_limit,hwid_limit,validity_days,first_used_at,
+        account = con.execute("""SELECT enabled,hwid_limit,validity_days,first_used_at,
             expires_at,client_ip_limit,bandwidth_limit_bytes,used_bytes FROM accounts WHERE uuid=?""",
             (client_uuid,)).fetchone()
         if not account or not account["enabled"]:
@@ -73,9 +73,7 @@ def admit(client_uuid, fp, headers, session_id, client_ip):
                     return False, "Account expired", "", None
             except ValueError:
                 return False, "Account expiry is invalid", "", None
-        active = con.execute("SELECT COUNT(*) FROM active_sessions WHERE uuid=?", (client_uuid,)).fetchone()[0]
-        if active >= account["device_limit"]:
-            return False, "Simultaneous connection limit reached", "", None
+        # Enforce distinct active IPs rather than per-account session count.
         ip_limit = account["client_ip_limit"] or 0
         # Match main-branch admission semantics: an IP-limited account must have
         # a verified client address. Treating an unknown address as an empty

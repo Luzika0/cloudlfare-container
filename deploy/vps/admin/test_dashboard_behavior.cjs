@@ -30,8 +30,8 @@ element("accountSort").value = "recent";
 element("pageSize").value = "20";
 const document = {hidden: false, activeElement: null, getElementById: element, querySelectorAll: () => []};
 const id = "00000000-0000-4000-8000-000000000001";
-const account = {uuid: id, name: "Test", enabled: true, deviceLimit: 64, hwidLimit: 0,
-  clientIpLimit: 1, clientIps: [], usedBytes: 0, createdAt: "2026-12-01"};
+const account = {uuid: id, name: "Test", enabled: true, deviceLimit: 1, hwidLimit: 0,
+  clientIpLimit: 1, clientIps: ["192.0.2.10"], usedBytes: 0, createdAt: "2026-12-01"};
 const settings = {vpnAddress: "104.18.36.89", sniHost: "worker.kh-host.site", maxConnections: 3200};
 let interval, calls = 0, pending = [], delayed = false, failed = false;
 const response = data => ({ok: true, json: async () => data});
@@ -40,7 +40,7 @@ const context = vm.createContext({document, sessionStorage: {getItem: () => "tes
   fetch: async path => {
     calls++;
     if (failed) throw new Error("offline");
-    const data = path === "/api/accounts" ? {accounts: [{...account}], online: []} : settings;
+    const data = path === "/api/accounts" ? {accounts: [{...account}], online: [{uuid: id}, {uuid: id}]} : settings;
     if (delayed) return new Promise(resolve => pending.push(() => resolve(response(data))));
     return response(data);
   }
@@ -51,11 +51,17 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 (async () => {
   // The compact mobile CSS must not hide fields in the separate device table.
-  assert.match(html, /#accountRows td:nth-child\(2\),#accountRows td:nth-child\(5\)/);
+  assert.match(html, /#accountRows td:nth-child\(2\),#accountRows td:nth-child\(6\)/);
+  assert.match(html, /#accountRows td:nth-child\(5\),#accountRows td:nth-child\(8\)/);
   assert.doesNotMatch(html, /\.table-wrap tbody td:nth-child\(2\),\.table-wrap tbody td:nth-child\(5\)/);
 
   await run("load()");
   assert.equal(element("vpnAddressValue").textContent, settings.vpnAddress);
+  assert.doesNotMatch(html, /id="deviceLimit"|data-action="limit"/);
+  assert.match(element("accountRows").innerHTML, /<td><b>2<\/b><\/td>/);
+  assert.doesNotMatch(element("accountRows").innerHTML, /<b>2 \/ 1<\/b>/);
+  assert.match(element("accountRows").innerHTML, /<b>1 \/ 1<\/b>/);
+  assert.equal(element("onlineStat").textContent, 2);
   assert.match(run('vlessLink("' + id + '","Test")'), /@104\.18\.36\.89:443\?.*sni=worker\.kh-host\.site.*host=worker\.kh-host\.site.*path=%2Fws/);
   const rowWrites = element("accountRows").writes, pageWrites = element("accountPagination").writes;
   await run("load()");

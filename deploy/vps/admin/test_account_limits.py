@@ -28,7 +28,7 @@ account_uuid = "11111111-1111-4111-8111-111111111111"
 with sqlite3.connect(db_path) as con:
     con.execute("""INSERT INTO accounts(uuid,name,enabled,created_at,device_limit,hwid_limit,
         validity_days,bandwidth_limit_bytes,used_bytes,client_ip_limit)
-        VALUES(?,?,1,'2026-01-01T00:00:00+00:00',3,0,1,1000000000,0,1)""",
+        VALUES(?,?,1,'2026-01-01T00:00:00+00:00',1,0,1,1000000000,0,1)""",
         (account_uuid, "Test account"))
 
 ok, reason, _, _ = gateway.admit(
@@ -43,6 +43,11 @@ assert quota["bandwidth_limit_bytes"] == 1000000000
 
 ok, reason, _, _ = gateway.admit(account_uuid, "", {}, "session-two", "192.0.2.10")
 assert ok, "multiple connections from the same IP must share one IP slot"
+for n in range(98):
+    ok, reason, _, _ = gateway.admit(account_uuid, "", {}, f"extra-{n}", "192.0.2.10")
+    assert ok, f"legacy session limit must not block a same-IP connection: {reason}"
+for n in range(98):
+    gateway.disconnected(f"extra-{n}")
 ok, reason, _, _ = gateway.admit(account_uuid, "", {}, "session-three", "198.51.100.20")
 assert not ok and "IP limit" in reason, "a second active IP must be rejected"
 

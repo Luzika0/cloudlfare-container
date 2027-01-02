@@ -183,12 +183,12 @@ func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
 	if err != nil { return admission{}, err }
 	defer tx.Rollback()
 
-	var enabled, deviceLimit, hwidLimit, validityDays, ipLimit int
+	var enabled, hwidLimit, validityDays, ipLimit int
 	var firstUsed, expires sql.NullString
 	var quota, used sql.NullInt64
 	err = tx.QueryRow(
-		"SELECT enabled,device_limit,hwid_limit,validity_days,first_used_at,expires_at,client_ip_limit,bandwidth_limit_bytes,used_bytes FROM accounts WHERE uuid=?",
-		id).Scan(&enabled,&deviceLimit,&hwidLimit,&validityDays,&firstUsed,&expires,&ipLimit,&quota,&used)
+		"SELECT enabled,hwid_limit,validity_days,first_used_at,expires_at,client_ip_limit,bandwidth_limit_bytes,used_bytes FROM accounts WHERE uuid=?",
+		id).Scan(&enabled,&hwidLimit,&validityDays,&firstUsed,&expires,&ipLimit,&quota,&used)
 	if errors.Is(err, sql.ErrNoRows) { return admission{reason:"Account disabled or not found"},nil }
 	if err != nil { return admission{},err }
 	if enabled == 0 { return admission{reason:"Account disabled or not found"},nil }
@@ -200,9 +200,8 @@ func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
 		if parseErr != nil { return admission{reason:"Account expiry is invalid"},nil }
 		if !expiry.After(now) { return admission{reason:"Account expired"},nil }
 	}
-	var active int
-	if err = tx.QueryRow("SELECT COUNT(*) FROM active_sessions WHERE uuid=?",id).Scan(&active); err != nil { return admission{},err }
-	if active >= deviceLimit { return admission{reason:"Simultaneous connection limit reached"},nil }
+	// Account admission is based on distinct active client IPs, not on session count.
+	// The Rust engine retains its server-wide resource limits.
 	if ipLimit > 0 && ip == "" { return admission{reason:"Unable to determine client IP; connection rejected"},nil }
 	if ipLimit > 0 {
 		allowed, qerr := hasIPSlot(tx,id,ip,ipLimit)
