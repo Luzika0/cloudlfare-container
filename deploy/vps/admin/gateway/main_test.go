@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"io"
+	"testing/iotest"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -122,4 +125,53 @@ func TestAdmissionLimitsPublicIPsNotConnections(t *testing.T) {
 	accept("192.0.2.2","new-ip")
 	if _,err=db.Exec("UPDATE accounts SET client_ip_limit=0 WHERE uuid=?",id); err != nil { t.Fatal(err) }
 	accept("192.0.2.3","unlimited-ip")
+}
+
+func TestForwardPayload(t *testing.T) {
+	s := &vpnSession{account: &accountState{}}
+	var total int64
+	for _, size := range []int{0, 16384, 70000, 1, 4097} {
+		data := bytes.Repeat([]byte{byte(size)}, size)
+		calls := 0
+		err := forwardPayload(s, iotest.OneByteReader(bytes.NewReader(data)), 2, func(mt int, got []byte) error {
+			calls++
+			if mt != 2 || !bytes.Equal(got, data) { t.Fatal("message changed") }
+			return nil
+		})
+		total += int64(size)
+		if err != nil || calls != 1 || s.account.pending != total { t.Fatalf("size %d: %v, writes %d, bytes %d", size, err, calls, s.account.pending) }
+	}
+	err := forwardPayload(s, io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF)), 2, func(int, []byte) error {
+		t.Fatal("partial data forwarded")
+		return nil
+	})
+	if err != io.ErrUnexpectedEOF || s.account.pending != total { t.Fatal("partial read accounting") }
+}
+
+func BenchmarkRelayPayload(b *testing.B) {
+	for _, size := range []int{1024, 16384, 32768} {
+		for _, pooled := range []bool{false, true} {
+			b.Run(fmt.Sprintf("bytes=%d/pooled=%t", size, pooled), func(b *testing.B) {
+				data := make([]byte, size)
+				s := &vpnSession{account: &accountState{}}
+				write := func(_ int, p []byte) error {
+					if len(p) != size { b.Fatal("wrong length") }
+					return nil
+				}
+				b.ReportAllocs()
+				b.SetBytes(int64(size))
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					s.account.pending = 0
+					r := struct{ io.Reader }{bytes.NewReader(data)}
+					if pooled {
+						if err := forwardPayload(s, r, 2, write); err != nil { b.Fatal(err) }
+					} else {
+						p, err := io.ReadAll(r)
+						if err != nil || !accountBytes(s, len(p)) || write(2, p) != nil { b.Fatal("read failed") }
+					}
+				}
+			})
+		}
+	}
 }

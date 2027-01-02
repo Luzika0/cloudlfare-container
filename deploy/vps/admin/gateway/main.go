@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"io"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -38,17 +40,17 @@ var (
 	sessionMu sync.RWMutex
 	sessions = map[string]*vpnSession{}
 	nextID atomic.Uint64
-	// Reuse write buffers across idle client and engine connections. Both use 4 KiB buffers.
+	// Reuse write buffers across idle client and engine connections. Keep the per-connection read buffers small.
 	websocketWritePool sync.Pool
 	upgrader = websocket.Upgrader{
-		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		ReadBufferSize: 4096, WriteBufferSize: 16 * 1024,
 		WriteBufferPool: &websocketWritePool,
 		EnableCompression: false,
 		CheckOrigin: func(r *http.Request) bool { return true },
 	}
 	dialer = websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
-		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		ReadBufferSize: 4096, WriteBufferSize: 16 * 1024,
 		WriteBufferPool: &websocketWritePool,
 		EnableCompression: false,
 		Proxy: http.ProxyFromEnvironment,
@@ -360,6 +362,31 @@ func vlessUUID(payload []byte) (string,bool) {
 		uint64(b[10])<<40|uint64(b[11])<<32|uint64(b[12])<<24|uint64(b[13])<<16|uint64(b[14])<<8|uint64(b[15])),true
 }
 
+// Acquire only after NextReader sees a message. Leave room for ReadFrom's
+// final EOF probe and discard oversized buffers after a burst.
+var relayBuffers = sync.Pool{New: func() any {
+	return bytes.NewBuffer(make([]byte, 0, 16*1024+bytes.MinRead))
+}}
+
+func forwardPayload(s *vpnSession, reader io.Reader, mt int, write func(int, []byte) error) error {
+	buf := relayBuffers.Get().(*bytes.Buffer)
+	defer func() {
+		if buf.Cap() <= 64*1024 {
+			buf.Reset()
+			relayBuffers.Put(buf)
+		}
+	}()
+	// configureConn enforces maxMessageSize across all fragments.
+	if _, err := buf.ReadFrom(reader); err != nil {
+		return err
+	}
+	if !accountBytes(s, buf.Len()) {
+		s.close(4004, "Bandwidth quota reached or account expired")
+		return errors.New("account quota or expiry reached")
+	}
+	return write(mt, buf.Bytes())
+}
+
 func relay(w http.ResponseWriter, r *http.Request) {
 	client,err := upgrader.Upgrade(w,r,nil)
 	if err != nil { return }
@@ -424,16 +451,16 @@ func relay(w http.ResponseWriter, r *http.Request) {
 
 	errs := make(chan error,2)
 	forward := func(dst,src *websocket.Conn) {
+		write := dst.WriteMessage
 		for {
-			mt,payload,readErr := src.ReadMessage()
-			if readErr != nil { errs <- readErr; return }
-			if mt != websocket.BinaryMessage && mt != websocket.TextMessage { continue }
-			if !accountBytes(s,len(payload)) {
-				s.close(4004,"Bandwidth quota reached or account expired")
-				errs <- errors.New("account quota or expiry reached")
+			mt, reader, err := src.NextReader()
+			if err == nil {
+				err = forwardPayload(s, reader, mt, write)
+			}
+			if err != nil {
+				errs <- err
 				return
 			}
-			if writeErr := dst.WriteMessage(mt,payload); writeErr != nil { errs <- writeErr; return }
 		}
 	}
 	go forward(upstream,client)
