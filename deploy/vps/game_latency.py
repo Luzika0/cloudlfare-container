@@ -5,6 +5,7 @@ import socket
 import ssl
 import time
 import uuid
+import sys
 
 from websockets.asyncio.client import connect
 from viewers import origin, run
@@ -80,13 +81,15 @@ async def trial(video_count):
 
             await asyncio.gather(send(), read())
 
-    video = asyncio.create_task(run(video_count,1)) if video_count else None
+    # Run the video clients and TCP origin on a separate event loop/process.
+    video = await asyncio.create_subprocess_exec(
+        sys.executable, __file__, str(video_count)) if video_count else None
     if video:
         await asyncio.sleep(3.5)
     async with asyncio.timeout(20):
         await asyncio.gather(*(play(i) for i in range(players)))
     if video:
-        assert await video
+        assert await video.wait() == 0
     def pct(values, p):
         return round(sorted(values)[math.ceil(len(values)*p)-1],3)
     assert len(rtts) == players * packets
@@ -96,14 +99,18 @@ async def trial(video_count):
 
 
 async def main():
-    async with await asyncio.start_server(origin, '0.0.0.0', 9090, backlog=512):
-        udp,_ = await asyncio.get_running_loop().create_datagram_endpoint(
-            Echo, local_addr=("0.0.0.0",9091))
-        try:
-            for count in (0,100,200):
+    if len(sys.argv) == 2:
+        async with await asyncio.start_server(origin, '0.0.0.0', 9090, backlog=512):
+            assert await run(int(sys.argv[1]),1)
+        return
+    udp,_ = await asyncio.get_running_loop().create_datagram_endpoint(
+        Echo, local_addr=("0.0.0.0",9091))
+    try:
+        for count in (0,100,200):
+            for _ in range(3):
                 await trial(count)
-        finally:
-            udp.close()
+    finally:
+        udp.close()
 
 
 asyncio.run(main())
