@@ -9,7 +9,7 @@ sed 's/block_private_addresses = true/block_private_addresses = false/' ../../co
 sed '1a\    tls internal' Caddyfile > "$work/Caddyfile"
 ids=$(python3 -c 'import uuid; print(",".join(str(uuid.UUID(int=i)) for i in range(1,201)))')
 docker run -d --network "$net" --network-alias vpn --name "$net-vpn" --cpus .85 --memory 256m -e VLESS_UUIDS="$ids" -e PNCAM_SERVER_MAX_CONNECTIONS_PER_IP=3200 -e PNCAM_SERVER_MAX_TLS_HANDSHAKES=512 -v "$work/template:/etc/trojan-rs/server.toml.template:ro" video-rust
-docker run -d --network "$net" --network-alias admin --name "$net-admin" --cpus 1.5 --memory 112m -e DATA_DIR=/data -e VLESS_UUID_FILE=/data-vpn/vless-uuids -e PNCAM_AUTOSCALE_ENABLED=0 -e DOMAIN=edge -e SETUP_TOKEN=test-only video-admin
+docker run -d --network "$net" --network-alias admin --name "$net-admin" --cpus "${VIDEO_ADMIN_CPU:-1.5}" --memory "${VIDEO_ADMIN_RAM:-112m}" -e DATA_DIR=/data -e VLESS_UUID_FILE=/data-vpn/vless-uuids -e PNCAM_AUTOSCALE_ENABLED=0 -e DOMAIN=edge -e SETUP_TOKEN=test-only video-admin
 docker run -d --network "$net" --network-alias edge --name "$net-edge" --cpus .4 --memory 160m -e DOMAIN=edge -v "$work/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine
 sleep 5
 docker exec "$net-admin" python /app/healthcheck.py
@@ -35,3 +35,23 @@ pid=$!
 docker run --rm -i --network "$net" --network-alias viewer --cpus 1.5 --memory 384m -v "$work/ca.crt:/tmp/ca.crt:ro" video-admin python - < viewers.py
 kill "$pid" || true
 tail -36 "$work/stats"
+
+docker exec -i "$net-admin" python - <<'PY'
+import sqlite3, time, uuid
+# Each session sends 27 VLESS/request bytes and receives a two-byte response header.
+expected = {}
+for count, rate in [(1,1),(100,1),(150,1),(200,1),(200,2)]:
+    for i in range(count):
+        key = str(uuid.UUID(int=i+1))
+        expected[key] = expected.get(key,0) + 29 + 12 * rate * 125000
+with sqlite3.connect('/data/pncam.sqlite3') as db:
+    for _ in range(50):
+        totals = dict(db.execute("SELECT uuid,used_bytes FROM accounts"))
+        active = db.execute("SELECT COUNT(*) FROM active_sessions").fetchone()[0]
+        if totals == expected and not active:
+            break
+        time.sleep(.1)
+    assert totals == expected, (sum(totals.values()),sum(expected.values()))
+    assert active == 0, active
+    print("Verified exact traffic per account:",len(totals),sum(totals.values()),"bytes; zero stale sessions")
+PY

@@ -295,6 +295,95 @@ func flushTraffic(id string, st *accountState) error {
 	return nil
 }
 
+// Flush in short transactions. Never hold a counter lock during SQLite I/O.
+type delta struct {
+	id string
+	st *accountState
+	n int64
+}
+
+func writeBatch(rows []delta) error {
+	tx, err := database.Begin()
+	if err != nil { return err }
+	defer tx.Rollback()
+	stmt, err := tx.Prepare("UPDATE accounts SET used_bytes=used_bytes+? WHERE uuid=?")
+	if err != nil { return err }
+	defer stmt.Close()
+	for _, d := range rows {
+		if _, err := stmt.Exec(d.n, d.id); err != nil { return err }
+	}
+	return tx.Commit()
+}
+
+func flushBatch(minimum int64, final bool) error {
+	stateMu.Lock()
+	items := make([]delta, 0, len(states))
+	for id, st := range states {
+		items = append(items, delta{id:id, st:st})
+	}
+	stateMu.Unlock()
+	var first error
+	for len(items)>0 {
+		group := items[:min(32,len(items))]
+		items = items[len(group):]
+		rows := group[:0]
+		for _, d := range group {
+			st := d.st
+			if final {
+				st.flushMu.Lock()
+			} else if !st.flushMu.TryLock() {
+				continue
+			}
+			st.mu.Lock()
+			if st.pending < minimum {
+				st.mu.Unlock()
+				st.flushMu.Unlock()
+				continue
+			}
+			d.n = st.pending
+			st.pending = 0
+			st.flushing += d.n
+			st.mu.Unlock()
+			rows = append(rows,d)
+		}
+		if len(rows)==0 { continue }
+		err := writeBatch(rows)
+		for _, d := range rows {
+			st := d.st
+			st.mu.Lock()
+			st.flushing -= d.n
+			if err != nil { st.pending += d.n } else { st.used += d.n }
+			st.mu.Unlock()
+			st.flushMu.Unlock()
+		}
+		if err != nil && first == nil { first = err }
+	}
+	return first
+}
+
+// One worker regardless of viewer count. Coalesce bursts and periodically
+// persist small transfers and retry failed disconnect writes.
+var trafficWake = make(chan struct{},1)
+
+func trafficWriter(stop, done chan struct{}) {
+	defer close(done)
+	tick := time.NewTicker(monitorEvery)
+	defer tick.Stop()
+	for {
+		minimum := int64(1)
+		select {
+		case <-stop:
+			if err := flushBatch(1,true); err != nil { log.Printf("shutdown traffic flush: %v",err) }
+			return
+		case <-tick.C:
+		case <-trafficWake:
+			time.Sleep(50*time.Millisecond)
+			minimum = flushThreshold
+		}
+		if err := flushBatch(minimum,false); err != nil { log.Printf("traffic batch retained for retry: %v",err) }
+	}
+}
+
 func accountBytes(s *vpnSession, amount int) bool {
 	if amount <= 0 { return true }
 	if s.hasExpiry && !time.Now().Before(s.expiresAt) { return false }
@@ -303,7 +392,9 @@ func accountBytes(s *vpnSession, amount int) bool {
 	st.mu.Lock()
 	st.pending += n
 	reachedQuota := st.limit > 0 && st.used+st.pending+st.flushing >= st.limit
-	shouldFlush := st.pending >= flushThreshold
+	wake := st.pending >= flushThreshold && st.pending-n < flushThreshold
+	// Apply backpressure if the writer cannot keep up.
+	shouldFlush := st.pending >= 4*flushThreshold
 	st.mu.Unlock()
 
 	if reachedQuota {
@@ -312,6 +403,7 @@ func accountBytes(s *vpnSession, amount int) bool {
 		}
 		return false
 	}
+	if wake { select { case trafficWake <- struct{}{}: default: } }
 	if shouldFlush {
 		if err := flushTraffic(s.uuid,st); err != nil {
 			log.Printf("traffic accounting write failed for %s: %v",s.uuid,err)
@@ -467,6 +559,7 @@ func relay(w http.ResponseWriter, r *http.Request) {
 	go forward(client,upstream)
 	<-errs
 	s.close(1000,"Connection closed")
+	<-errs // Let both directions finish accounting before the final flush.
 }
 
 func monitor() {
@@ -514,18 +607,7 @@ func monitor() {
 			_,_ = database.Exec("DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-120 seconds')")
 			nextCleanup=time.Now().Add(cleanupEvery)
 		}
-		// Multiple sessions can share one account. Flush each account once,
-		// rather than repeatedly locking the same counter for every session.
-		accountStates := make(map[string]*accountState)
-		for _,s := range snapshot { accountStates[s.uuid] = s.account }
-		for id,st := range accountStates {
-			st.mu.Lock()
-			due := st.pending >= flushThreshold
-			st.mu.Unlock()
-			if due {
-				if err := flushTraffic(id,st); err != nil { log.Printf("periodic traffic flush failed: %v",err) }
-			}
-		}
+
 	}
 }
 
@@ -535,6 +617,9 @@ func main() {
 	if _,err := database.Exec("DELETE FROM active_sessions; DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')"); err != nil {
 		log.Fatalf("initialize gateway: %v",err)
 	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go trafficWriter(stop,done)
+	defer func(){ close(stop); <-done }()
 	go monitor()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws",relay)

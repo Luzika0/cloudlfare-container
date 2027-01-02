@@ -175,3 +175,43 @@ func BenchmarkRelayPayload(b *testing.B) {
 		}
 	}
 }
+
+func TestBatchRollbackRetryAndConcurrentTraffic(t *testing.T) {
+	oldDB, oldStates := database, states
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil { t.Fatal(err) }
+	db.SetMaxOpenConns(1)
+	database, states = db, make(map[string]*accountState)
+	defer func(){ database, states = oldDB, oldStates; db.Close() }()
+	_,err = db.Exec(`CREATE TABLE accounts(uuid TEXT PRIMARY KEY, used_bytes INTEGER);
+		INSERT INTO accounts VALUES('a',0),('b',0);
+		CREATE TRIGGER reject_write BEFORE UPDATE ON accounts WHEN NEW.uuid='b'
+		BEGIN SELECT RAISE(ABORT,'simulated storage failure'); END;`)
+	if err != nil { t.Fatal(err) }
+	for _, id := range []string{"a","b"} {
+		st := getState(id,0,0)
+		if !accountBytes(&vpnSession{uuid:id,account:st},int(flushThreshold)) { t.Fatal("unexpected rejection") }
+		if st.pending != flushThreshold { t.Fatal("threshold wrote synchronously") }
+	}
+	if flushBatch(flushThreshold,false) == nil { t.Fatal("expected rollback") }
+	for _, st := range states {
+		if st.pending != flushThreshold || st.used != 0 || st.flushing != 0 { t.Fatal("lost bytes") }
+	}
+	if _,err = db.Exec("DROP TRIGGER reject_write"); err != nil { t.Fatal(err) }
+	s := &vpnSession{uuid:"a",account:states["a"]}
+	done := make(chan bool,8)
+	for i:=0; i<8; i++ {
+		go func(){
+			for n:=0; n<512; n++ { accountBytes(s,4096) }
+			done <- true
+		}()
+	}
+	for i:=0; i<8; i++ {
+		if err := flushBatch(1,false); err != nil { t.Error(err) }
+		<-done
+	}
+	if err = flushBatch(1,true); err != nil { t.Fatal(err) }
+	if err = flushTraffic("a",s.account); err != nil { t.Fatal(err) }
+	var total int64
+	if err = db.QueryRow("SELECT SUM(used_bytes) FROM accounts").Scan(&total); err != nil || total != 2*flushThreshold+8*512*4096 { t.Fatal(total,err) }
+}

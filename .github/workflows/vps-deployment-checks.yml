@@ -60,3 +60,5 @@ jobs:
           cache-from: type=gha
       - run: docker build -t video-admin deploy/vps/admin
       - run: bash deploy/vps/test_video.sh
+      - name: Exercise smaller CPU and memory budget
+        run: VIDEO_ADMIN_CPU=0.75 VIDEO_ADMIN_RAM=96m bash deploy/vps/test_video.sh
