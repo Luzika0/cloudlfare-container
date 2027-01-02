@@ -49,3 +49,31 @@ func TestQuotaBoundaryIsEnforcedAndPersisted(t *testing.T) {
 	if err = testDB.QueryRow("SELECT used_bytes FROM accounts WHERE uuid='quota-test'").Scan(&used); err != nil { t.Fatal(err) }
 	if used != 100 { t.Fatalf("persisted usage = %d, want 100",used) }
 }
+
+func TestIPSlotAdmissionKeepsExistingPolicy(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`CREATE TABLE active_sessions(uuid TEXT, client_ip TEXT);
+		CREATE INDEX idx_active_sessions_uuid_ip ON active_sessions(uuid, client_ip);
+		INSERT INTO active_sessions VALUES
+		('test','192.0.2.1'),('test','192.0.2.1'),('test','2001:db8::1'),('test',''),
+		('other','192.0.2.9');`)
+	if err != nil { t.Fatal(err) }
+	tx, err := db.Begin()
+	if err != nil { t.Fatal(err) }
+	defer tx.Rollback()
+	cases := []struct{id, ip string; limit int; want bool}{
+		{"test","192.0.2.1",1,true}, // same IP may reconnect even above the limit
+		{"test","2001:db8::1",2,true},
+		{"test","192.0.2.2",2,false},
+		{"test","192.0.2.2",3,true}, // duplicate & blank entries do not count
+		{"test","192.0.2.9",2,false}, // other accounts do not share slots
+		{"new","192.0.2.9",1,true},
+	}
+	for _, tc := range cases {
+		got, err := hasIPSlot(tx,tc.id,tc.ip,tc.limit)
+		if err != nil || got != tc.want { t.Errorf("hasIPSlot(%q,%q,%d)=%v, %v; want %v",tc.id,tc.ip,tc.limit,got,err,tc.want) }
+	}
+}

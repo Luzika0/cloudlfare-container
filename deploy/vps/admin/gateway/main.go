@@ -38,14 +38,18 @@ var (
 	sessionMu sync.RWMutex
 	sessions = map[string]*vpnSession{}
 	nextID atomic.Uint64
+	// Reuse write buffers across idle client and engine connections. Both use 4 KiB buffers.
+	websocketWritePool sync.Pool
 	upgrader = websocket.Upgrader{
 		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		WriteBufferPool: &websocketWritePool,
 		EnableCompression: false,
 		CheckOrigin: func(r *http.Request) bool { return true },
 	}
 	dialer = websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
 		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		WriteBufferPool: &websocketWritePool,
 		EnableCompression: false,
 		Proxy: http.ProxyFromEnvironment,
 	}
@@ -162,6 +166,18 @@ type admission struct {
 	expiresAt string
 }
 
+// Existing IPs already own a slot. Use the (uuid, client_ip) index to
+// short-circuit the common reconnect case, and count in SQLite for a new IP.
+// The enclosing immediate transaction still serializes admissions.
+func hasIPSlot(tx *sql.Tx, id, ip string, limit int) (bool,error) {
+	var existing bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM active_sessions WHERE uuid=? AND client_ip=?)",id,ip).Scan(&existing); err != nil { return false,err }
+	if existing { return true,nil }
+	var count int
+	if err := tx.QueryRow("SELECT COUNT(DISTINCT client_ip) FROM active_sessions WHERE uuid=? AND client_ip<>''",id).Scan(&count); err != nil { return false,err }
+	return count < limit,nil
+}
+
 func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
 	tx, err := database.Begin()
 	if err != nil { return admission{}, err }
@@ -189,20 +205,9 @@ func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
 	if active >= deviceLimit { return admission{reason:"Simultaneous connection limit reached"},nil }
 	if ipLimit > 0 && ip == "" { return admission{reason:"Unable to determine client IP; connection rejected"},nil }
 	if ipLimit > 0 {
-		rows, qerr := tx.Query("SELECT DISTINCT client_ip FROM active_sessions WHERE uuid=? AND client_ip<>''",id)
+		allowed, qerr := hasIPSlot(tx,id,ip,ipLimit)
 		if qerr != nil { return admission{},qerr }
-		ips := make(map[string]struct{})
-		for rows.Next() {
-			var value string
-			if qerr = rows.Scan(&value); qerr != nil { rows.Close(); return admission{},qerr }
-			ips[value] = struct{}{}
-		}
-		qerr = rows.Err()
-		rows.Close()
-		if qerr != nil { return admission{},qerr }
-		if _, ok := ips[ip]; !ok && len(ips) >= ipLimit {
-			return admission{reason:"Client IP limit reached; retry after another IP disconnects"},nil
-		}
+		if !allowed { return admission{reason:"Client IP limit reached; retry after another IP disconnects"},nil }
 	}
 
 	usedBytes, quotaBytes := int64(0), int64(0)
