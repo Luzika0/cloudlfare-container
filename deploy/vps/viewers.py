@@ -80,7 +80,7 @@ async def run(count, rate):
     return len(results)==count
 
 async def main():
-    async with await asyncio.start_server(origin, '0.0.0.0', 9090):
+    async with await asyncio.start_server(origin, '0.0.0.0', 9090, backlog=512):
         assert await run(1,1), "handshake failed"
         ok = True
         for n in (100,150,200):
