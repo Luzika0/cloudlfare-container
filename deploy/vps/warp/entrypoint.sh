@@ -9,7 +9,7 @@ fi
 CONFIG=/etc/wireguard/wg0.conf
 [ -r "$CONFIG" ] || { echo "[warp] Missing WireGuard profile: $CONFIG" >&2; exit 1; }
 
-# Fail closed: the VPN must never start with an IPv4-only WARP profile.
+# Keep the original dual-stack profile intact for rollback.
 grep -Eq '^[[:space:]]*Address[[:space:]]*=.*[0-9.]+/[0-9]+.*:' "$CONFIG" || {
   echo "[warp] Profile is missing its IPv6 interface address; refusing to start." >&2
   exit 1
@@ -18,6 +18,16 @@ grep -Eq '^[[:space:]]*AllowedIPs[[:space:]]*=.*0\.0\.0\.0/0.*::/0' "$CONFIG" ||
   echo "[warp] Profile is missing the IPv6 default route; refusing to start." >&2
   exit 1
 }
+
+if [ "${PNCAM_IPV4_ONLY:-0}" = 1 ]; then
+  # /run is a container-local tmpfs. wg-quick derives wg0 from the filename.
+  (umask 077; awk -f /usr/local/lib/pncam-ipv4.awk "$CONFIG" > /run/wg0.conf) || {
+    rm -f /run/wg0.conf
+    echo "[warp] Cannot derive IPv4 profile. Check the normalized addresses and endpoint." >&2
+    exit 1
+  }
+  CONFIG=/run/wg0.conf
+fi
 
 # Compose applies this namespace-scoped sysctl before the container starts.
 # In this Docker environment /proc/sys may be read-only, so patch wg-quick
@@ -38,8 +48,14 @@ fi
 chmod 0700 "$PATCHED_WG_QUICK"
 
 if ! ip link show wg0 >/dev/null 2>&1; then
-  echo "[warp] Bringing up the dual-stack WireGuard tunnel..."
+  echo "[warp] Bringing up the WireGuard tunnel..."
   bash "$PATCHED_WG_QUICK" up "$CONFIG"
+elif [ "${PNCAM_IPV4_ONLY:-0}" = 1 ]; then
+  wg show wg0 allowed-ips | grep -Fq "0.0.0.0/0" || exit 1
+  if wg show wg0 allowed-ips | grep -q ":"; then
+    echo "[warp] Recreate warp and vpn to clear stale IPv6 routes." >&2
+    exit 1
+  fi
 else
   echo "[warp] Reusing the existing wg0 interface in the shared network namespace."
   # A restarted sidecar can retain its network namespace and old interface.
