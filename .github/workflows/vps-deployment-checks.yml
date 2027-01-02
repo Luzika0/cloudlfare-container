@@ -45,3 +45,18 @@ jobs:
 
       - name: Check direct and Cloudflare visitor IP forwarding
         run: python3 deploy/vps/test_caddy_client_ip.py
+
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: video-rust
+          cache-from: type=gha
+      - run: docker build -t video-admin deploy/vps/admin
+      - run: bash deploy/vps/test_video.sh

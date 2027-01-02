@@ -412,7 +412,7 @@ func relay(w http.ResponseWriter, r *http.Request) {
 		_ = client.Close()
 		return
 	}
-	upstream,_,err := dialer.Dial(upstreamURL,http.Header{"Host":[]string{"container"}})
+	upstream,_,err := dialer.Dial(upstreamURL,http.Header{"Host":[]string{env("VPN_WS_HOST", "vpn:8080")}})
 	if err != nil {
 		log.Printf("upstream WebSocket connect failed: %v",err)
 		_,_ = database.Exec("DELETE FROM active_sessions WHERE session_id=?",sessionID)
