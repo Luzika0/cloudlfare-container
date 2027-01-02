@@ -180,7 +180,13 @@ func hasIPSlot(tx *sql.Tx, id, ip string, limit int) (bool,error) {
 	return count < limit,nil
 }
 
+// SQLite BEGIN IMMEDIATE has one writer. Queue admissions before taking a
+// database connection so a burst cannot exhaust the pool with busy retries.
+var admissionMu sync.Mutex
+
 func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
+	admissionMu.Lock()
+	defer admissionMu.Unlock()
 	tx, err := database.Begin()
 	if err != nil { return admission{}, err }
 	defer tx.Rollback()
