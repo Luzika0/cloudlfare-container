@@ -14,7 +14,7 @@ seconds = 12
 
 async def origin(reader, writer):
     try:
-        rate = int(await reader.readexactly(1))
+        rate = (await reader.readexactly(1))[0]
         assert rate in (1, 2)
         start = clock()
         for i in range(seconds * rate * 10):
