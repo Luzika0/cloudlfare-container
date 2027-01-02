@@ -9,7 +9,7 @@ cd "${2:-/opt/pncam-vps/deploy/vps}"
 unset PNCAM_IPV4_ONLY
 docker compose config -q
 docker compose up --help | grep -- '--wait-timeout' >/dev/null
-for service in warp vpn; do
+for service in warp vpn admin dns-cache caddy docker-proxy; do
   id=$(docker compose ps -q "$service")
   [[ -n $id && $(docker inspect -f '{{.State.Running}}' "$id") == true ]]
   tag=$(docker inspect -f '{{.Config.Image}}' "$id")
@@ -19,7 +19,7 @@ for service in warp vpn; do
   if [[ $service == warp ]]; then
     [[ $tag == pncam-vps-warp:local ]] || { echo "Custom WARP tag, stopping."; exit 1; }
     old=$image
-  else
+  elif [[ $service == vpn ]]; then
     vpn=$image
   fi
 done
@@ -43,6 +43,22 @@ if "PNCAM_IPV4_ONLY" not in s:
     if n != 2 or s.count("      WARP_ENABLED:") != 1:
         sys.exit("Unexpected Compose layout. No services changed.")
     s = s.replace("      WARP_ENABLED:", '      PNCAM_IPV4_ONLY: "${PNCAM_IPV4_ONLY:-0}"\n      WARP_ENABLED:')
+for service in ("admin", "caddy", "dns-cache", "docker-proxy"):
+    key = "\n  " + service + ":\n"
+    if s.count(key) != 1:
+        sys.exit("Unexpected service layout")
+    before, rest = s.split(key)
+    body = re.split(r"\n  [^ ]", rest, maxsplit=1)[0]
+    tail = rest[len(body):]
+    if "    sysctls:" not in body:
+        body = ('    sysctls:\n'
+            '      net.ipv6.conf.all.disable_ipv6: "1"\n'
+            '      net.ipv6.conf.default.disable_ipv6: "1"\n') + body
+    if service == "admin":
+        body = re.sub(r'(?m)^    pids_limit: (32|64)$', '    pids_limit: 128', body)
+    s = before + key + body + tail
+for port in ("80:80","443:443","443:443/udp"):
+    s = s.replace(f'      - "{port}"', f'      - "0.0.0.0:{port}"')
 (b/"new.yml").write_text(s)
 env = re.sub(r'(?m)^PNCAM_IPV4_ONLY=.*\n?', '', Path(".env").read_text())
 (b/"new.env").write_text(env.rstrip('\n')+'\nPNCAM_IPV4_ONLY=1\n')
@@ -57,13 +73,16 @@ cp -a "$b"/warp/. warp/
 if [[ ! -f $b/warp/ipv4.awk ]]; then rm -f warp/ipv4.awk; fi
 docker tag "pncam-warp-backup:${b##*.}" pncam-vps-warp:local
 if [[ -f $b/recreating ]]; then
-  docker compose up -d --no-deps --force-recreate --pull never --no-build --wait --wait-timeout 180 warp vpn
+  docker compose up -d --force-recreate --pull never --no-build --wait --wait-timeout 180 docker-proxy admin dns-cache warp vpn caddy
 fi
 ROLLBACK
 } > "$backup/rollback.sh"
 rollback() {
   trap - EXIT
   echo "Update interrupted. Restoring prior configuration." >&2
+  if [[ -f $backup/recreating ]]; then
+    docker compose logs --no-color --tail=60 warp > "$backup/warp.log" 2>&1 || true
+  fi
   bash "$backup/rollback.sh"
   exit 1
 }
@@ -79,12 +98,18 @@ if (w["environment"]["PNCAM_IPV4_ONLY"]!="1" or
     any(str(w["sysctls"]["net.ipv6.conf."+scope+".disable_ipv6"])!="1" for scope in ("all","default")) or
     w["image"]!="pncam-vps-warp:local" or s["vpn"]["network_mode"]!="service:warp"):
     sys.exit("Unexpected Compose settings")
+for name in ("admin","dns-cache","docker-proxy","caddy"):
+    for scope in ("all","default"):
+        if str(s[name]["sysctls"]["net.ipv6.conf."+scope+".disable_ipv6"])!="1":
+            sys.exit("Missing IPv4-only namespace settings")
+if not s["caddy"].get("ports") or any(p.get("host_ip")!="0.0.0.0" for p in s["caddy"]["ports"]):
+    sys.exit("Unexpected Caddy binding")
 print(s["vpn"]["image"])
 ' > "$backup/vpn-tag"
 [[ $(docker image inspect -f '{{.Id}}' "$(cat "$backup/vpn-tag")") == "$vpn" ]]
 docker tag "pncam-warp-ipv4:${backup##*.}" pncam-vps-warp:local
 touch "$backup/recreating"
-docker compose up -d --no-deps --force-recreate --pull never --no-build --wait --wait-timeout 180 warp vpn
+docker compose up -d --force-recreate --pull never --no-build --wait --wait-timeout 180 docker-proxy admin dns-cache warp vpn caddy
 docker compose exec -T warp /usr/local/bin/warp-healthcheck
 docker compose exec -T vpn sh -ec 'test "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6)" = 1'
 docker compose exec -T admin python -c 'import socket; socket.create_connection(("vpn",8080),5).close()'

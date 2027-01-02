@@ -27,6 +27,17 @@ if [ "${PNCAM_IPV4_ONLY:-0}" = 1 ]; then
     exit 1
   }
   CONFIG=/run/wg0.conf
+  # Avoid a resolver choosing a peer AAAA before the tunnel is available.
+  endpoint=$(awk -F '[=:]' '/^[[:space:]]*Endpoint[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2}' "$CONFIG")
+  if ! printf '%s\n' "$endpoint" | grep -Eq '^[0-9]+(\.[0-9]+){3}$'; then
+    ipv4=$(dig -4 +time=3 +tries=2 +short "$endpoint" A |
+      awk -F. 'NF == 4 && $0 ~ /^[0-9.]+$/ {print; exit}')
+    if [ -z "$ipv4" ]; then
+      echo "[warp] Peer A record unavailable. Check IPv4 DNS before starting WARP." >&2
+      exit 1
+    fi
+    sed -i -E "s/^([[:space:]]*Endpoint[[:space:]]*=[[:space:]]*)[^:]+:/\\1${ipv4}:/" "$CONFIG"
+  fi
 fi
 
 # Compose applies this namespace-scoped sysctl before the container starts.

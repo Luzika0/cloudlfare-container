@@ -36,7 +36,7 @@ class IPv4Tests(unittest.TestCase):
     def check_health(self, mode, disabled="1", trace="on", warp="1"):
         with tempfile.TemporaryDirectory() as tmp:
             for program, script in {
-                "ip": 'echo "$@" >> "$LOG"',
+                "ip": 'echo "$@" >> "$LOG"; echo "dev wg0"',
                 "cat": 'echo "$DISABLED"',
                 "curl": 'echo "$@" >> "$LOG"; echo "warp=$TRACE"',
             }.items():
