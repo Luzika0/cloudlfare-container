@@ -20,10 +20,17 @@
 
 	@websocket path /ws
 	handle @websocket {
-		reverse_proxy admin:8082 {
-			# Match the main Worker: forward Cloudflare's original visitor IP, not the proxy TCP peer.
-			header_up X-PNCAM-Client-IP {http.request.header.CF-Connecting-IP}
-			header_up X-Real-IP {http.request.header.CF-Connecting-IP}
+		# Only the immediate Cloudflare peer may supply the visitor address.
+		# https://www.cloudflare.com/ips-v4/ and https://www.cloudflare.com/ips-v6/
+		@cloudflare remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		route {
+			request_header X-PNCAM-Client-IP {remote_host}
+			request_header @cloudflare X-PNCAM-Client-IP {http.request.header.CF-Connecting-IP}
+			reverse_proxy admin:8082 {
+				# Missing or invalid visitor IP must fail closed for IP-limited accounts.
+				header_up -CF-Connecting-IP
+				header_up -X-Real-IP
+			}
 		}
 	}
 

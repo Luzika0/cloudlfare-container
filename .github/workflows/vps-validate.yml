@@ -30,6 +30,9 @@ jobs:
       - name: Test Go WebSocket gateway
         working-directory: deploy/vps/admin/gateway
         run: go mod tidy && go test ./...
+      - name: Measure gateway message handling (synthetic, no network)
+        working-directory: deploy/vps/admin/gateway
+        run: go test -run '^$' -bench '^BenchmarkRelayPayload$' -benchmem -benchtime=250ms -count=3 .
       - name: Validate Python admin API
         run: python3 -m py_compile deploy/vps/admin/server.py deploy/vps/admin/gateway.py deploy/vps/admin/autoscaler.py deploy/vps/admin/healthcheck.py deploy/vps/admin/supervisor.py
       - name: Validate POSIX installer and VPN entrypoints

@@ -218,7 +218,9 @@ diff --git a/src/socks5.rs b/src/socks5.rs
 diff --git a/src/udp.rs b/src/udp.rs
 --- a/src/udp.rs
 +++ b/src/udp.rs
-@@ -20,9 +20,26 @@
+@@ -18,13 +18,30 @@
+ const TROJAN_UDP_MAX_PACKET_SIZE: usize = 8 * 1024;
+ 
  async fn connect_udp_target(target: &socks5::Address) -> Result<UdpSocket> {
 -    let remote = target.to_socket_addr().await?;
 -    let socket = match remote {
@@ -251,4 +253,58 @@ diff --git a/src/udp.rs b/src/udp.rs
 +    }
 +
 +    Err(last_error.unwrap_or_else(|| anyhow!("No permitted UDP destination addresses")))
+ }
+ 
+ // UDP Packet for Trojan UDP Associate
+@@ -308,15 +325,16 @@
+     let mut incoming = BytesMut::with_capacity(BUF_SIZE);
+     incoming.extend_from_slice(&initial_payload);
+     let mut client_read_buf = vec![0_u8; BUF_SIZE];
+-    let mut udp_read_buf = vec![0_u8; u16::MAX as usize];
++    // Reserve the length prefix so each reply uses one write, with no batching delay.
++    let mut udp_read_buf = vec![0_u8; u16::MAX as usize + 2];
+     let mut last_activity = Instant::now();
+ 
+     loop {
+         while let Some((packet, consumed)) = decode_vless_udp_packet(&incoming)? {
+-            let _ = incoming.split_to(consumed);
+             if !packet.is_empty() {
+-                socket.send(&packet).await?;
++                socket.send(packet).await?;
+             }
++            bytes::Buf::advance(&mut incoming, consumed);
+             last_activity = Instant::now();
+         }
+         if incoming.len() > u16::MAX as usize + 2 {
+@@ -337,10 +355,10 @@
+                     Err(error) => return Err(error.into()),
+                 }
+             }
+-            recv_result = socket.recv(&mut udp_read_buf) => {
++            recv_result = socket.recv(&mut udp_read_buf[2..]) => {
+                 let length = recv_result?;
+-                client_write.write_all(&(length as u16).to_be_bytes()).await?;
+-                client_write.write_all(&udp_read_buf[..length]).await?;
++                udp_read_buf[..2].copy_from_slice(&(length as u16).to_be_bytes());
++                client_write.write_all(&udp_read_buf[..length + 2]).await?;
+                 client_write.flush().await?;
+                 last_activity = Instant::now();
+             }
+@@ -394,7 +412,7 @@
+     Ok(())
+ }
+ 
+-fn decode_vless_udp_packet(buf: &[u8]) -> Result<Option<(Bytes, usize)>> {
++fn decode_vless_udp_packet(buf: &[u8]) -> Result<Option<(&[u8], usize)>> {
+     if buf.len() < 2 {
+         return Ok(None);
+     }
+@@ -403,7 +421,7 @@
+         return Ok(None);
+     }
+     Ok(Some((
+-        Bytes::copy_from_slice(&buf[2..length + 2]),
++        &buf[2..length + 2],
+         length + 2,
+     )))
  }

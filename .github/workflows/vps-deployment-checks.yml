@@ -42,3 +42,37 @@ jobs:
         run: |
           touch deploy/vps/.env
           docker compose -f deploy/vps/docker-compose.yml config --quiet
+
+      - name: Check direct and Cloudflare visitor IP forwarding
+        run: python3 deploy/vps/test_caddy_client_ip.py
+
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: a6fc3e0eb86dfec4360869c6473f81cc5e238977
+          path: baseline
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: baseline
+          load: true
+          tags: video-rust
+          cache-from: type=gha
+      - run: docker build -t video-admin deploy/vps/admin
+      - name: Baseline UDP and video
+        run: bash deploy/vps/test_video.sh
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: video-rust
+          cache-from: type=gha
+      - name: Optimized UDP and video
+        run: bash deploy/vps/test_video.sh
+      - name: Exercise smaller CPU and memory budget
+        run: VIDEO_ADMIN_CPU=0.75 VIDEO_ADMIN_RAM=96m bash deploy/vps/test_video.sh

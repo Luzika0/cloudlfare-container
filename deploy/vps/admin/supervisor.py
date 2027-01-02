@@ -4,6 +4,8 @@
 The API is started and health-checked before the gateway so SQLite schema
 initialization and the VLESS UUID file are ready before gateway admission.
 """
+import os
+from pathlib import Path
 import signal
 import subprocess
 import time
@@ -21,9 +23,37 @@ def request_stop(_signum, _frame):
     STOPPING = True
 
 
+def go_environment(command, root=Path("/sys/fs/cgroup")):
+    """Respect explicit settings, affinity and Docker v1/v2 budgets on each launch."""
+    env = os.environ.copy()
+    def read(path):
+        try:
+            return (root / path).read_text().strip()
+        except OSError:
+            return ""
+    try:
+        cores = len(os.sched_getaffinity(0))
+        quota = read("cpu.max")
+        q, period = quota.split() if quota else (read("cpu/cpu.cfs_quota_us"), read("cpu/cpu.cfs_period_us"))
+        if q and q != "max" and int(q) > 0 and int(period) > 0:
+            cores = min(cores, (int(q) + int(period) - 1) // int(period))
+        env.setdefault("GOMAXPROCS", str(max(1, cores)))
+    except (AttributeError, OSError, ValueError):
+        pass
+    try:
+        limit = int(read("memory.max") or read("memory/memory.limit_in_bytes"))
+        # Shared container also runs Python, SQLite and native allocations.
+        if 64 * 2**20 <= limit < 2**50:
+            percent = 50 if command == GATEWAY_COMMAND else 20
+            env.setdefault("GOMEMLIMIT", str(limit * percent // 100))
+    except ValueError:
+        pass
+    return env
+
+
 def launch(name, command):
     print("Starting %s: %s" % (name, " ".join(command)), flush=True)
-    return subprocess.Popen(command, stdin=subprocess.DEVNULL)
+    return subprocess.Popen(command, stdin=subprocess.DEVNULL, env=go_environment(command))
 
 
 def wait_for_api(process, timeout):

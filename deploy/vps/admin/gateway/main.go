@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"io"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -38,14 +40,18 @@ var (
 	sessionMu sync.RWMutex
 	sessions = map[string]*vpnSession{}
 	nextID atomic.Uint64
+	// Reuse write buffers across idle client and engine connections. Keep the per-connection read buffers small.
+	websocketWritePool sync.Pool
 	upgrader = websocket.Upgrader{
-		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		ReadBufferSize: 4096, WriteBufferSize: 16 * 1024,
+		WriteBufferPool: &websocketWritePool,
 		EnableCompression: false,
 		CheckOrigin: func(r *http.Request) bool { return true },
 	}
 	dialer = websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
-		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		ReadBufferSize: 4096, WriteBufferSize: 16 * 1024,
+		WriteBufferPool: &websocketWritePool,
 		EnableCompression: false,
 		Proxy: http.ProxyFromEnvironment,
 	}
@@ -162,17 +168,35 @@ type admission struct {
 	expiresAt string
 }
 
+// Existing IPs already own a slot. Use the (uuid, client_ip) index to
+// short-circuit the common reconnect case, and count in SQLite for a new IP.
+// The enclosing immediate transaction still serializes admissions.
+func hasIPSlot(tx *sql.Tx, id, ip string, limit int) (bool,error) {
+	var existing bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM active_sessions WHERE uuid=? AND client_ip=?)",id,ip).Scan(&existing); err != nil { return false,err }
+	if existing { return true,nil }
+	var count int
+	if err := tx.QueryRow("SELECT COUNT(DISTINCT client_ip) FROM active_sessions WHERE uuid=? AND client_ip<>''",id).Scan(&count); err != nil { return false,err }
+	return count < limit,nil
+}
+
+// SQLite BEGIN IMMEDIATE has one writer. Queue admissions before taking a
+// database connection so a burst cannot exhaust the pool with busy retries.
+var admissionMu sync.Mutex
+
 func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
+	admissionMu.Lock()
+	defer admissionMu.Unlock()
 	tx, err := database.Begin()
 	if err != nil { return admission{}, err }
 	defer tx.Rollback()
 
-	var enabled, deviceLimit, hwidLimit, validityDays, ipLimit int
+	var enabled, hwidLimit, validityDays, ipLimit int
 	var firstUsed, expires sql.NullString
 	var quota, used sql.NullInt64
 	err = tx.QueryRow(
-		"SELECT enabled,device_limit,hwid_limit,validity_days,first_used_at,expires_at,client_ip_limit,bandwidth_limit_bytes,used_bytes FROM accounts WHERE uuid=?",
-		id).Scan(&enabled,&deviceLimit,&hwidLimit,&validityDays,&firstUsed,&expires,&ipLimit,&quota,&used)
+		"SELECT enabled,hwid_limit,validity_days,first_used_at,expires_at,client_ip_limit,bandwidth_limit_bytes,used_bytes FROM accounts WHERE uuid=?",
+		id).Scan(&enabled,&hwidLimit,&validityDays,&firstUsed,&expires,&ipLimit,&quota,&used)
 	if errors.Is(err, sql.ErrNoRows) { return admission{reason:"Account disabled or not found"},nil }
 	if err != nil { return admission{},err }
 	if enabled == 0 { return admission{reason:"Account disabled or not found"},nil }
@@ -184,25 +208,13 @@ func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
 		if parseErr != nil { return admission{reason:"Account expiry is invalid"},nil }
 		if !expiry.After(now) { return admission{reason:"Account expired"},nil }
 	}
-	var active int
-	if err = tx.QueryRow("SELECT COUNT(*) FROM active_sessions WHERE uuid=?",id).Scan(&active); err != nil { return admission{},err }
-	if active >= deviceLimit { return admission{reason:"Simultaneous connection limit reached"},nil }
+	// Account admission is based on distinct active client IPs, not on session count.
+	// The Rust engine retains its server-wide resource limits.
 	if ipLimit > 0 && ip == "" { return admission{reason:"Unable to determine client IP; connection rejected"},nil }
 	if ipLimit > 0 {
-		rows, qerr := tx.Query("SELECT DISTINCT client_ip FROM active_sessions WHERE uuid=? AND client_ip<>''",id)
+		allowed, qerr := hasIPSlot(tx,id,ip,ipLimit)
 		if qerr != nil { return admission{},qerr }
-		ips := make(map[string]struct{})
-		for rows.Next() {
-			var value string
-			if qerr = rows.Scan(&value); qerr != nil { rows.Close(); return admission{},qerr }
-			ips[value] = struct{}{}
-		}
-		qerr = rows.Err()
-		rows.Close()
-		if qerr != nil { return admission{},qerr }
-		if _, ok := ips[ip]; !ok && len(ips) >= ipLimit {
-			return admission{reason:"Client IP limit reached; retry after another IP disconnects"},nil
-		}
+		if !allowed { return admission{reason:"Client IP limit reached; retry after another IP disconnects"},nil }
 	}
 
 	usedBytes, quotaBytes := int64(0), int64(0)
@@ -289,6 +301,95 @@ func flushTraffic(id string, st *accountState) error {
 	return nil
 }
 
+// Flush in short transactions. Never hold a counter lock during SQLite I/O.
+type delta struct {
+	id string
+	st *accountState
+	n int64
+}
+
+func writeBatch(rows []delta) error {
+	tx, err := database.Begin()
+	if err != nil { return err }
+	defer tx.Rollback()
+	stmt, err := tx.Prepare("UPDATE accounts SET used_bytes=used_bytes+? WHERE uuid=?")
+	if err != nil { return err }
+	defer stmt.Close()
+	for _, d := range rows {
+		if _, err := stmt.Exec(d.n, d.id); err != nil { return err }
+	}
+	return tx.Commit()
+}
+
+func flushBatch(minimum int64, final bool) error {
+	stateMu.Lock()
+	items := make([]delta, 0, len(states))
+	for id, st := range states {
+		items = append(items, delta{id:id, st:st})
+	}
+	stateMu.Unlock()
+	var first error
+	for len(items)>0 {
+		group := items[:min(32,len(items))]
+		items = items[len(group):]
+		rows := group[:0]
+		for _, d := range group {
+			st := d.st
+			if final {
+				st.flushMu.Lock()
+			} else if !st.flushMu.TryLock() {
+				continue
+			}
+			st.mu.Lock()
+			if st.pending < minimum {
+				st.mu.Unlock()
+				st.flushMu.Unlock()
+				continue
+			}
+			d.n = st.pending
+			st.pending = 0
+			st.flushing += d.n
+			st.mu.Unlock()
+			rows = append(rows,d)
+		}
+		if len(rows)==0 { continue }
+		err := writeBatch(rows)
+		for _, d := range rows {
+			st := d.st
+			st.mu.Lock()
+			st.flushing -= d.n
+			if err != nil { st.pending += d.n } else { st.used += d.n }
+			st.mu.Unlock()
+			st.flushMu.Unlock()
+		}
+		if err != nil && first == nil { first = err }
+	}
+	return first
+}
+
+// One worker regardless of viewer count. Coalesce bursts and periodically
+// persist small transfers and retry failed disconnect writes.
+var trafficWake = make(chan struct{},1)
+
+func trafficWriter(stop, done chan struct{}) {
+	defer close(done)
+	tick := time.NewTicker(monitorEvery)
+	defer tick.Stop()
+	for {
+		minimum := int64(1)
+		select {
+		case <-stop:
+			if err := flushBatch(1,true); err != nil { log.Printf("shutdown traffic flush: %v",err) }
+			return
+		case <-tick.C:
+		case <-trafficWake:
+			time.Sleep(50*time.Millisecond)
+			minimum = flushThreshold
+		}
+		if err := flushBatch(minimum,false); err != nil { log.Printf("traffic batch retained for retry: %v",err) }
+	}
+}
+
 func accountBytes(s *vpnSession, amount int) bool {
 	if amount <= 0 { return true }
 	if s.hasExpiry && !time.Now().Before(s.expiresAt) { return false }
@@ -297,7 +398,9 @@ func accountBytes(s *vpnSession, amount int) bool {
 	st.mu.Lock()
 	st.pending += n
 	reachedQuota := st.limit > 0 && st.used+st.pending+st.flushing >= st.limit
-	shouldFlush := st.pending >= flushThreshold
+	wake := st.pending >= flushThreshold && st.pending-n < flushThreshold
+	// Apply backpressure if the writer cannot keep up.
+	shouldFlush := st.pending >= 4*flushThreshold
 	st.mu.Unlock()
 
 	if reachedQuota {
@@ -306,6 +409,7 @@ func accountBytes(s *vpnSession, amount int) bool {
 		}
 		return false
 	}
+	if wake { select { case trafficWake <- struct{}{}: default: } }
 	if shouldFlush {
 		if err := flushTraffic(s.uuid,st); err != nil {
 			log.Printf("traffic accounting write failed for %s: %v",s.uuid,err)
@@ -356,6 +460,31 @@ func vlessUUID(payload []byte) (string,bool) {
 		uint64(b[10])<<40|uint64(b[11])<<32|uint64(b[12])<<24|uint64(b[13])<<16|uint64(b[14])<<8|uint64(b[15])),true
 }
 
+// Acquire only after NextReader sees a message. Leave room for ReadFrom's
+// final EOF probe and discard oversized buffers after a burst.
+var relayBuffers = sync.Pool{New: func() any {
+	return bytes.NewBuffer(make([]byte, 0, 16*1024+bytes.MinRead))
+}}
+
+func forwardPayload(s *vpnSession, reader io.Reader, mt int, write func(int, []byte) error) error {
+	buf := relayBuffers.Get().(*bytes.Buffer)
+	defer func() {
+		if buf.Cap() <= 64*1024 {
+			buf.Reset()
+			relayBuffers.Put(buf)
+		}
+	}()
+	// configureConn enforces maxMessageSize across all fragments.
+	if _, err := buf.ReadFrom(reader); err != nil {
+		return err
+	}
+	if !accountBytes(s, buf.Len()) {
+		s.close(4004, "Bandwidth quota reached or account expired")
+		return errors.New("account quota or expiry reached")
+	}
+	return write(mt, buf.Bytes())
+}
+
 func relay(w http.ResponseWriter, r *http.Request) {
 	client,err := upgrader.Upgrade(w,r,nil)
 	if err != nil { return }
@@ -381,7 +510,7 @@ func relay(w http.ResponseWriter, r *http.Request) {
 		_ = client.Close()
 		return
 	}
-	upstream,_,err := dialer.Dial(upstreamURL,http.Header{"Host":[]string{"container"}})
+	upstream,_,err := dialer.Dial(upstreamURL,http.Header{"Host":[]string{env("VPN_WS_HOST", "vpn:8080")}})
 	if err != nil {
 		log.Printf("upstream WebSocket connect failed: %v",err)
 		_,_ = database.Exec("DELETE FROM active_sessions WHERE session_id=?",sessionID)
@@ -420,22 +549,23 @@ func relay(w http.ResponseWriter, r *http.Request) {
 
 	errs := make(chan error,2)
 	forward := func(dst,src *websocket.Conn) {
+		write := dst.WriteMessage
 		for {
-			mt,payload,readErr := src.ReadMessage()
-			if readErr != nil { errs <- readErr; return }
-			if mt != websocket.BinaryMessage && mt != websocket.TextMessage { continue }
-			if !accountBytes(s,len(payload)) {
-				s.close(4004,"Bandwidth quota reached or account expired")
-				errs <- errors.New("account quota or expiry reached")
+			mt, reader, err := src.NextReader()
+			if err == nil {
+				err = forwardPayload(s, reader, mt, write)
+			}
+			if err != nil {
+				errs <- err
 				return
 			}
-			if writeErr := dst.WriteMessage(mt,payload); writeErr != nil { errs <- writeErr; return }
 		}
 	}
 	go forward(upstream,client)
 	go forward(client,upstream)
 	<-errs
 	s.close(1000,"Connection closed")
+	<-errs // Let both directions finish accounting before the final flush.
 }
 
 func monitor() {
@@ -483,18 +613,7 @@ func monitor() {
 			_,_ = database.Exec("DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-120 seconds')")
 			nextCleanup=time.Now().Add(cleanupEvery)
 		}
-		// Multiple sessions can share one account. Flush each account once,
-		// rather than repeatedly locking the same counter for every session.
-		accountStates := make(map[string]*accountState)
-		for _,s := range snapshot { accountStates[s.uuid] = s.account }
-		for id,st := range accountStates {
-			st.mu.Lock()
-			due := st.pending >= flushThreshold
-			st.mu.Unlock()
-			if due {
-				if err := flushTraffic(id,st); err != nil { log.Printf("periodic traffic flush failed: %v",err) }
-			}
-		}
+
 	}
 }
 
@@ -504,6 +623,9 @@ func main() {
 	if _,err := database.Exec("DELETE FROM active_sessions; DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')"); err != nil {
 		log.Fatalf("initialize gateway: %v",err)
 	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go trafficWriter(stop,done)
+	defer func(){ close(stop); <-done }()
 	go monitor()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws",relay)

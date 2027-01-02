@@ -38,6 +38,7 @@ with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=Fal
     filename = handle.name
 try:
     subprocess.run(["node", "--check", filename], check=True)
+    subprocess.run(["node", str(ROOT / "test_dashboard_behavior.cjs"), filename], check=True)
 finally:
     pathlib.Path(filename).unlink(missing_ok=True)
 print("VPS dashboard JavaScript syntax passed")

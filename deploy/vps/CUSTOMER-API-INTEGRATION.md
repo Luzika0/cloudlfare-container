@@ -60,7 +60,7 @@ Returns only that account's subscription and quota fields. It does not return th
 
 `PATCH /internal/v1/customer/accounts/{uuid}`
 
-Accepts the same account update fields supported by the Admin API, such as `enabled`, `validityDays`, `bandwidthLimitGb`, `deviceLimit`, and `hwidLimit`. Disabling an account queues disconnect work and synchronizes the active UUID list.
+Accepts the same account update fields supported by the Admin API, such as `enabled`, `validityDays`, `bandwidthLimitGb`, `clientIpLimit`, and `hwidLimit`. The legacy `deviceLimit` field is stored for compatibility but no longer restricts gateway admission; `clientIpLimit` controls distinct active public IPs. Disabling an account queues disconnect work and synchronizes the active UUID list.
 
 ## Deployment boundary
 
