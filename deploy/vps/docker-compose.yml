@@ -7,7 +7,7 @@ services:
     container_name: pncam-vps-warp
     restart: unless-stopped
     environment:
-      PNCAM_IPV4_ONLY: "${PNCAM_IPV4_ONLY:-0}"
+      PNCAM_IPV4_ONLY: "${PNCAM_IPV4_ONLY:-1}"
       WARP_ENABLED: "${WARP_ENABLED:-0}"
     cap_drop:
       - ALL
@@ -17,8 +17,8 @@ services:
       - /dev/net/tun:/dev/net/tun
     sysctls:
       net.ipv4.conf.all.src_valid_mark: "1"
-      net.ipv6.conf.all.disable_ipv6: "${PNCAM_IPV4_ONLY:-0}"
-      net.ipv6.conf.default.disable_ipv6: "${PNCAM_IPV4_ONLY:-0}"
+      net.ipv6.conf.all.disable_ipv6: "${PNCAM_IPV4_ONLY:-1}"
+      net.ipv6.conf.default.disable_ipv6: "${PNCAM_IPV4_ONLY:-1}"
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -88,6 +88,9 @@ services:
         condition: service_healthy
 
   dns-cache:
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
     build:
       context: ./dns-cache
     image: pncam-vps-dns-cache:local
@@ -112,6 +115,9 @@ services:
         ipv4_address: 172.20.0.53
 
   admin:
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
     build:
       context: ./admin
     image: pncam-vps-admin:local
@@ -148,7 +154,7 @@ services:
       - "8082"
     mem_limit: "${PNCAM_AUTOSCALE_ADMIN_MIN_MB:-112}m"
     cpus: "1.5"
-    pids_limit: 64
+    pids_limit: 128
     read_only: true
     tmpfs:
       - /tmp:size=8m,mode=1777
@@ -177,6 +183,9 @@ services:
       - docker-control
 
   docker-proxy:
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
     image: tecnativa/docker-socket-proxy:latest
     container_name: pncam-vps-docker-proxy
     restart: unless-stopped
@@ -199,6 +208,9 @@ services:
       - docker-control
 
   caddy:
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
     image: caddy:2-alpine
     container_name: pncam-vps-caddy
     restart: unless-stopped
@@ -211,9 +223,9 @@ services:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
       ACME_EMAIL: ${ACME_EMAIL:-}
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+      - "0.0.0.0:443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

@@ -1,0 +1,17 @@
+name: IPv4 network integration
+on:
+  pull_request:
+    paths:
+      - 'deploy/vps/**'
+      - '.github/workflows/ipv4-network.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash deploy/vps/test-ipv4-network.sh
