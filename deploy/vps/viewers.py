@@ -88,4 +88,5 @@ async def main():
         ok &= await run(200,2)
         assert ok
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

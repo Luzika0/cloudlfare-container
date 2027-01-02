@@ -55,3 +55,8 @@ with sqlite3.connect('/data/pncam.sqlite3') as db:
     assert active == 0, active
     print("Verified exact traffic per account:",len(totals),sum(totals.values()),"bytes; zero stale sessions")
 PY
+
+# Reuse this private network after checking exact video-only byte totals.
+docker run --rm --network "$net" --network-alias viewer --cpus 1.5 --memory 384m \
+  -v "$work/ca.crt:/tmp/ca.crt:ro" -v "$PWD/viewers.py:/tmp/viewers.py:ro" \
+  -v "$PWD/game_latency.py:/tmp/game_latency.py:ro" video-admin python /tmp/game_latency.py
