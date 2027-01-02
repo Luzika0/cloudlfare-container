@@ -42,3 +42,6 @@ jobs:
         run: |
           touch deploy/vps/.env
           docker compose -f deploy/vps/docker-compose.yml config --quiet
+
+      - name: Check direct and Cloudflare visitor IP forwarding
+        run: python3 deploy/vps/test_caddy_client_ip.py
