@@ -38,16 +38,17 @@ var (
 	sessionMu sync.RWMutex
 	sessions = map[string]*vpnSession{}
 	nextID atomic.Uint64
+	writePool sync.Pool
 	upgrader = websocket.Upgrader{
-		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		ReadBufferSize: 4096, WriteBufferSize: 4096, WriteBufferPool: &writePool,
 		EnableCompression: false,
 		CheckOrigin: func(r *http.Request) bool { return true },
 	}
 	dialer = websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
-		ReadBufferSize: 4096, WriteBufferSize: 4096,
+		ReadBufferSize: 4096, WriteBufferSize: 4096, WriteBufferPool: &writePool,
 		EnableCompression: false,
-		Proxy: http.ProxyFromEnvironment,
+
 	}
 )
 
@@ -61,6 +62,7 @@ type accountState struct {
 }
 
 type vpnSession struct {
+	command atomic.Uint32
 	id string
 	uuid string
 	fingerprint string
@@ -148,11 +150,17 @@ func metadata(r *http.Request, key, fallback string, limit int) string {
 }
 
 func resolveIP(r *http.Request) string {
-	for _, key := range []string{"X-PNCAM-Client-IP", "CF-Connecting-IP", "X-Real-IP"} {
-		raw := strings.Trim(strings.TrimSpace(r.Header.Get(key)), "[]")
-		if ip := net.ParseIP(raw); ip != nil { return ip.String() }
-	}
-	return ""
+ host,_,err:=net.SplitHostPort(r.RemoteAddr)
+ if err!=nil{return ""}
+ peer:=net.ParseIP(host)
+ if peer==nil{return ""}
+ if peer.Equal(net.ParseIP(os.Getenv("TRUSTED_PROXY_IP"))) {
+  values:=r.Header.Values("X-PNCAM-Client-IP")
+  if len(values)!=1{return ""}
+  peer=net.ParseIP(values[0])
+  if peer==nil{return ""}
+ }
+ return peer.String()
 }
 
 type admission struct {
@@ -247,7 +255,8 @@ func admit(id, fp, ip, sessionID string, r *http.Request) (admission, error) {
 	if expires.Valid { expiryText = expires.String }
 	if !firstUsed.Valid || firstUsed.String == "" {
 		expiryValue := any(nil)
-		if validityDays > 0 {
+		if expires.Valid { expiryValue = expires.String }
+		if validityDays > 0 && !expires.Valid {
 			expiryText = now.Add(time.Duration(validityDays)*24*time.Hour).Format("2006-01-02T15:04:05.999999999-07:00")
 			expiryValue = expiryText
 		}
@@ -356,6 +365,11 @@ func vlessUUID(payload []byte) (string,bool) {
 		uint64(b[10])<<40|uint64(b[11])<<32|uint64(b[12])<<24|uint64(b[13])<<16|uint64(b[14])<<8|uint64(b[15])),true
 }
 
+func engineHeaders() http.Header {
+    if host:=env("VPN_WS_HOST","");host!="" {return http.Header{"Host":[]string{host}}}
+    return nil
+}
+
 func relay(w http.ResponseWriter, r *http.Request) {
 	client,err := upgrader.Upgrade(w,r,nil)
 	if err != nil { return }
@@ -381,7 +395,9 @@ func relay(w http.ResponseWriter, r *http.Request) {
 		_ = client.Close()
 		return
 	}
-	upstream,_,err := dialer.Dial(upstreamURL,http.Header{"Host":[]string{"container"}})
+	// Only replace the authenticated UUID, retaining the customer identity for accounting.
+	copy(first[1:17],engineID)
+	upstream,_,err := dialer.Dial(upstreamURL,engineHeaders())
 	if err != nil {
 		log.Printf("upstream WebSocket connect failed: %v",err)
 		_,_ = database.Exec("DELETE FROM active_sessions WHERE session_id=?",sessionID)
@@ -391,6 +407,10 @@ func relay(w http.ResponseWriter, r *http.Request) {
 	configureConn(upstream)
 	s := &vpnSession{id:sessionID,uuid:id,fingerprint:fp,connectedAt:admitted.connectedAt,
 		client:client,upstream:upstream,account:admitted.state}
+	s.command.Store(command(first))
+    // Header and command may arrive in distinct WebSocket messages.
+    var prefix []byte
+    if s.command.Load()==0 {prefix=append(prefix,first[:min(len(first),274)]...)}
 	if admitted.expiresAt != "" {
 		s.expiresAt,err = parseTime(admitted.expiresAt)
 		if err == nil { s.hasExpiry = true }
@@ -418,6 +438,7 @@ func relay(w http.ResponseWriter, r *http.Request) {
 	}
 	if err = upstream.WriteMessage(websocket.BinaryMessage,first); err != nil { return }
 
+	upload.Add(uint64(len(first)))
 	errs := make(chan error,2)
 	forward := func(dst,src *websocket.Conn) {
 		for {
@@ -430,6 +451,14 @@ func relay(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if writeErr := dst.WriteMessage(mt,payload); writeErr != nil { errs <- writeErr; return }
+			if src==client{
+                if len(prefix)>0 {
+                    prefix=append(prefix,payload[:min(len(payload),274-len(prefix))]...)
+                    s.command.Store(command(prefix))
+                    if s.command.Load()!=0||len(prefix)==274{prefix=nil}
+                }
+                upload.Add(uint64(len(payload)))
+            }else{download.Add(uint64(len(payload)))}
 		}
 	}
 	go forward(upstream,client)
@@ -498,13 +527,21 @@ func monitor() {
 	}
 }
 
+var engineID []byte
 func main() {
+ if file:=env("ENGINE_UUID_FILE","");file!=""{
+  raw,e:=os.ReadFile(file)
+  if e!=nil{log.Fatal("cannot read engine UUID")}
+  engineID,e=hex.DecodeString(strings.ReplaceAll(string(raw),"-",""))
+  if e!=nil||len(engineID)!=16{log.Fatal("invalid engine credential")}
+ }
 	if err := openDatabase(); err != nil { log.Fatalf("open gateway database: %v",err) }
 	defer database.Close()
 	if _,err := database.Exec("DELETE FROM active_sessions; DELETE FROM disconnect_requests WHERE datetime(created_at) < datetime('now','-2 minutes')"); err != nil {
 		log.Fatalf("initialize gateway: %v",err)
 	}
 	go monitor()
+	go reportMetrics()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws",relay)
 	addr := env("GATEWAY_ADDR","0.0.0.0:8082")

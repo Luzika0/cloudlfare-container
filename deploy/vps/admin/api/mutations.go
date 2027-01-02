@@ -27,6 +27,7 @@ func floatField(body map[string]any,key string)(float64,bool,bool){
 	value,exists:=body[key];if !exists{return 0,false,false};v,ok:=value.(float64);return v,true,ok
 }
 func (a *application) restartVPN()error{
+	if env("ENGINE_UUID_FILE","")!=""{return nil} // Gateway enforces customer UUIDs before translation.
 	host:=env("DOCKER_HOST","tcp://docker-proxy:2375")
 	host=strings.TrimPrefix(host,"tcp://")
 	parts:=strings.SplitN(host,":",2);if len(parts)!=2{return fmt.Errorf("invalid Docker API address")}

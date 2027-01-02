@@ -49,3 +49,23 @@ func TestQuotaBoundaryIsEnforcedAndPersisted(t *testing.T) {
 	if err = testDB.QueryRow("SELECT used_bytes FROM accounts WHERE uuid='quota-test'").Scan(&used); err != nil { t.Fatal(err) }
 	if used != 100 { t.Fatalf("persisted usage = %d, want 100",used) }
 }
+
+func TestTrustedPeer(t *testing.T) {
+ t.Setenv("TRUSTED_PROXY_IP","172.20.0.54")
+ r:=httptest.NewRequest("GET","/ws",nil)
+ for _,k:=range []string{"CF-Connecting-IP","X-Real-IP","X-Forwarded-For","X-PNCAM-Client-IP"} { r.Header.Set(k,"203.0.113.3") }
+ r.RemoteAddr="[::ffff:192.0.2.2]:1000"
+ if got:=resolveIP(r);got!="192.0.2.2"{t.Fatal(got)}
+ r.RemoteAddr="172.20.0.54:123"
+ if got:=resolveIP(r);got!="203.0.113.3"{t.Fatal(got)}
+ r.Header.Add("X-PNCAM-Client-IP","203.0.113.4")
+ if resolveIP(r)!=""{t.Fatal("ambiguous proxy header")}
+}
+
+func TestLinuxHostCounters(t *testing.T) {
+ total,idle,ok:=hostCPU("/proc")
+ if !ok || total<=idle{t.Fatalf("invalid CPU accounting %d %d",total,idle)}
+ m:=map[string]any{}
+ hostStats("/proc",m)
+ if m["ramPct"]==nil||m["uptimeSec"]==nil{t.Fatal(m)}
+}

@@ -2,7 +2,7 @@
 set -eu
 
 REPO="Luzika0/cloudlfare-container"
-BRANCH="${PNCAM_BRANCH:-vps}"
+BRANCH="${PNCAM_BRANCH:-feature/vps-only}"
 INSTALL_DIR="/opt/pncam-vps"
 COMPOSE_DIR="$INSTALL_DIR/deploy/vps"
 ADMIN_DIR="$COMPOSE_DIR/admin"
@@ -10,7 +10,8 @@ ADMIN_DIR="$COMPOSE_DIR/admin"
 say() { printf '\n[PN-CAM] %s\n' "$*"; }
 fail() { printf '\n[PN-CAM] ERROR: %s\n' "$*" >&2; exit 1; }
 
-[ "$BRANCH" = "vps" ] || fail "This safe updater is restricted to the vps branch. Refusing branch: $BRANCH"
+[ "$BRANCH" = feature/vps-only ] || fail "Expected feature/vps-only"
+grep -q ENGINE_UUID_FILE "$COMPOSE_DIR/docker-compose.yml" || fail "Migrate the complete stack first. Admin-only upgrades require matching Compose and Caddy."
 [ "$(id -u)" -eq 0 ] || fail "Run as root."
 [ -f "$COMPOSE_DIR/docker-compose.yml" ] || fail "Existing Docker Compose file was not found."
 [ -f "$COMPOSE_DIR/.env" ] || fail "Existing deployment .env was not found."
@@ -38,6 +39,8 @@ cp -p "$COMPOSE_DIR/.env" "$BACKUP_DIR/deployment.env"
 printf '%s\n' "$OLD_ADMIN_IMAGE_ID" > "$BACKUP_DIR/old-admin-image-id"
 chmod 0600 "$BACKUP_DIR/old-admin-image-id"
 
+docker compose exec -T admin python - backup < database.py > "$BACKUP_DIR/pncam.sqlite3" || fail "Database snapshot failed"
+[ -s "$BACKUP_DIR/pncam.sqlite3" ] || fail "Empty database snapshot"
 WORK="$(mktemp -d)"
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT HUP INT TERM

@@ -157,3 +157,20 @@ func TestPasswordHashMatchesLegacyPythonPBKDF2(t *testing.T){
 	const expected="18befa0cab03c6e1051bbcff9eeb552055f321bd093d67e116245bec8c52236b"
 	if got!=expected{t.Fatalf("PBKDF2 compatibility mismatch: got %s",got)}
 }
+
+func TestPrivateEngineIdentity(t *testing.T) {
+ file:=filepath.Join(t.TempDir(),"engine")
+ t.Setenv("ENGINE_UUID_FILE",file)
+ t.Setenv("DOCKER_HOST","tcp://127.0.0.1:1")
+ t.Setenv("DOMAIN","vpn.example.com")
+ t.Setenv("VPN_ADDRESS","2001:db8::1")
+ a:=testApp(t)
+ if a.vpnAddress!="[2001:db8::1]"{t.Fatal(a.vpnAddress)}
+ before,err:=os.ReadFile(file)
+ if err!=nil||!uuidPattern.Match(before){t.Fatal("missing engine identity")}
+ token:=loginTestAdmin(t,a)
+ status,_:=requestJSON(t,a.handler(),"POST","/api/accounts",map[string]any{"name":"Private","deviceLimit":2,"hwidLimit":0,"validityDays":30,"bandwidthLimitGb":5},token)
+ if status!=201{t.Fatal(status)}
+ after,err:=os.ReadFile(file)
+ if err!=nil||!bytes.Equal(before,after){t.Fatal("engine identity changed")}
+}

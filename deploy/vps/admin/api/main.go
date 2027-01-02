@@ -85,7 +85,6 @@ func initializeSchema(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS disconnect_requests(
 			id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS service_nonces(nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
 	}
 	for _, statement := range statements { if _, err := db.Exec(statement); err != nil { return err } }
 	columns := map[string]string{"device_limit":"INTEGER NOT NULL DEFAULT 1","hwid_limit":"INTEGER NOT NULL DEFAULT 0","peak_devices":"INTEGER NOT NULL DEFAULT 0","validity_days":"INTEGER NOT NULL DEFAULT 0","first_used_at":"TEXT","expires_at":"TEXT","bandwidth_limit_bytes":"INTEGER NOT NULL DEFAULT 0","used_bytes":"INTEGER NOT NULL DEFAULT 0","client_ip_limit":"INTEGER NOT NULL DEFAULT 0"}
@@ -105,14 +104,26 @@ func initializeSchema(db *sql.DB) error {
 func newApplication() (*application,error) {
 	db,err:=openDatabase(); if err!=nil{return nil,err}
 	dataDir:=env("DATA_DIR","/data")
-	a:=&application{db:db,uuidFile:env("VLESS_UUID_FILE",filepath.Join(dataDir,"vless-uuids")),domain:env("DOMAIN",""),vpnAddress:env("VPN_ADDRESS","104.18.36.89"),setupToken:env("SETUP_TOKEN",""),maxConnections:3200}
+	a:=&application{db:db,uuidFile:env("VLESS_UUID_FILE",filepath.Join(dataDir,"vless-uuids")),domain:env("DOMAIN",""),vpnAddress:env("VPN_ADDRESS",env("DOMAIN","")),setupToken:env("SETUP_TOKEN",""),maxConnections:3200}
 	if n,e:=strconv.Atoi(env("PNCAM_SERVER_MAX_CONNECTIONS","3200"));e==nil&&n>0{a.maxConnections=n}
+	if ip:=net.ParseIP(strings.Trim(a.vpnAddress,"[]"));ip!=nil{a.vpnAddress=ip.String();if ip.To4()==nil{a.vpnAddress="["+a.vpnAddress+"]"}}
 	bootstrap:=strings.ToLower(env("BOOTSTRAP_UUID",""));var count,adminCount int
 	_ = db.QueryRow("SELECT COUNT(*) FROM accounts").Scan(&count);_ = db.QueryRow("SELECT COUNT(*) FROM admin WHERE id=1").Scan(&adminCount)
 	if count==0&&adminCount==0&&uuidPattern.MatchString(bootstrap){_,err=db.Exec("INSERT INTO accounts(uuid,name,enabled,created_at) VALUES(?,?,1,?)",bootstrap,"Primary",utcNow());if err!=nil{db.Close();return nil,err}}
 	if err=os.MkdirAll(filepath.Dir(a.uuidFile),0750);err!=nil{db.Close();return nil,err}
 	if _,err=os.Stat(a.uuidFile);errors.Is(err,os.ErrNotExist){if err=os.WriteFile(a.uuidFile,[]byte{},0640);err!=nil{db.Close();return nil,err}}
-	if err=a.syncUUIDs();err!=nil{db.Close();return nil,err}
+	if file:=env("ENGINE_UUID_FILE","");file!=""{
+        raw,e:=os.ReadFile(file)
+        if errors.Is(e,os.ErrNotExist){
+            id:=newUUID()
+            if id==""{db.Close();return nil,errors.New("engine credential generation failed")}
+            raw=[]byte(id)
+            e=os.WriteFile(file+".tmp",raw,0640)
+            if e==nil{e=os.Rename(file+".tmp",file)}
+        }
+        if e!=nil||!uuidPattern.MatchString(string(raw)){db.Close();return nil,errors.New("invalid engine credential file")}
+    }
+    if err=a.syncUUIDs();err!=nil{db.Close();return nil,err}
 	return a,nil
 }
 
@@ -122,7 +133,9 @@ func hashPassword(password,salt string)(string,error){saltBytes,err:=hex.DecodeS
 func tokenHash(token string)string{sum:=sha256.Sum256([]byte(token));return hex.EncodeToString(sum[:])}
 func randomURLToken(n int)(string,error){b:=make([]byte,n);if _,err:=rand.Read(b);err!=nil{return "",err};return base64.RawURLEncoding.EncodeToString(b),nil}
 
+var uuidMu sync.Mutex
 func (a *application) syncUUIDs()error{
+	uuidMu.Lock();defer uuidMu.Unlock()
 	rows,err:=a.db.Query("SELECT uuid FROM accounts WHERE enabled=1 ORDER BY created_at");if err!=nil{return err};var values []string
 	for rows.Next(){var id string;if err=rows.Scan(&id);err!=nil{rows.Close();return err};values=append(values,id)}
 	if err=rows.Err();err!=nil{rows.Close();return err};rows.Close()
@@ -141,8 +154,6 @@ func (a *application) authenticated(r *http.Request)bool{
 func (a *application) handler()http.Handler{
 	mux:=http.NewServeMux();mux.HandleFunc("/",a.root)
 	mux.HandleFunc("/health",func(w http.ResponseWriter,r *http.Request){if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};writeJSON(w,200,map[string]string{"status":"ok","service":"pncam-vps-admin"})})
-	mux.Handle("/internal/v1/customer/accounts", a.serviceAuth(http.HandlerFunc(a.customerAccounts)))
-	mux.Handle("/internal/v1/customer/accounts/", a.serviceAuth(http.HandlerFunc(a.customerAccount)))
 	mux.HandleFunc("/api/setup/status",a.setupStatus);mux.HandleFunc("/api/setup",a.setup);mux.HandleFunc("/api/login",a.login);mux.HandleFunc("/api/logout",a.logout);mux.HandleFunc("/api/accounts",a.accounts);mux.HandleFunc("/api/accounts/",a.accountMutation);mux.HandleFunc("/api/settings",a.settings);mux.HandleFunc("/api/devices",a.devices);mux.HandleFunc("/api/devices/ban",a.deviceMutation);mux.HandleFunc("/api/devices/unban",a.deviceMutation);mux.HandleFunc("/api/disconnect",a.disconnect);return mux
 }
 func (a *application) root(w http.ResponseWriter,r *http.Request){
@@ -165,9 +176,22 @@ func (a *application) setup(w http.ResponseWriter,r *http.Request){
 }
 func constantEqual(a,b string)bool{if len(a)!=len(b){return false};var v byte;for i:=range a{v|=a[i]^b[i]};return v==0}
 func newUUID()string{b:=make([]byte,16);if _,err:=rand.Read(b);err!=nil{return ""};b[6]=(b[6]&0x0f)|0x40;b[8]=(b[8]&0x3f)|0x80;h:=hex.EncodeToString(b);return h[:8]+"-"+h[8:12]+"-"+h[12:16]+"-"+h[16:20]+"-"+h[20:]}
+func resolveIP(r *http.Request) string {
+ host,_,err:=net.SplitHostPort(r.RemoteAddr)
+ if err!=nil{return ""}
+ peer:=net.ParseIP(host)
+ if peer==nil{return ""}
+ if peer.Equal(net.ParseIP(os.Getenv("TRUSTED_PROXY_IP"))) {
+  values:=r.Header.Values("X-PNCAM-Client-IP")
+  if len(values)!=1{return ""}
+  peer=net.ParseIP(values[0])
+  if peer==nil{return ""}
+ }
+ return peer.String()
+}
 func (a *application) login(w http.ResponseWriter,r *http.Request){
 	if r.Method!=http.MethodPost{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};body,err:=readJSON(r);if err!=nil{writeJSON(w,400,map[string]string{"error":err.Error()});return}
-	ip:=strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"),",")[0]);if ip==""{host,_,e:=net.SplitHostPort(r.RemoteAddr);if e==nil{ip=host}else{ip=r.RemoteAddr}}
+	ip:=resolveIP(r)
 	now:=time.Now().Unix();loginMu.Lock();attempt,exists:=loginFailures[ip];if exists&&attempt.BlockedUntil>now{loginMu.Unlock();writeJSON(w,429,map[string]string{"error":"Too many failed logins. Wait five minutes and try again."});return};if exists&&now-attempt.WindowStart>900{delete(loginFailures,ip);exists=false};loginMu.Unlock()
 	password,ok:=body["password"].(string);var salt,stored string;err=a.db.QueryRow("SELECT salt,password_hash FROM admin WHERE id=1").Scan(&salt,&stored);if errors.Is(err,sql.ErrNoRows){writeJSON(w,409,map[string]string{"error":"Create the admin password first."});return};if err!=nil{writeJSON(w,500,map[string]string{"error":"Database error"});return}
 	actual,hashErr:=hashPassword(password,salt);if !ok||hashErr!=nil||!constantEqual(actual,stored){loginMu.Lock();attempt,exists=loginFailures[ip];if !exists{attempt=loginAttempt{WindowStart:now}};attempt.Count++;if attempt.Count>=5{attempt.BlockedUntil=now+300};loginFailures[ip]=attempt;loginMu.Unlock();writeJSON(w,401,map[string]string{"error":"Invalid password"});return}
@@ -177,8 +201,16 @@ func (a *application) logout(w http.ResponseWriter,r *http.Request){
 	if r.Method!=http.MethodPost{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};token:=strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer ");if _,err:=a.db.Exec("DELETE FROM sessions WHERE token_hash=?",tokenHash(token));err!=nil{writeJSON(w,500,map[string]string{"error":"Database error"});return};writeJSON(w,200,map[string]bool{"ok":true})
 }
 func (a *application) requireAuth(w http.ResponseWriter,r *http.Request)bool{if !a.authenticated(r){writeJSON(w,401,map[string]string{"error":"Unauthorized"});return false};return true}
+func gatewayStatus() map[string]any {
+ raw,err:=os.ReadFile(filepath.Join(env("DATA_DIR","/data"),"gateway-status.json"))
+ var values map[string]any
+ if err!=nil||json.Unmarshal(raw,&values)!=nil{return nil}
+ stamp,ok:=values["sampledAt"].(float64)
+ if !ok||time.Since(time.Unix(int64(stamp),0))>15*time.Second{return nil}
+ return values
+}
 func (a *application) settings(w http.ResponseWriter,r *http.Request){
-	if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};if !a.requireAuth(w,r){return};address:=a.vpnAddress;if address==""{address=a.domain};writeJSON(w,200,map[string]any{"domain":a.domain,"vpnAddress":a.vpnAddress,"addressHost":address,"sniHost":a.domain,"wsHost":a.domain,"port":443,"transport":"ws","path":"/ws","maxConnections":a.maxConnections})
+	if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return};if !a.requireAuth(w,r){return};address:=a.vpnAddress;if address==""{address=a.domain};writeJSON(w,200,map[string]any{"domain":a.domain,"vpnAddress":a.vpnAddress,"metrics":gatewayStatus(),"addressHost":address,"sniHost":a.domain,"wsHost":a.domain,"port":443,"transport":"ws","path":"/ws","maxConnections":a.maxConnections})
 }
 func (a *application) accounts(w http.ResponseWriter,r *http.Request){
 	if !a.requireAuth(w,r){return};if r.Method==http.MethodPost{body,err:=readJSON(r);if err!=nil{writeJSON(w,400,map[string]string{"error":err.Error()});return};a.createAccount(w,r,body);return};if r.Method!=http.MethodGet{writeJSON(w,405,map[string]string{"error":"Method not allowed"});return}

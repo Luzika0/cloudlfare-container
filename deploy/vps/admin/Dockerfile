@@ -4,13 +4,13 @@ RUN apk add --no-cache build-base
 WORKDIR /src/gateway
 COPY gateway/go.mod gateway/go.sum ./
 RUN go mod download
-COPY gateway/main.go ./
+COPY gateway/main.go gateway/metrics.go ./
 RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/pncam-gateway .
 
 WORKDIR /src/api
 COPY api/go.mod api/go.sum ./
 RUN go mod download
-COPY api/main.go api/mutations.go api/service_auth.go api/customer_routes.go ./
+COPY api/main.go api/mutations.go ./
 RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/pncam-admin-api .
 
 FROM python:3.13-alpine3.22

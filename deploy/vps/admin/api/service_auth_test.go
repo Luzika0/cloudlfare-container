@@ -35,50 +35,26 @@ func signedCustomerRequest(t *testing.T, method, path, nonce string) *http.Reque
 	return req
 }
 
-func TestCustomerServiceHMACAccountReadAndReplayProtection(t *testing.T) {
+// Even a previously trusted service must no longer have a route.
+func TestAdminOnlyRoutes(t *testing.T) {
 	t.Setenv("CUSTOMER_SERVICE_HMAC_SECRET", testCustomerServiceSecret)
-	a := testApp(t)
-	handler := a.handler()
-	path := "/internal/v1/customer/accounts/11111111-1111-4111-8111-111111111111"
-
-	first := httptest.NewRecorder()
-	handler.ServeHTTP(first, signedCustomerRequest(t, http.MethodGet, path, "first-nonce-01234567890123456789"))
-	if first.Code != http.StatusOK {
-		t.Fatalf("signed customer read status=%d body=%s", first.Code, first.Body.String())
-	}
-
-	replay := httptest.NewRecorder()
-	handler.ServeHTTP(replay, signedCustomerRequest(t, http.MethodGet, path, "first-nonce-01234567890123456789"))
-	if replay.Code != http.StatusUnauthorized {
-		t.Fatalf("replayed request status=%d, want 401", replay.Code)
-	}
-}
-
-func TestCustomerServiceHMACRejectsTamperedRequestTarget(t *testing.T) {
-	t.Setenv("CUSTOMER_SERVICE_HMAC_SECRET", testCustomerServiceSecret)
-	a := testApp(t)
-	handler := a.handler()
-	req := signedCustomerRequest(t, http.MethodGet,
+	h := testApp(t).handler()
+	for _, path := range []string{
+		"/internal/v1/customer/accounts",
 		"/internal/v1/customer/accounts/11111111-1111-4111-8111-111111111111",
-		"tamper-nonce-01234567890123456789")
-	req.URL.RawQuery = "other=target"
-
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("tampered request status=%d, want 401", rec.Code)
+		"/portal", "/reseller", "/api/portal/orders",
+	} {
+		for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, signedCustomerRequest(t, method, path, "legacy-nonce-that-is-long-enough"))
+			if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("%s %s returned %d", method, path, w.Code)
+			}
+		}
 	}
-}
-
-func TestCustomerServiceHMACFailsClosedWhenSecretMissing(t *testing.T) {
-	t.Setenv("CUSTOMER_SERVICE_HMAC_SECRET", "")
-	a := testApp(t)
-	req := signedCustomerRequest(t, http.MethodGet,
-		"/internal/v1/customer/accounts/11111111-1111-4111-8111-111111111111",
-		"missing-secret-nonce-0123456789")
-	rec := httptest.NewRecorder()
-	a.handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("missing-secret status=%d, want 503", rec.Code)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, signedCustomerRequest(t, "GET", "/api/accounts", "legacy-nonce-that-is-long-enough"))
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("admin accounts returned %d without login", w.Code)
 	}
 }
