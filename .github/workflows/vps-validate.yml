@@ -62,7 +62,7 @@ jobs:
       - name: Verify SQLite snapshot and restore
         run: python3 deploy/vps/test_database.py
       - name: Exercise offline portal migration with synthetic data
-        run: python3 deploy/vps/migration/test_portal.py
+        run: python3 -m unittest discover -s deploy/vps/migration -q
       - name: Prepare CI-only environment
         working-directory: deploy/vps
         run: |

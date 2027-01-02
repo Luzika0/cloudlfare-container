@@ -51,3 +51,15 @@ python3 migration/portal.py /private/portal.sqlite /private/staging.sqlite \
 The before field reports offline balances and customer counts. verified_accounts is null for an initial dry run. After apply it counts verified destination accounts by their original owner using only the offline mapping. Compare with the nondeleted source count, including suspended and expired users. Missing required owners abort the import.
 
 For rehearsal rollback discard only the disposable staging copy and repeat from the verified backup. For a separately approved production rollback, stop writers, reconcile intervening changes, restore the verified database and matching configuration using the parent README, and reopen a single authority. Never overwrite new usage or transactions with stale data.
+
+## Selected reseller export (manual activation)
+
+If full D1 export is unavailable, a selective read-only customer JSON export can be imported as disabled admin accounts. The destination does not retain owner IDs or payment history. The JSON remains private; never commit it. Use the selected-export importer only with an authorized export containing the `counts`, `accounts`, and manual review flags. Missing expiry stays unset, the unverified stored IP limit is retained on a disabled account, source quota and usage are preserved, and no HWID records are inferred. All imported users remain disabled until you manually set expiry and verify restrictions. An admin decision is required before activation.
+
+On an initialized standalone VPS that is running, copy the two generic import scripts into a private directory and run:
+
+```sh
+bash import_reseller_export.sh /private/reseller-customers.json
+```
+
+The wrapper snapshots SQLite online, rehearses the transaction on a disposable copy, and inserts disabled accounts into the running admin database. It never restarts services or overwrites accounts. Conflicting UUIDs abort the transaction. An exact repeat is harmless before account edits; after edits use manual reconciliation. Protect the backup and rehearsal files. The wrapper requires the current backup tool and compatible schema. 
